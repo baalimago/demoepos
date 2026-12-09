@@ -114,3 +114,5 @@ legend { padding: 0 8px; font-size: 12px; letter-spacing: .1em; text-transform: 
 .panel-edit.wide { grid-template-columns: minmax(0, 1fr); }
 .panel-edit .art { margin: 12px 0 0; }
 @media (max-width: 640px) { .panel-edit { grid-template-columns: minmax(0, 1fr); } }
+
+.looks { margin: 12px 0 0; padding-left: 18px; font-size: 14px; color: var(--muted); } .looks li { margin: 4px 0; } .looks b { color: var(--paper); }

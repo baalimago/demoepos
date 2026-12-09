@@ -1,4 +1,6 @@
 // The reader. It draws everything from GET /api/story; all story text goes in with textContent.
+import { placeLetters, tailOf, toFrame } from './layout.js';
+
 const $ = id => document.getElementById(id);
 const el = (tag, cls, text) => {
   const node = document.createElement(tag);
@@ -38,7 +40,7 @@ function render() {
     $('title').textContent = story.title;
     $('tagline').textContent = story.tagline;
     $('issue').textContent = chapters.length
-      ? `Chapter ${chapters.length} of ${story.totalChapters}${story.status === 'ended' ? ' · complete' : ''}`
+      ? `Chapter ${chapters.length}${story.totalChapters ? ` of ${story.totalChapters}` : ''}${story.status === 'ended' ? ' · complete' : ''}`
       : 'Issue #1 is on the press';
   }
   $('cover').classList.toggle('small', chapters.length > 0);
@@ -67,6 +69,8 @@ function render() {
   if (chapter && article.dataset.n !== String(chapter.n)) {
     article.dataset.n = String(chapter.n);
     article.replaceChildren(...drawChapter(chapter));
+    article.querySelectorAll('.panel').forEach(letter);
+    article.querySelectorAll('.die').forEach(die => rollWatch.observe(die));
   }
 
   const newest = shown === chapters.length;
@@ -104,8 +108,12 @@ function drawChapter(chapter) {
 
   if (chapter.chosen) {
     const verdict = el('div', 'verdict');
-    const die = el('div', 'die', String(chapter.chosen.d20));
-    die.title = `d20: ${chapter.chosen.d20}`;
+    const die = el('div', 'die');
+    die.dataset.roll = String(chapter.chosen.d20);
+    die.setAttribute('role', 'img');
+    die.setAttribute('aria-label', `The twenty-sided die rolled ${chapter.chosen.d20}`);
+    die.innerHTML = '<svg viewBox="0 0 100 100" aria-hidden="true"><polygon points="50,3 91,26 91,74 50,97 9,74 9,26"/><polygon class="facet" points="50,19 83,73 17,73"/><path d="M50 3V19M50 19 91 26M50 19 9 26M83 73 91 26M83 73 91 74M83 73 50 97M17 73 9 26M17 73 9 74M17 73 50 97"/></svg>';
+    die.append(el('span', 'pips', String(chapter.chosen.d20)), el('small', '', 'd20'));
     const words = el('div', 'verdict-words');
     words.append(
       el('p', 'verdict-label', { director: "Director's call", narrator: 'No votes came in, so the narrator chose' }[chapter.chosen.by] || 'The readers chose'),
@@ -116,8 +124,9 @@ function drawChapter(chapter) {
     parts.push(verdict);
   }
 
-  // Each panel is one card, read top to bottom: the picture (with its caption on it when there
-  // is a spot clear of faces), then the caption if it did not fit, then the lines in order.
+  // Each panel is a picture with its lettering on it, like a printed comic: the caption in a
+  // corner, the speech bubbles beside their speakers. letter() puts them there once the panel
+  // is on the page and its size is known.
   const strip = el('div', 'panels');
   chapter.panels.forEach((panel, index) => {
     const figure = el('figure', `panel ${index === 0 ? 'wide' : 'tall'}`);
@@ -133,28 +142,141 @@ function drawChapter(chapter) {
       img.alt = `Chapter ${chapter.n}, panel ${index + 1}`;
       img.loading = index === 0 ? 'eager' : 'lazy';
       img.decoding = 'async';
+      if (!panel.image.w) img.addEventListener('load', () => letter(figure), { once: true });
       frame.append(img);
     } else {
       frame.classList.add('blank');
     }
-    const place = panel.place || 'below';
-    const inside = panel.caption && place !== 'below' && panel.image;
-    if (inside) frame.append(el('p', `caption ${place}`, panel.caption));
     figure.append(frame);
-    const letters = el('figcaption', 'letters');
-    if (panel.caption && !inside) letters.append(el('p', 'caption below', panel.caption));
-    for (const line of panel.lines) {
-      const bubble = el('p', 'bubble');
-      if (line.speaker) bubble.append(el('b', '', line.speaker));
-      bubble.append(el('span', '', line.text));
-      letters.append(bubble);
-    }
-    if (letters.children.length) figure.append(letters);
+    figure.panel = panel;
+    resizeWatch.observe(frame);
     strip.append(figure);
   });
   parts.push(strip);
   if (chapter.artLate) parts.push(el('p', 'late', 'The art for this chapter is late, so the story runs over the previous picture.'));
   return parts;
+}
+
+// ---- lettering ---------------------------------------------------------------------------
+// Reading order inside a panel is top-left to bottom-right, and layout.js keeps to it. When a
+// panel is too small for its words (a phone), or a face would be covered, the caption becomes
+// a strip above the picture and the lines go below it, still in order.
+
+const SVG = 'http://www.w3.org/2000/svg';
+const firstName = name => String(name || '').trim().split(/\s+/)[0].toLowerCase();
+
+function letter(figure) {
+  const panel = figure.panel, frame = figure.querySelector('.frame');
+  if (!panel || !frame) return;
+  figure.querySelectorAll('.lettering').forEach(node => node.remove());
+  const W = frame.clientWidth, H = frame.clientHeight;
+  figure.dataset.w = String(W);
+  const wide = figure.classList.contains('wide');
+  const size = Math.max(11.5, Math.min(wide ? 16 : 15.5, W * (wide ? 0.0165 : 0.031)));
+  frame.style.setProperty('--fs', `${size.toFixed(1)}px`);
+
+  const img = frame.querySelector('img');
+  const natural = [img?.naturalWidth || panel.image?.w || 0, img?.naturalHeight || panel.image?.h || 0];
+  const keep = panel.keep && panel.image && W > 0 && (natural[0] || panel.image.w)
+    ? panel.keep.map(subject => ({ kind: subject.kind, name: subject.name, ...toFrame(subject.box, W, H, natural[0], natural[1]) }))
+    : null;
+  const faceOf = speaker => keep?.find(subject => subject.kind === 'face' && firstName(subject.name) === firstName(speaker) && firstName(speaker)) || null;
+
+  // Build everything inside the frame first, hidden, to learn how large each piece is.
+  const pieces = [];
+  if (panel.caption) pieces.push({ kind: 'caption', node: el('p', 'caption lettering', panel.caption), face: null });
+  for (const line of panel.lines) {
+    const face = faceOf(line.speaker);
+    const node = el('p', 'bubble lettering');
+    if (line.speaker && !face) node.append(el('b', '', line.speaker)); // no tail to say who speaks, so name them
+    node.append(el('span', '', line.text));
+    pieces.push({ kind: 'bubble', node, face, line });
+  }
+  if (!pieces.length) return;
+  for (const piece of pieces) { piece.node.style.visibility = 'hidden'; frame.append(piece.node); }
+  for (const piece of pieces) { piece.w = piece.node.offsetWidth; piece.h = piece.node.offsetHeight; }
+
+  const caption = pieces.filter(piece => piece.kind === 'caption'), bubbles = pieces.filter(piece => piece.kind === 'bubble');
+  const tryPlace = inside => (keep ? placeLetters({ W, H, keep, items: inside, pad: Math.round(size * 0.75) }) : null);
+  // In order of preference: everything in the picture; the caption as a strip above it;
+  // the lines below it; both outside.
+  let inside = [], spots = null;
+  for (const attempt of [pieces, bubbles, caption]) {
+    if (!attempt.length || attempt.length === pieces.length && attempt !== pieces) continue;
+    spots = tryPlace(attempt);
+    if (spots) { inside = attempt; break; }
+  }
+
+  const under = document.createElementNS(SVG, 'svg'), over = document.createElementNS(SVG, 'svg');
+  for (const svg of [under, over]) { svg.setAttribute('viewBox', `0 0 ${W} ${H}`); svg.setAttribute('aria-hidden', 'true'); }
+  under.setAttribute('class', 'tails under lettering'); over.setAttribute('class', 'tails over lettering');
+  inside.forEach((piece, index) => {
+    const { x, y } = spots[index];
+    Object.assign(piece.node.style, { left: `${x}px`, top: `${y}px`, visibility: '' });
+    piece.node.classList.add('in');
+    const points = piece.face && tailOf({ x, y, w: piece.w, h: piece.h }, piece.face, size * 0.5);
+    if (points) for (const svg of [under, over]) {
+      const tail = document.createElementNS(SVG, 'polygon');
+      tail.setAttribute('points', points.map(point => point.join(',')).join(' '));
+      svg.append(tail);
+    }
+  });
+  if (under.childNodes.length) { frame.append(under, over); }
+
+  // Whatever did not go in: the caption as a strip on top, the lines in a column underneath.
+  const outside = pieces.filter(piece => !inside.includes(piece));
+  const below = el('figcaption', 'letters lettering');
+  for (const piece of outside) {
+    piece.node.remove();
+    piece.node.style.visibility = '';
+    if (piece.kind === 'caption') { piece.node.classList.add('strip'); figure.prepend(piece.node); }
+    else {
+      if (piece.line.speaker && !piece.node.querySelector('b')) piece.node.prepend(el('b', '', piece.line.speaker));
+      below.append(piece.node);
+    }
+  }
+  if (below.children.length) figure.append(below);
+}
+
+// Panels change size with the window; letter them again when their width really changed.
+const resizeWatch = new ResizeObserver(entries => {
+  for (const entry of entries) {
+    const figure = entry.target.closest('.panel');
+    if (figure && figure.dataset.w !== String(entry.target.clientWidth)) letter(figure);
+  }
+});
+document.fonts?.ready.then(() => document.querySelectorAll('.panel').forEach(letter));
+
+// ---- the dice ----------------------------------------------------------------------------
+// When the verdict scrolls into view the d20 tumbles through numbers and lands on the roll.
+const calm = matchMedia('(prefers-reduced-motion: reduce)').matches;
+const rollWatch = new IntersectionObserver(entries => {
+  for (const entry of entries) {
+    if (!entry.isIntersecting) continue;
+    rollWatch.unobserve(entry.target);
+    roll(entry.target);
+  }
+}, { threshold: 0.9 });
+
+function roll(die) {
+  const pips = die.querySelector('.pips'), result = die.dataset.roll;
+  const verdict = die.closest('.verdict');
+  if (calm) return;
+  verdict.classList.add('rolling');
+  die.classList.add('tumble');
+  const started = performance.now();
+  (function spin() {
+    const passed = performance.now() - started;
+    if (passed >= 1100 || !die.isConnected) {
+      pips.textContent = result;
+      die.classList.remove('tumble');
+      die.classList.add('landed');
+      verdict.classList.remove('rolling');
+      return;
+    }
+    pips.textContent = String(1 + Math.floor(Math.random() * 20));
+    setTimeout(spin, 55 + passed / 9); // slows down as it settles
+  })();
 }
 
 function remaining(closesAt) {

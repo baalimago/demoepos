@@ -43,7 +43,8 @@ export function png(seed = 1) {
   ]);
 }
 
-export function startStub({ fail = () => false } = {}) {
+// anatomy(n, calls): whether the n-th look (from 1) reports a three-armed Mara.
+export function startStub({ fail = () => false, anatomy = () => false } = {}) {
   const calls = [];
   const server = http.createServer(async (req, res) => {
     const chunks = [];
@@ -54,14 +55,16 @@ export function startStub({ fail = () => false } = {}) {
     const reply = (status, json) => { res.writeHead(status, { 'content-type': 'application/json' }); res.end(JSON.stringify(json)); };
     if (fail(call, calls)) return reply(502, { error: { message: 'stub: forced failure' } });
     if (req.url.endsWith('/chat/completions')) {
-      if (/locate things in a comic illustration/.test(body.messages[0].content)) {
+      if (/inspect one comic illustration/.test(body.messages[0].content)) {
+        const looks = calls.filter(c => /inspect one comic illustration/.test(c.body.messages?.[0]?.content || '')).length;
+        const flawed = anatomy(looks, calls);
         // The stub picture: a sun top-left-ish, a tower on the right. Pretend Mara's face is top-left.
         return reply(200, { model: body.model, choices: [{ message: { content: JSON.stringify({ subjects: [
           { name: 'Mara Venn', kind: 'face', box: [0.05, 0.08, 0.2, 0.34] },
           { name: 'Mara Venn', kind: 'figure', box: [0.03, 0.08, 0.25, 0.9] },
           { name: 'Odo Pell', kind: 'face', box: [650, 300, 740, 480] },
           { name: 'junk', kind: 'face', box: ['a', 0, 1, 1] },
-        ] }) } }], usage: { cost: 0.002 } });
+        ], people: [{ name: 'Mara Venn', arms: flawed ? 3 : 2, hands: 2, legs: 2, heads: 1 }], problems: [] }) } }], usage: { cost: 0.002 } });
       }
       const user = body.messages.at(-1).content;
       const n = Number(/Write chapter (\d+) of (\d+)/.exec(user)?.[1] || 1);

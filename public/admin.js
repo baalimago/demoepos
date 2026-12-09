@@ -127,7 +127,7 @@ function summary(story, current) {
     h('div', {}, h('p', { class: 'kicker' }, 'Now directing'), h('h1', {}, story.title)),
     h('dl', { class: 'stats' },
       h('div', {}, h('dt', {}, 'State'), h('dd', { class: tone }, state, S.jobRunning && h('span', { class: 'dot', title: 'A generation job is running' }))),
-      h('div', {}, h('dt', {}, 'Chapter'), h('dd', {}, `${story.current} of ${story.totalChapters}`)),
+      h('div', {}, h('dt', {}, 'Chapter'), h('dd', {}, story.totalChapters ? `${story.current} of ${story.totalChapters}` : `${story.current}`, !story.totalChapters && h('small', {}, ' · open-ended'))),
       h('div', {}, h('dt', {}, 'Votes in this poll'), h('dd', {}, current?.state === 'open' ? String(current.total) : '–')),
       h('div', {}, h('dt', {}, 'Spent this month'), h('dd', { class: S.costs.monthUsd >= S.costs.budgetUsd ? 'bad' : '' }, usd(S.costs.monthUsd), h('small', {}, ` of ${usd(S.costs.budgetUsd)}`))),
     ),
@@ -220,6 +220,15 @@ function optionForm(index, option) {
   );
 }
 
+// What the check of a panel's picture found, in a line.
+function lookNote(look) {
+  if (!look) return 'The picture has not been checked.';
+  if (look.failed) return 'The check of this picture failed, so its lettering stays outside the picture.';
+  const again = look.paints > 1 ? ` Painted ${look.paints} times.` : '';
+  if (look.anatomy?.length) return `Anatomy still looks off: ${look.anatomy.join('; ')}.${again} Repaint to try again.`;
+  return `Anatomy check passed${look.faces.length ? `; faces found: ${[...new Set(look.faces)].join(', ')}` : ''}.${again}`;
+}
+
 function draftCard(story, chapter) {
   const script = chapter.script;
   const title = h('input', { value: script.title, maxLength: 80, oninput: mark });
@@ -232,7 +241,7 @@ function draftCard(story, chapter) {
     }));
     return { caption, picture, lines, node: h('fieldset', { class: index === 0 ? 'panel-edit wide' : 'panel-edit' }, h('legend', {}, `Panel ${index + 1} · ${index === 0 ? 'wide establishing shot' : 'closer shot'}`),
       chapter.images[index] ? h('img', { class: 'art', src: chapter.images[index], alt: `Draft art for panel ${index + 1}`, loading: 'lazy' }) : h('p', { class: 'alert' }, 'No picture was painted for this panel.'),
-      h('div', {}, field('Caption', caption, `Placed: ${{ tl: 'top left', tr: 'top right', bl: 'bottom left', br: 'bottom right', below: 'below the picture' }[chapter.layout[index]] || 'no caption'}`),
+      h('div', {}, field('Caption', caption, lookNote(chapter.looks?.[index])),
         lines.map(line => h('div', { class: 'line' }, line.speaker, line.text)),
         field('Picture, for the painter', picture, 'Used when you repaint.'))) };
   });
@@ -272,6 +281,7 @@ function draftCard(story, chapter) {
 function direction(story) {
   const review = h('input', { type: 'checkbox', checked: story.review, onchange: mark });
   const minutes = h('input', { type: 'number', min: 1, max: 10080, step: 1, value: story.pollMinutes, oninput: mark });
+  const length = h('input', { type: 'number', min: 1, max: 10000, step: 1, value: story.totalChapters || '', placeholder: 'open-ended', oninput: mark });
   const standing = h('textarea', { rows: 5, maxLength: 2000, placeholder: 'Where the story should head over the coming chapters. For example: build toward the lantern being a beacon for a drowned fleet; Odo betrays the Tidewardens by chapter 8.', oninput: mark }, story.direction);
   const next = h('textarea', { rows: 3, maxLength: 1000, placeholder: 'A one-off beat for the next chapter. For example: a storm hits mid-scene.', oninput: mark }, story.nextNote);
   return h('section', { class: 'card' },
@@ -280,8 +290,9 @@ function direction(story) {
     field('Upcoming storyline', standing, 'The narrator follows this in every chapter from now on. Readers never see it.'),
     field('Note for the next chapter only', next, 'Cleared once that chapter is published.'),
     field('Poll length in minutes', minutes, 'Applies from the next poll. 1440 is one chapter a day.'),
+    field('Story length in chapters', length, 'Leave empty for an open-ended story. With a number, the narrator steers toward a finale in that chapter.'),
     h('div', { class: 'row-actions' }, h('button', { class: 'primary', type: 'button',
-      onclick: () => act('dials', { review: review.checked, direction: standing.value, nextNote: next.value, pollMinutes: Number(minutes.value) }, 'Direction saved.') }, 'Save direction')),
+      onclick: () => act('dials', { review: review.checked, direction: standing.value, nextNote: next.value, pollMinutes: Number(minutes.value), chapters: length.value.trim() ? Number(length.value) : null }, 'Direction saved.') }, 'Save direction')),
     story.facts.length ? h('details', {}, h('summary', {}, `Canon so far (${story.facts.length} facts)`), h('ul', { class: 'facts' }, story.facts.map(fact => h('li', {}, fact)))) : null,
   );
 }
@@ -329,7 +340,11 @@ function engineRoom(story) {
     h('div', { class: 'row-actions' },
       story.status !== 'ended' && h('button', { type: 'button', onclick: () => act(paused ? 'resume' : 'pause', {}, paused ? 'Resumed.' : 'Paused. Polls stay open but nothing is generated.') }, paused ? 'Resume the story' : 'Pause the story'),
       restart,
-      S.chapters.some(chapter => chapter.visionFailed) && h('button', { type: 'button', onclick: () => act('relayout', {}, 'Looking at the art to move captions off faces.') }, 'Re-place captions')),
+      h('button', { type: 'button', onclick: () => act('relayout', {}, 'Checking the newest chapter\'s pictures again: faces for the bubbles, and anatomy.') }, 'Check the art again')),
+    (() => {
+      const newest = S.chapters.at(-1);
+      return newest?.looks?.length ? h('ul', { class: 'looks' }, newest.looks.map((look, index) => h('li', {}, h('b', {}, `Panel ${index + 1}: `), lookNote(look)))) : null;
+    })(),
     h('dl', { class: 'facts-list' },
       h('div', {}, h('dt', {}, 'Narrator'), h('dd', {}, S.models.text)),
       h('div', {}, h('dt', {}, 'Painter'), h('dd', {}, S.models.image)),

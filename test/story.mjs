@@ -8,13 +8,14 @@ import net from 'node:net';
 import { startStub } from './stub-openrouter.mjs';
 
 let failImages = false;
-const stub = await startStub({ fail: call => failImages && call.path.endsWith('/images') });
+const stub = await startStub({ fail: call => failImages && call.path.endsWith('/images'), anatomy: n => n === 1 });
 const dataDir = mkdtempSync(join(tmpdir(), 'demoepos-story-'));
 Object.assign(process.env, {
   DATA_DIR: dataDir, OPENROUTER_API_KEY: 'test-key', OPENROUTER_BASE_URL: stub.url, POLL_MINUTES: '0.01', // 0.6 s polls
 });
 const { createServer } = await import('../server/server.mjs');
-const { validateScript, outcomeOf, computeLayout, cleanSubjects } = await import('../server/engine.mjs');
+const { validateScript, outcomeOf, cleanSubjects, cleanAnatomy, costSummary } = await import('../server/engine.mjs');
+const { placeLetters, tailOf, toFrame, after } = await import('../public/layout.js');
 
 const server = createServer().listen(0);
 await new Promise(resolve => server.once('listening', resolve));
@@ -51,9 +52,9 @@ try {
   assert.equal(view.chapters[0].chosen, null);
   assert.equal(view.ballot.options.length, 3);
   assert.equal(stub.calls[0].auth, 'Bearer test-key');
-  assert.equal(stub.calls.filter(call => call.path.endsWith('/images')).length, 4); // sheet + one picture per panel
+  assert.equal(stub.calls.filter(call => call.path.endsWith('/images')).length, 5); // sheet + one picture per panel + one repaint (see anatomy below)
   assert.ok(stub.calls.some(call => Array.isArray(call.body.messages?.[1]?.content) && call.body.messages[1].content[1].image_url.url.startsWith('data:image/jpeg;base64,')));
-  const [, firstPanel, secondPanel] = stub.calls.filter(call => call.path.endsWith('/images')).map(call => call.body);
+  const [, firstPanel, , secondPanel] = stub.calls.filter(call => call.path.endsWith('/images')).map(call => call.body);
   assert.equal(firstPanel.input_references.length, 1); // panel 1: the model sheet rides along
   assert.equal(firstPanel.aspect_ratio, '16:9');
   assert.equal(secondPanel.input_references.length, 2); // panels 2 and 3: the sheet and panel 1
@@ -71,19 +72,47 @@ try {
   assert.equal(small.headers.get('content-type'), 'image/jpeg');
   assert.ok((await small.arrayBuffer()).byteLength < 40_000);
   assert.ok(!JSON.stringify(view).includes('Wide shot')); // the painter's brief is not for readers
-  // Lettering placement: the stub says Mara's face is top-left in every picture, so no caption sits there.
-  const [wide, , third] = view.chapters[0].panels;
-  assert.ok(['tr', 'bl', 'br'].includes(wide.place), `caption at ${wide.place}`);
-  assert.ok(['tr', 'bl', 'br'].includes(third.place), `caption at ${third.place}`);
-  assert.equal(view.chapters[0].panels[1].place, null); // no caption in panel 2
-  const script = { panels: [{ caption: 'A caption.', lines: [] }, { caption: '', lines: [{ speaker: 'Odo', text: 'Hm.' }] }] };
-  const face = box => [{ subjects: [{ name: 'Odo', kind: 'face', box }] }];
-  assert.equal(computeLayout(script, null)[0].caption, 'below'); // never analysed: cover nothing
-  assert.equal(computeLayout(script, face([0, 0, 1, 1]))[0].caption, 'below'); // a face everywhere
-  assert.equal(computeLayout(script, face([0.8, 0.1, 0.95, 0.4]))[0].caption, 'tl');
-  assert.equal(computeLayout(script, face([0.1, 0.05, 0.3, 0.3]))[0].caption, 'tr');
-  assert.equal(computeLayout(script, face([0.8, 0.1, 0.95, 0.4]))[1].caption, null);
+  // The page gets what it must not cover, and places the lettering itself (public/layout.js).
+  const keep = view.chapters[0].panels[0].keep;
+  assert.deepEqual(keep.map(subject => subject.kind), ['face', 'figure', 'face']);
+  assert.equal(keep[2].box[0], 0.65); // a 0..1000 grid is brought to fractions
   assert.equal(cleanSubjects([{ name: 'x', kind: 'face', box: [100, 200, 300, 400] }, { box: [0, 0, 0, 0] }, null])[0].box[2], 0.3);
+  // Anatomy: the stub's first look saw a three-armed Mara, so panel 1 was painted twice and
+  // the second, clean picture was kept. The other panels were painted once.
+  const paints = stub.calls.filter(call => call.path.endsWith('/images') && /One comic panel/.test(call.body.prompt));
+  assert.equal(paints.length, 4);
+  assert.match(paints[1].body.prompt, /thrown away for these mistakes.*Mara Venn is drawn with 3 arms/);
+  assert.doesNotMatch(paints[0].body.prompt, /thrown away/);
+  assert.match(paints[0].body.prompt, /top quarter of the picture calm/);
+  const ledger = costSummary(20).recent.map(entry => entry.step);
+  assert.equal(ledger.filter(step => step === 'repaint').length, 1);
+  assert.equal(ledger.filter(step => step === 'look').length, 4);
+  assert.deepEqual(cleanAnatomy({ people: [{ name: 'Odo', arms: 2, hands: 3 }], problems: ['Mara has a sixth finger'] }), ['Mara has a sixth finger', 'Odo is drawn with 3 hands']);
+  assert.deepEqual(cleanAnatomy({ people: [{ name: 'Odo', arms: 3 }], problems: ['Odo has an extra arm on the ledge'] }), ['Odo has an extra arm on the ledge']);
+  assert.deepEqual(cleanAnatomy({ people: [{ name: 'Odo', arms: 2, hands: 1, legs: 0 }] }), []);
+
+  // Lettering inside a 470 x 588 panel: caption first, then the lines, in reading order, off the faces.
+  {
+    const W = 470, H = 588;
+    const mara = { kind: 'face', x: 90, y: 300, w: 90, h: 100 }, odo = { kind: 'face', x: 300, y: 250, w: 90, h: 110 };
+    const items = [{ kind: 'caption', w: 330, h: 70, face: null }, { kind: 'bubble', w: 230, h: 70, face: mara }, { kind: 'bubble', w: 220, h: 80, face: odo }];
+    const spots = placeLetters({ W, H, items, keep: [mara, odo] });
+    assert.ok(spots, 'the lettering fits');
+    const rects = spots.map((spot, i) => ({ ...spot, w: items[i].w, h: items[i].h }));
+    assert.ok(rects[0].y < 20, 'the caption sits in a top corner');
+    for (let i = 1; i < rects.length; i += 1) assert.ok(after(rects[i - 1], rects[i]), `item ${i + 1} reads after item ${i}`);
+    const hit = (a, b) => a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h;
+    for (const rect of rects) { assert.ok(!hit(rect, mara) && !hit(rect, odo), 'no face is covered'); assert.ok(rect.x >= 0 && rect.y >= 0 && rect.x + rect.w <= W && rect.y + rect.h <= H); }
+    for (let i = 0; i < rects.length; i += 1) for (let j = 0; j < i; j += 1) assert.ok(!hit(rects[i], rects[j]), 'pieces do not overlap');
+    const tail = tailOf({ x: 10, y: 100, w: 220, h: 70 }, mara);
+    assert.equal(tailOf({ x: 60, y: 228, w: 220, h: 70 }, mara), null); // right above the face: no tail needed
+    assert.equal(tail.length, 3);
+    assert.ok(!hit({ x: tail[2][0], y: tail[2][1], w: 0.1, h: 0.1 }, mara), 'the tail stops short of the face');
+    // A face filling the panel, or more words than the panel can hold: nothing goes in.
+    assert.equal(placeLetters({ W, H, items, keep: [{ kind: 'face', x: 0, y: 0, w: W, h: H }] }), null);
+    assert.equal(placeLetters({ W: 200, H: 120, items, keep: [] }), null);
+    assert.deepEqual(toFrame([0.25, 0, 0.75, 1], 400, 500, 800, 500), { x: 0, y: 0, w: 400, h: 500 }); // a 16:10 picture cropped to 4:5
+  }
   const image = await fetch(base + view.chapters[0].panels[0].image.src);
   assert.equal(image.status, 200);
   assert.equal(image.headers.get('content-type'), 'image/jpeg');
@@ -153,7 +182,6 @@ try {
   assert.equal(status.engine.chapter, 3);
   assert.ok(status.engine.spendUsd > 0);
   // Failed calls are in the ledger too, with no cost.
-  const { costSummary } = await import('../server/engine.mjs');
   const costs = costSummary(100);
   assert.equal(costs.failedCalls, 6); // three panels, two tries each
   assert.ok(costs.recent.some(entry => !entry.ok && entry.step === 'paint' && entry.costUsd === null && /forced failure/.test(entry.error)));

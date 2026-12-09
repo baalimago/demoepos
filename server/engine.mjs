@@ -6,7 +6,7 @@
 // with its instance is picked up by a later tick where it stopped. A lease file with a
 // heartbeat tells a dead job from a slow one, and every save checks the lease is still ours.
 import { createHash, randomBytes } from 'node:crypto';
-import { mkdirSync, readFileSync, renameSync } from 'node:fs';
+import { mkdirSync, readFileSync, renameSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { config } from './config.mjs';
 import { seed } from './seed.mjs';
@@ -61,12 +61,15 @@ export function outcomeOf(d20) {
   return 'a triumph: it works better than anyone hoped';
 }
 
+// A story without a set length is open-ended and has no last chapter.
+const isLast = (story, n) => Boolean(story.totalChapters) && n >= story.totalChapters;
+
 // ---- story -------------------------------------------------------------------------------
 
 function createStory() {
   const story = {
     id: seed.id, title: seed.title, tagline: seed.tagline, look: seed.look, world: seed.world, cast: seed.cast,
-    opening: seed.opening, totalChapters: seed.chapters, pollMinutes: config.pollMinutes,
+    opening: seed.opening, totalChapters: seed.chapters || null, pollMinutes: config.pollMinutes,
     seed: randomBytes(16).toString('hex'), status: 'setup', current: 0, sheet: null, setupAttempts: 0,
     facts: [], spend: 0, error: null, createdAt: iso(),
     // Director's dials (admin view): hold each chapter for approval, standing direction, a note for the next chapter only.
@@ -87,10 +90,11 @@ function withStatus(story, status) {
 // ---- cost ledger -------------------------------------------------------------------------
 // Every OpenRouter call lands in costs.ndjson with the cost OpenRouter reported for it. The
 // ledger is the only source for spend figures; nothing is estimated. `doing` says which step
-// of which chapter the next call belongs to (jobs run their calls one after another).
+// of which chapter the next call belongs to; calls that run side by side (painting and
+// checking two panels at once) name their own step.
 let doing = { chapter: null, step: 'unknown' };
 const mark = (chapter, step) => { doing = { chapter, step }; };
-setMeter(entry => appendCost({ at: iso(), story: STORY_ID, storyStarted: loadStory(STORY_ID)?.createdAt || null, chapter: doing.chapter, step: doing.step, ...entry }));
+setMeter(entry => appendCost({ at: iso(), story: STORY_ID, storyStarted: loadStory(STORY_ID)?.createdAt || null, chapter: doing.chapter, ...entry, step: entry.step || doing.step }));
 
 export function costSummary(recent = 0) {
   const story = loadStory(STORY_ID);
@@ -150,7 +154,7 @@ export function advance() {
   let chapter = loadChapter(STORY_ID, story.current);
   if (!chapter) return [];
   // Recover from a crash between closing a poll and moving on: the next chapter is already queued.
-  if (chapter.state === 'closed' && chapter.n < story.totalChapters && loadChapter(STORY_ID, chapter.n + 1)) {
+  if (chapter.state === 'closed' && !isLast(story, chapter.n) && loadChapter(STORY_ID, chapter.n + 1)) {
     story = { ...story, current: chapter.n + 1 };
     saveStory(story);
     chapter = loadChapter(STORY_ID, story.current);
@@ -299,15 +303,18 @@ async function runChapter({ owner, log }) {
   if (!chapter.artDone) {
     story = loadStory(STORY_ID);
     const images = chapter.images || chapter.script.panels.map(() => null);
+    const visions = chapter.visions || chapter.script.panels.map(() => null);
     const paintPanel = async index => {
       if (images[index] || chapter.attempts > MAX_ATTEMPTS) return;
-      const art = await paintOne(story, chapter, index, images[0], fail);
+      const done = await paintChecked(story, chapter, index, images[0], fail, log);
       fence(owner);
-      if (!art) return;
-      images[index] = saveArt(chapter.n, index, art);
+      if (!done) return;
+      images[index] = done.image;
+      visions[index] = done.vision;
       chapter.images = images;
+      chapter.visions = visions;
       saveChapter(STORY_ID, chapter);
-      log({ step: 'paint', panel: index + 1, ok: true });
+      log({ step: 'paint', panel: index + 1, ok: true, paints: done.paints });
     };
     mark(chapter.n, 'paint');
     await paintPanel(0);
@@ -326,12 +333,12 @@ async function runChapter({ owner, log }) {
     saveChapter(STORY_ID, chapter);
   }
 
-  // 2b. Look. A vision model reports where the faces and subjects are in each picture, so the
-  //     captions can be kept off them. One try each; without an answer a caption goes below
-  //     its panel, covering nothing.
-  if (!chapter.visions) {
+  // 2b. Look at any picture that was not looked at while painting (a restarted job, borrowed
+  //     art). Without an answer the lettering stays outside the picture, covering nothing.
+  if (!chapter.visions || chapter.visions.some((vision, index) => !vision && chapter.images?.[index])) {
     mark(chapter.n, 'look');
-    chapter.visions = await lookAll(loadStory(STORY_ID), chapter, log);
+    const old = chapter.visions || [];
+    chapter.visions = await Promise.all(chapter.script.panels.map((_, index) => old[index] || look(loadStory(STORY_ID), chapter, index, log)));
     fence(owner);
     saveChapter(STORY_ID, chapter);
   }
@@ -351,7 +358,7 @@ async function runChapter({ owner, log }) {
 
 // Opens the poll (the last chapter has none) and records the chapter's facts for later chapters.
 function publish(story, chapter) {
-  const last = chapter.n >= story.totalChapters;
+  const last = isLast(story, chapter.n);
   chapter.state = last ? 'closed' : 'open';
   chapter.publishedAt = iso();
   if (!last) chapter.closesAt = iso(now() + story.pollMinutes * 60_000);
@@ -369,11 +376,12 @@ async function runRepaint({ owner, log }) {
   const chapter = loadChapter(STORY_ID, story.current);
   if (!chapter?.script) return { skipped: true };
   const images = chapter.script.panels.map(() => null);
+  const looked = chapter.script.panels.map(() => null);
   const fail = (step, error) => log({ step, ok: false, error: String(error.message || error) });
   mark(chapter.n, 'repaint');
   const paintPanel = async index => {
-    const art = await paintOne(story, chapter, index, images[0], fail);
-    if (art) images[index] = saveArt(chapter.n, index, art);
+    const done = await paintChecked(story, chapter, index, images[0], fail, log, 'repaint');
+    if (done) { images[index] = done.image; looked[index] = done.vision; }
   };
   await paintPanel(0);
   await Promise.all(images.slice(1).map((_, offset) => paintPanel(offset + 1)));
@@ -381,9 +389,7 @@ async function runRepaint({ owner, log }) {
   if (!images.some(Boolean)) throw new Error('The painter failed for every panel; the old art is kept.');
   // A panel that failed keeps its old picture.
   const merged = images.map((image, index) => image || chapter.images?.[index] || null);
-  mark(chapter.n, 'look');
-  const visions = await lookAll(story, { ...chapter, images: merged }, log);
-  fence(owner);
+  const visions = looked.map((vision, index) => vision || chapter.visions?.[index] || null);
   const fresh = loadChapter(STORY_ID, chapter.n); // the director may have edited the text meanwhile
   saveChapter(STORY_ID, { ...fresh, images: merged, visions, artLate: false, artDone: true });
   return { chapter: chapter.n, repainted: images.filter(Boolean).length };
@@ -415,15 +421,44 @@ function saveArt(n, index, art) {
   return { file, bytes: art.bytes.length, variants };
 }
 
+// How often a panel may be painted again because the check found broken anatomy.
+const MAX_REPAINTS = 2;
+const dropArt = image => {
+  for (const file of [image.file, ...(image.variants || []).map(variant => variant.file)]) {
+    try { rmSync(join(storyDir(STORY_ID), 'img', file), { force: true }); } catch {}
+  }
+};
+
+// Paints one panel, looks at it, and paints it again when the look finds an extra limb, a
+// missing hand or bodies grown together. Every paint and every look is its own ledger line.
+// Keeps the cleanest attempt. Returns { image, vision, paints } or null when painting failed.
+async function paintChecked(story, chapter, index, first, fail, log, step = 'paint') {
+  let best = null, complaint = [], paints = 0;
+  for (let round = 0; round <= MAX_REPAINTS; round += 1) {
+    const art = await paintOne(story, chapter, index, first, fail, complaint, round ? 'repaint' : step);
+    if (!art) break;
+    paints += 1;
+    const image = saveArt(chapter.n, index, art);
+    const vision = await look(story, { ...chapter, images: chapter.script.panels.map((_, i) => (i === index ? image : null)) }, index, log);
+    const flaws = vision.failed ? 0 : vision.anatomy.length;
+    if (!best || flaws < best.flaws) { if (best) dropArt(best.image); best = { image, vision, flaws }; } else dropArt(image);
+    if (!flaws) break;
+    log({ step: 'anatomy', panel: index + 1, round: round + 1, problems: vision.anatomy });
+    complaint = vision.anatomy;
+  }
+  if (!best) return null;
+  return { image: best.image, vision: { ...best.vision, paints }, paints };
+}
+
 // One panel's picture: with references first, then a plainer prompt without them. Null if both fail.
-async function paintOne(story, chapter, index, first, fail) {
+async function paintOne(story, chapter, index, first, fail, complaint = [], step = 'paint') {
   const wide = index === 0;
   const sheet = sheetReference(story);
   const scene = index > 0 && first ? artReference(first) : [];
   const picture = chapter.script.panels[index].picture;
   const tries = [
-    () => paint({ prompt: panelPrompt(story, picture, { wide, sheet: sheet.length > 0, scene: scene.length > 0 }), references: [...sheet, ...scene], aspectRatio: wide ? '16:9' : '4:5' }),
-    () => paint({ prompt: panelPrompt(story, picture, { wide, simple: true }), aspectRatio: wide ? '16:9' : '4:5' }),
+    () => paint({ step, prompt: panelPrompt(story, picture, { wide, sheet: sheet.length > 0, scene: scene.length > 0, complaint }), references: [...sheet, ...scene], aspectRatio: wide ? '16:9' : '4:5' }),
+    () => paint({ step, prompt: panelPrompt(story, picture, { wide, simple: true, complaint }), aspectRatio: wide ? '16:9' : '4:5' }),
   ];
   for (const attempt of tries) {
     try { return await attempt(); } catch (error) { fail('paint', error); }
@@ -435,28 +470,37 @@ async function paintOne(story, chapter, index, first, fail) {
 
 const lookAll = (story, chapter, log) => Promise.all(chapter.script.panels.map((_, index) => look(story, chapter, index, log)));
 
+// One vision call per picture, for two things: where the faces and subjects are (so the page
+// can put bubbles and captions beside them and aim each tail at its speaker), and whether the
+// painter got the bodies right (so a three-armed hero is painted again).
 async function look(story, chapter, index, log) {
   const image = chapter.images?.[index];
-  if (!image) return { subjects: [], failed: true };
+  if (!image) return { subjects: [], anatomy: [], failed: true };
   try {
     const reply = await chatJson({
-      temperature: 0, maxTokens: 2500, reasoning: 'low',
-      // A mid-size copy is plenty for finding faces and costs fewer tokens than the original.
+      step: 'look', temperature: 0, maxTokens: 4000, reasoning: 'low',
+      // A mid-size copy is plenty and costs fewer tokens than the original.
       image: artReference(image.variants?.find(variant => variant.w >= 800) || image.variants?.at(-1) || image)[0],
       system: [
-        'You locate things in a comic illustration so that lettering can be placed without covering them.',
-        'Reply with one JSON object only: { "subjects": [ { "name": "who or what", "kind": "face" | "figure" | "object", "box": [x0, y0, x1, y1] } ] }',
+        'You inspect one comic illustration. Lettering will be placed on it, and it must be free of anatomy mistakes.',
+        'Reply with one JSON object only:',
+        '{ "subjects": [ { "name": "who or what", "kind": "face" | "figure" | "object", "box": [x0, y0, x1, y1] } ],',
+        '  "people": [ { "name": "who", "arms": number, "hands": number, "legs": number, "heads": number } ],',
+        '  "problems": [ "short description of each anatomy mistake" ] }',
         'Coordinates are fractions of the image from 0 to 1: x0,y0 is the top-left corner of the box, x1,y1 the bottom-right; x runs left to right, y top to bottom.',
-        'List every visible face (kind "face", a tight box around the head), every main character\'s whole body (kind "figure") and the few objects the scene is about (kind "object"). At most 10 entries. Do not list sky, water or background.',
+        '"subjects": every visible face (kind "face", a tight box around the head), every main character\'s whole body (kind "figure") and the few objects the scene is about (kind "object"). At most 10 entries. Do not list sky, water or background.',
+        '"people": for every person in the foreground, trace each limb from the shoulder or hip and count what is actually drawn as belonging to that person: arms, hands, legs and heads you can see. Limbs hidden behind something are simply not counted. Count carefully: a hand resting on a ledge, rope or shoulder belongs to somebody.',
+        '"problems": list only clear painting mistakes a reader would notice: a person with more than two arms, hands or legs; a hand with six or more fingers or a mangled hand in plain view; a limb that belongs to nobody or bends impossibly; two bodies fused together; a duplicated face or character. Each entry names the person and the mistake in under 20 words. An empty list when the anatomy is fine. Do not report style, costume, props (a wooden hand is intended) or things merely out of frame.',
       ].join('\n'),
       user: `The characters who may appear: ${story.cast.map(c => `${c.name} (${c.look})`).join('; ')}. Use their names where you recognise them.\nThe picture was described as: ${chapter.script.panels[index].picture}`,
     });
     const subjects = cleanSubjects(reply.value?.subjects);
-    log({ step: 'look', panel: index + 1, ok: true, subjects: subjects.length });
-    return { subjects, model: reply.model };
+    const anatomy = cleanAnatomy(reply.value);
+    log({ step: 'look', panel: index + 1, ok: true, subjects: subjects.length, anatomy: anatomy.length });
+    return { subjects, anatomy, model: reply.model };
   } catch (error) {
     log({ step: 'look', panel: index + 1, ok: false, error: String(error.message || error) });
-    return { subjects: [], failed: true, error: String(error.message || error).slice(0, 300) };
+    return { subjects: [], anatomy: [], failed: true, error: String(error.message || error).slice(0, 300) };
   }
 }
 
@@ -473,35 +517,19 @@ export function cleanSubjects(raw) {
   return subjects.slice(0, 12);
 }
 
-const WEIGHT = { face: 6, figure: 1, object: 2 };
-
-// Pure code, no model: where each panel's caption goes, from that panel's own picture.
-// Returns one { caption } per panel: 'tl' | 'tr' | 'bl' | 'br' (a corner of the picture),
-// 'below' (under it), or null when the panel has no caption. Panel 1 is 16:9, the others 4:5.
-export function computeLayout(script, visions) {
-  return script.panels.map((panel, index) => {
-    if (!panel.caption) return { caption: null };
-    const subjects = visions?.[index]?.subjects || [];
-    if (!subjects.length) return { caption: 'below' }; // never analysed: cover nothing
-    // The caption box as a share of the panel: wider and shallower on the wide panel.
-    const wide = index === 0;
-    const boxW = wide ? 0.5 : 0.8;
-    const boxH = Math.min(0.5, (wide ? 0.1 : 0.07) + Math.ceil(panel.caption.length / (wide ? 55 : 34)) * (wide ? 0.055 : 0.04));
-    const corners = { tl: [0.02, 0.03], tr: [0.98 - boxW, 0.03], bl: [0.02, 0.97 - boxH], br: [0.98 - boxW, 0.97 - boxH] };
-    let best = null;
-    for (const [corner, [x, y]] of Object.entries(corners)) {
-      let cost = 0, onFace = false;
-      for (const subject of subjects) {
-        const [x0, y0, x1, y1] = subject.box;
-        const overlap = Math.max(0, Math.min(x + boxW, x1) - Math.max(x, x0)) * Math.max(0, Math.min(y + boxH, y1) - Math.max(y, y0));
-        if (overlap > 0.002 && subject.kind === 'face') onFace = true;
-        cost += overlap * WEIGHT[subject.kind];
+// The anatomy verdict: what the model listed, plus what its own limb counts give away.
+export function cleanAnatomy(raw) {
+  const problems = (Array.isArray(raw?.problems) ? raw.problems : []).map(problem => text(problem, 160)).filter(Boolean);
+  for (const person of Array.isArray(raw?.people) ? raw.people.slice(0, 8) : []) {
+    const name = text(person?.name, 60) || 'A figure';
+    for (const [part, most] of [['arms', 2], ['hands', 2], ['legs', 2], ['heads', 1]]) {
+      const count = Number(person?.[part]);
+      if (Number.isFinite(count) && count > most && !problems.some(problem => problem.toLowerCase().includes(name.toLowerCase()) && problem.toLowerCase().includes(part.slice(0, -1)))) {
+        problems.push(`${name} is drawn with ${count} ${part}`);
       }
-      if (!onFace && (!best || cost < best.cost - 1e-9)) best = { corner, cost };
     }
-    // No corner is clear of every face, or the best one still buries a lot of the subject: go below.
-    return { caption: best && best.cost < boxW * boxH * 0.6 ? best.corner : 'below' };
-  });
+  }
+  return problems.slice(0, 6);
 }
 
 // ---- prompts and validators --------------------------------------------------------------
@@ -517,7 +545,7 @@ function sheetPrompt(story) {
   ].join('\n');
 }
 
-function panelPrompt(story, picture, { wide, sheet = false, scene = false, simple = false }) {
+function panelPrompt(story, picture, { wide, sheet = false, scene = false, simple = false, complaint = [] }) {
   const inScene = story.cast.filter(c => picture.toLowerCase().includes(c.name.split(' ')[0].toLowerCase()));
   return [
     `One comic panel, a single ${wide ? 'wide cinematic establishing' : 'closer, portrait-format'} illustration. Art style: ${story.look}`,
@@ -526,7 +554,9 @@ function panelPrompt(story, picture, { wide, sheet = false, scene = false, simpl
     ...(inScene.length ? ['Characters:', ...inScene.map(c => `- ${c.name}: ${c.look}`)] : []),
     ...(sheet ? [`The ${scene ? 'first ' : ''}attached image is the character model sheet. Match faces, hair, clothes and colours to it exactly.`] : []),
     ...(scene ? [`The ${sheet ? 'second' : ''} attached image is the previous panel of the same scene. Keep the same place, time of day, light, clothes and props, but compose a new picture from a different angle or distance; do not copy it.`] : []),
-    'Leave some calm space (sky, water, wall or shadow) in one corner for a caption.',
+    `Speech bubbles are added on top afterwards, so leave headroom: keep the top ${wide ? 'quarter' : 'third'} of the picture calm and empty (sky, wall, shadow, water or mist), with every head and hand below it and no face touching an edge. Show the face of everyone who is named.`,
+    'Anatomy must be right: each person has exactly two arms, two hands with five fingers, two legs and one head; every limb clearly joins its own body; bodies never merge.',
+    ...(complaint.length ? [`An earlier attempt at this picture was thrown away for these mistakes, so avoid them: ${complaint.join('; ')}. Choose a simpler pose with both hands of each person clearly placed.`] : []),
     'A single continuous picture. No text, no lettering, no captions, no speech bubbles, no panel borders, no watermark.',
   ].join('\n');
 }
@@ -539,8 +569,8 @@ function narratorPrompt(story, chapter) {
   }
   const recaps = earlier.map(past => `Chapter ${past.n}, "${past.script.title}": ${past.script.recap}`);
   const previous = earlier.at(-1);
-  const last = chapter.n >= story.totalChapters;
-  const left = story.totalChapters - chapter.n;
+  const last = isLast(story, chapter.n);
+  const left = story.totalChapters ? story.totalChapters - chapter.n : Infinity;
   const note = [story.nextNote, chapter.directorNote].filter(Boolean).join('\n');
   const system = [
     'You are the narrator of a community-voted adventure comic. Readers vote on what the heroes do, a d20 decides how well it goes, and you write the next chapter.',
@@ -550,13 +580,13 @@ function narratorPrompt(story, chapter) {
     '{',
     '  "title": "chapter title, at most 6 words",',
     '  "recap": "one or two sentences of what happened, for your own memory",',
-    '  "panels": [ exactly 3 panels: { "picture": "what the painter paints for this panel: who is in it (at most 3 characters, by name), what they do, where, the light, the camera distance. At most 50 words. No text in the picture.", "caption": "narration box, at most 30 words, or empty string", "lines": [ { "speaker": "name", "text": "at most 22 words" } ] } ],',
+    '  "panels": [ exactly 3 panels: { "picture": "what the painter paints for this panel: who is in it (at most 3 characters, by name), what they do, where, the light, the camera distance. At most 50 words. No text in the picture.", "caption": "narration box, at most 22 words, or empty string", "lines": [ { "speaker": "name", "text": "at most 16 words" } ] } ],',
     last
       ? '  "options": [],'
       : '  "options": [ exactly 3 different actions the heroes could take next: { "label": "imperative, at most 8 words", "detail": "one sentence on what it risks or could win" } ],',
     '  "facts": [ up to 3 short new facts that later chapters must respect ]',
     '}',
-    'Each panel has its own picture, and a caption, lines, or both; at most 3 lines per panel. Panel 1 is a wide establishing shot of the scene. Panels 2 and 3 are closer shots of the next two moments, each centred on whoever speaks or acts in it, and each visibly different from the others.',
+    'Each panel has its own picture, and a caption, lines, or both; at most 2 lines per panel, because the lines become speech bubbles inside the picture and must leave it visible. Whoever speaks in a panel must be in its picture, face visible. Panel 1 is a wide establishing shot of the scene. Panels 2 and 3 are closer shots of the next two moments, each centred on whoever speaks or acts in it, and each visibly different from the others.',
     last ? 'This is the final chapter: bring the story to a satisfying end and leave "options" empty.'
       : 'Make the three options genuinely different (for example bold, careful, strange) and end the chapter on the moment of decision.',
   ].join('\n');
@@ -572,7 +602,9 @@ function narratorPrompt(story, chapter) {
       : `OPENING SITUATION: ${story.opening}`,
     story.direction ? `DIRECTOR'S STANDING DIRECTION (follow it, never mention it):\n${story.direction}` : '',
     note ? `DIRECTOR'S NOTE FOR THIS CHAPTER (work it in, never mention it):\n${note}` : '',
-    `Write chapter ${chapter.n} of ${story.totalChapters}.${!last && left <= 2 ? ' The end is near: steer toward the finale.' : ''}`,
+    story.totalChapters
+      ? `Write chapter ${chapter.n} of ${story.totalChapters}.${!last && left <= 2 ? ' The end is near: steer toward the finale.' : ''}`
+      : `Write chapter ${chapter.n}. The story is open-ended: keep it moving and deepening, and do not wrap it up.`,
   ].filter(Boolean).join('\n\n');
   return { system, user, last, note: story.nextNote || '' };
 }
@@ -674,10 +706,12 @@ function imageOf(chapter, index) {
   const largest = variants.at(-1);
   return { src: media(largest), srcset: variants.map(variant => `${media(variant)} ${variant.w}w`).join(', '), w: largest.w, h: largest.h };
 }
-const withLayout = chapter => {
-  const layout = computeLayout(chapter.script, chapter.visions);
-  return chapter.script.panels.map((panel, index) => ({ caption: panel.caption, lines: panel.lines, image: imageOf(chapter, index), place: layout[index].caption }));
-};
+// `keep` is what the page must not cover (faces) or should spare (figures, objects), as
+// fractions of the picture; the page places the bubbles itself, at the size it shows them.
+const withLayout = chapter => chapter.script.panels.map((panel, index) => ({
+  caption: panel.caption, lines: panel.lines, image: imageOf(chapter, index),
+  keep: chapter.images?.[index] && !chapter.visions?.[index]?.failed ? chapter.visions?.[index]?.subjects || null : null,
+}));
 const media = image => (image ? `/media/${STORY_ID}/${image.file}` : null);
 
 // Everything the reader page needs, with nothing internal in it (no prompts, errors or seed).
@@ -747,7 +781,7 @@ export function directorView() {
       imageBytes: (chapter.images || []).map(image => (image ? (image.variants?.length ? image.variants.map(variant => variant.bytes) : [image.bytes || null]) : [])), artLate: Boolean(chapter.artLate),
       chosen: chapter.chosen || null, counts, total: counts.reduce((a, b) => a + b, 0), winner: chapter.result?.winner ?? null,
       closesAt: chapter.closesAt || null, extended: chapter.extended || 0, publishedAt: chapter.publishedAt || null,
-      layout: chapter.script ? computeLayout(chapter.script, chapter.visions).map(item => item.caption) : [],
+      looks: (chapter.script?.panels || []).map((_, index) => { const vision = chapter.visions?.[index]; return vision ? { failed: Boolean(vision.failed), faces: (vision.subjects || []).filter(subject => subject.kind === 'face').map(subject => subject.name), anatomy: vision.anatomy || null, paints: vision.paints || null } : null; }),
       visionFailed: Boolean(chapter.images?.some(Boolean)) && (!chapter.visions || chapter.visions.some(vision => vision?.failed)),
       attempts: chapter.attempts || 0, errors: chapter.errors || [], textModel: chapter.textModel || null, directorNote: chapter.directorNote || '',
     });
@@ -762,7 +796,7 @@ export function directorView() {
   };
 }
 
-export function setDials({ review, direction, nextNote, pollMinutes, budgetUsd }) {
+export function setDials({ review, direction, nextNote, pollMinutes, budgetUsd, chapters }) {
   const story = loadStory(STORY_ID);
   if (!story) throw bad('There is no story yet.');
   if (typeof review === 'boolean') story.review = review;
@@ -772,6 +806,13 @@ export function setDials({ review, direction, nextNote, pollMinutes, budgetUsd }
     const budget = Number(budgetUsd);
     if (!(budget >= 0 && budget <= 1000)) throw bad('The monthly budget must be between $0 and $1000.', 400);
     story.monthlyBudgetUsd = budget;
+  }
+  if (chapters !== undefined) {
+    // null or 0: open-ended. A number: the story ends with that chapter.
+    const length = chapters === null || chapters === '' ? 0 : Number(chapters);
+    if (!Number.isInteger(length) || length < 0 || length > 10000) throw bad('The length must be a whole number of chapters, or empty for an open-ended story.', 400);
+    if (length && (length < story.current || (length === story.current && currentOf(story)?.state !== 'generating' && currentOf(story)?.state !== 'review'))) throw bad(`Chapter ${story.current} is already out, so the story must run longer than that.`, 400);
+    story.totalChapters = length || null;
   }
   if (pollMinutes !== undefined) {
     const minutes = Number(pollMinutes);
@@ -817,7 +858,7 @@ function draftOf() {
 export function saveDraft(script) {
   idle();
   const { story, chapter } = draftOf();
-  const clean = validateScript({ ...script, recap: script?.recap || chapter.script.recap, facts: script?.facts ?? chapter.script.facts }, { last: chapter.n >= story.totalChapters });
+  const clean = validateScript({ ...script, recap: script?.recap || chapter.script.recap, facts: script?.facts ?? chapter.script.facts }, { last: isLast(story, chapter.n) });
   saveChapter(STORY_ID, { ...chapter, script: clean, editedAt: iso() });
 }
 
@@ -852,7 +893,8 @@ export function relayout() {
     let done = 0;
     for (let n = 1; n <= story.current; n += 1) {
       const chapter = loadChapter(STORY_ID, n);
-      if (!chapter?.script || !chapter.images?.some(Boolean) || (chapter.visions && !chapter.visions.some(vision => vision?.failed))) continue;
+      // Always the newest chapter; older ones only when they were never looked at properly.
+      if (!chapter?.script || !chapter.images?.some(Boolean) || (n !== story.current && chapter.visions && !chapter.visions.some(vision => !vision || vision.failed || !vision.anatomy))) continue;
       mark(n, 'look');
       const visions = await lookAll(story, chapter, log);
       fence(owner);

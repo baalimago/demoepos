@@ -8,7 +8,7 @@ import { config } from './config.mjs';
 let meter = () => {};
 export function setMeter(fn) { meter = fn; }
 
-async function post(path, body, timeoutMs) {
+async function post(path, body, timeoutMs, step) {
   if (!config.openrouterKey) throw new Error('OPENROUTER_API_KEY is not set');
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
@@ -18,7 +18,7 @@ async function post(path, body, timeoutMs) {
     const cost = Number(usage.cost);
     try {
       meter({
-        api: path, ok, model: json?.model || body.model, requestedModel: body.model, generationId: json?.id || null,
+        ...(step ? { step } : {}), api: path, ok, model: json?.model || body.model, requestedModel: body.model, generationId: json?.id || null,
         costUsd: usage.cost != null && Number.isFinite(cost) ? cost : null,
         promptTokens: usage.prompt_tokens ?? null, completionTokens: usage.completion_tokens ?? null, totalTokens: usage.total_tokens ?? null,
         ms: Date.now() - started, error: error ? String(error).slice(0, 300) : null,
@@ -66,7 +66,7 @@ export function parseJsonLoose(text) {
 
 // Returns { value, cost, model }.
 // image: { bytes, mediaType } makes it a vision call on config.visionModel.
-export async function chatJson({ system, user, maxTokens = 6000, image = null, temperature = 0.9, reasoning = null }) {
+export async function chatJson({ system, user, maxTokens = 6000, image = null, temperature = 0.9, reasoning = null, step = null }) {
   const models = (image ? [config.visionModel, config.textModel] : [config.textModel, ...config.textFallbacks]).filter((model, index, all) => model && all.indexOf(model) === index);
   const content = image
     ? [{ type: 'text', text: user }, { type: 'image_url', image_url: { url: `data:${image.mediaType};base64,${image.bytes.toString('base64')}` } }]
@@ -79,7 +79,7 @@ export async function chatJson({ system, user, maxTokens = 6000, image = null, t
     max_tokens: maxTokens,
     temperature,
     ...(reasoning ? { reasoning: { effort: reasoning } } : {}),
-  }, 120_000);
+  }, 120_000, step);
   const answer = json.choices?.[0]?.message?.content;
   const text = Array.isArray(answer) ? answer.map(part => part.text || '').join('') : answer;
   return { value: parseJsonLoose(text), cost: Number(json.usage?.cost) || 0, model: json.model || models[0] };
@@ -88,7 +88,7 @@ export async function chatJson({ system, user, maxTokens = 6000, image = null, t
 const EXT = { 'image/png': 'png', 'image/jpeg': 'jpg', 'image/webp': 'webp' };
 
 // references: [{ bytes: Buffer, mediaType }]. Returns { bytes, ext, cost }.
-export async function paint({ prompt, references = [], aspectRatio = '16:9' }) {
+export async function paint({ prompt, references = [], aspectRatio = '16:9', step = null }) {
   const json = await post('/images', {
     model: config.imageModel,
     prompt,
@@ -102,7 +102,7 @@ export async function paint({ prompt, references = [], aspectRatio = '16:9' }) {
         image_url: { url: `data:${ref.mediaType};base64,${ref.bytes.toString('base64')}` },
       })),
     } : {}),
-  }, 240_000);
+  }, 240_000, step);
   const item = json.data?.[0];
   if (!item) throw new Error('OpenRouter /images: no image in the response');
   let bytes, mediaType = item.media_type;

@@ -66,7 +66,9 @@ try {
   assert.equal(state.costs.unreportedCalls, 0);
   assert.deepEqual(state.costs.byChapter['1'], { usd: 0.136, calls: 7, text: 0.01, art: 0.12, vision: 0.006, other: 0 });
   assert.equal(state.costs.byChapter.setup.art, 0.04);
-  assert.deepEqual(state.costs.recent.map(entry => entry.step), ['look', 'look', 'look', 'paint', 'paint', 'paint', 'write', 'sheet']);
+  // Each picture is checked right after it is painted; panels 2 and 3 run side by side.
+  assert.deepEqual(state.costs.recent.map(entry => entry.step).sort(), ['look', 'look', 'look', 'paint', 'paint', 'paint', 'sheet', 'write']);
+  assert.deepEqual(state.costs.recent.slice(-3).map(entry => entry.step), ['paint', 'write', 'sheet']);
   assert.equal(state.costs.recent[6].promptTokens, 1200);
   assert.equal(state.costs.recent[6].generationId, 'gen-stub');
   assert.equal(currentOf(state).images.length, 3);

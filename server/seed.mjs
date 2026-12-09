@@ -4,7 +4,7 @@ export const seed = {
   id: 'salt-lantern',
   title: 'The Salt Lantern',
   tagline: 'Two salvagers, one drowned city, and a light that should have stayed under the sea.',
-  chapters: 12,
+  chapters: null, // open-ended; the director can set a length on the desk
   look: 'Modern European adventure comic. Clean confident ink lines, flat painterly colour with soft gradients, '
     + 'teal sea and amber lamplight palette, dramatic cinematic lighting, detailed backgrounds, expressive faces.',
   world: [

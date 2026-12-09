@@ -8,7 +8,7 @@ Architecture and schema: see the architecture proposal (Proposal and Schema tabs
 
 ## What runs today
 
-A proof of concept: one story, "The Salt Lantern" (`server/seed.mjs`), 12 chapters, with voting.
+A proof of concept: one story, "The Salt Lantern" (`server/seed.mjs`), open-ended unless the director sets a length, with voting.
 
 1. The cron tick (or a reader loading the page) starts the story. Setup paints a character model
    sheet once; every scene is then painted with that sheet as a reference so the cast stays the same.
@@ -26,9 +26,13 @@ simpler prompt, then to the previous art marked "late"; a chapter that cannot be
 attempts pauses the story. Every step is saved, and a lease with a heartbeat lets a later tick pick
 up a job whose instance died.
 
-After painting, a vision model reports where faces and subjects are in the picture, and code
-(`computeLayout` in `server/engine.mjs`) puts each caption in a corner of its picture that is clear
-of every face, or below the panel when no corner is clear.
+After each picture is painted, a vision model looks at it once, for two things. It reports
+where the faces and subjects are, and the page (`public/layout.js`) puts the caption in a corner
+and the speech bubbles inside the picture, in reading order (top-left to bottom-right), off every
+face, each with a tail toward its speaker. Where a panel is too small for its words, the caption
+becomes a strip above the picture and the lines go below it. It also checks anatomy (limb counts,
+hands, merged bodies); a picture that fails is painted again, at most twice, and the cleanest
+attempt is kept. Every repaint and every look is a line in the cost ledger.
 
 Every OpenRouter call is appended to a cost ledger (`costs.ndjson` on the volume) with the cost,
 tokens, model and generation id OpenRouter returned; failed calls are recorded too, and a call
@@ -80,7 +84,7 @@ test/           npm test (runs the whole loop against a stand-in for OpenRouter)
 |---|---|
 | `OPENROUTER_API_KEY` | One key for the story model and the painter (`POST /api/v1/images` with character sheets as `input_references`) |
 | `TEXT_MODEL`, `TEXT_FALLBACKS`, `IMAGE_MODEL` | OpenRouter model ids. Defaults: `google/gemini-4-neon`, then `anthropic/claude-fable-5.2`, `openai/gpt-6.2-astra`; `openai/gpt-image-2` |
-| `VISION_MODEL` | Looks at the art for caption placement. Default: the text model |
+| `VISION_MODEL` | Looks at the art: faces for lettering, and anatomy. Default: the text model |
 | `IMAGE_QUALITY`, `IMAGE_FORMAT` | Default `medium`, `webp` |
 | `POLL_MINUTES` | How long a poll stays open. Default 30 for the proof of concept; applies to a story when it is created |
 | `DATA_DIR` | Volume mount, default `/data` |
