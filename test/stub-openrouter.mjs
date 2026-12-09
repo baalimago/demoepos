@@ -2,6 +2,7 @@
 // Speaks just enough of /chat/completions and /images. `fail` makes chosen calls fail.
 import http from 'node:http';
 import zlib from 'node:zlib';
+import encodeJpeg from '../server/vendor/jpeg-encoder.cjs';
 
 function crc32(buffer) {
   let crc = ~0;
@@ -15,6 +16,13 @@ function chunk(type, data) {
   return Buffer.concat([head, body, tail]);
 }
 // A 640x360 PNG: sea-to-lamp gradient with a few shapes, different per seed.
+// A 1344x768 JPEG (a little taller than 16:9), for the crop-and-resize path.
+export function jpeg(seed = 1) {
+  const w = 1344, h = 768, data = new Uint8Array(w * h * 4);
+  for (let i = 0; i < w * h; i += 1) { const x = i % w, y = (i / w) | 0; data[i * 4] = 40 + (y >> 2) + (seed * 9) % 60; data[i * 4 + 1] = y > 500 ? 120 : 60; data[i * 4 + 2] = 110 + (x >> 4); data[i * 4 + 3] = 255; }
+  return encodeJpeg({ data, width: w, height: h }, 80).data;
+}
+
 export function png(seed = 1) {
   const w = 640, h = 360, raw = Buffer.alloc((w * 3 + 1) * h);
   for (let y = 0; y < h; y += 1) {
@@ -76,7 +84,8 @@ export function startStub({ fail = () => false } = {}) {
       return reply(200, { id: 'gen-stub', model: body.model, choices: [{ message: { content: '```json\n' + JSON.stringify(script) + '\n```' } }], usage: { prompt_tokens: 1200, completion_tokens: 400, total_tokens: 1600, cost: 0.01 } });
     }
     if (req.url.endsWith('/images')) {
-      return reply(200, { created: 1, data: [{ b64_json: png(calls.length).toString('base64'), media_type: 'image/png' }], usage: { cost: 0.04 } });
+      const wantsJpeg = body.output_format === 'jpeg';
+      return reply(200, { created: 1, data: [{ b64_json: (wantsJpeg ? jpeg(calls.length) : png(calls.length)).toString('base64'), media_type: wantsJpeg ? 'image/jpeg' : 'image/png' }], usage: { cost: 0.04 } });
     }
     return reply(404, { error: { message: 'stub: unknown path' } });
   });

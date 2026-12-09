@@ -15,6 +15,8 @@ A proof of concept: one story, "The Salt Lantern" (`server/seed.mjs`), 12 chapte
 2. Each chapter is written by the narrator model as JSON (3 panels, each with a picture brief for the
    painter, and 3 options) and checked by code. Each panel is then painted as its own picture: panel 1
    wide (16:9), panels 2 and 3 closer (4:5) with the sheet and panel 1 as references. Lettering is HTML.
+   Pictures arrive as JPEG; the server crops each to its panel's shape and stores copies 480 to 1600
+   pixels wide (`server/images.mjs`, pure JavaScript), and the page picks one with `srcset`.
 3. Readers vote (anonymous cookie id, one vote per poll, changeable until it closes).
 4. When the poll closes the tick tallies, breaks ties and rolls a d20 from the story's seed, and the
    next chapter is written from the winning action and the roll.

@@ -52,13 +52,24 @@ try {
   assert.equal(view.ballot.options.length, 3);
   assert.equal(stub.calls[0].auth, 'Bearer test-key');
   assert.equal(stub.calls.filter(call => call.path.endsWith('/images')).length, 4); // sheet + one picture per panel
-  assert.ok(stub.calls.some(call => Array.isArray(call.body.messages?.[1]?.content) && call.body.messages[1].content[1].image_url.url.startsWith('data:image/png;base64,')));
+  assert.ok(stub.calls.some(call => Array.isArray(call.body.messages?.[1]?.content) && call.body.messages[1].content[1].image_url.url.startsWith('data:image/jpeg;base64,')));
   const [, firstPanel, secondPanel] = stub.calls.filter(call => call.path.endsWith('/images')).map(call => call.body);
   assert.equal(firstPanel.input_references.length, 1); // panel 1: the model sheet rides along
   assert.equal(firstPanel.aspect_ratio, '16:9');
   assert.equal(secondPanel.input_references.length, 2); // panels 2 and 3: the sheet and panel 1
   assert.equal(secondPanel.aspect_ratio, '4:5');
-  assert.equal(new Set(view.chapters[0].panels.map(panel => panel.image)).size, 3); // three different pictures
+  assert.equal(new Set(view.chapters[0].panels.map(panel => panel.image.src)).size, 3); // three different pictures
+  // Each picture is cropped to its panel's shape and served in several widths, never larger than painted.
+  const [wideArt, tallArt] = view.chapters[0].panels.map(panel => panel.image);
+  assert.equal(firstPanel.output_format, 'jpeg');
+  assert.equal(firstPanel.output_compression, 90);
+  assert.deepEqual([wideArt.w, wideArt.h], [1344, 756]); // 16:9 crop of the 1344x768 original
+  assert.deepEqual(wideArt.srcset.split(', ').map(part => part.split(' ')[1]), ['480w', '800w', '1200w', '1344w']);
+  assert.deepEqual([tallArt.w, tallArt.h], [614, 768]); // 4:5 centre crop
+  assert.match(tallArt.srcset, /-w480\.jpg 480w, .*-w614\.jpg 614w$/);
+  const small = await fetch(base + wideArt.srcset.split(' ')[0]);
+  assert.equal(small.headers.get('content-type'), 'image/jpeg');
+  assert.ok((await small.arrayBuffer()).byteLength < 40_000);
   assert.ok(!JSON.stringify(view).includes('Wide shot')); // the painter's brief is not for readers
   // Lettering placement: the stub says Mara's face is top-left in every picture, so no caption sits there.
   const [wide, , third] = view.chapters[0].panels;
@@ -73,9 +84,9 @@ try {
   assert.equal(computeLayout(script, face([0.1, 0.05, 0.3, 0.3]))[0].caption, 'tr');
   assert.equal(computeLayout(script, face([0.8, 0.1, 0.95, 0.4]))[1].caption, null);
   assert.equal(cleanSubjects([{ name: 'x', kind: 'face', box: [100, 200, 300, 400] }, { box: [0, 0, 0, 0] }, null])[0].box[2], 0.3);
-  const image = await fetch(base + view.chapters[0].panels[0].image);
+  const image = await fetch(base + view.chapters[0].panels[0].image.src);
   assert.equal(image.status, 200);
-  assert.equal(image.headers.get('content-type'), 'image/png');
+  assert.equal(image.headers.get('content-type'), 'image/jpeg');
   assert.equal((await fetch(`${base}/media/salt-lantern/..%2Fstory.json`)).status, 404);
   assert.ok(!JSON.stringify(view).includes('seed'));
 
@@ -135,7 +146,7 @@ try {
   await tick();
   view = await until(v => v.chapters.length === 3, 'chapter 3');
   assert.equal(view.chapters[2].artLate, true);
-  assert.deepEqual(view.chapters[2].panels.map(panel => panel.image), view.chapters[1].panels.map(panel => panel.image));
+  assert.deepEqual(view.chapters[2].panels.map(panel => panel.image.src), view.chapters[1].panels.map(panel => panel.image.src));
   failImages = false;
 
   const status = await (await fetch(`${base}/api/status`)).json();

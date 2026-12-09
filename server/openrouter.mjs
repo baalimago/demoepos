@@ -95,6 +95,7 @@ export async function paint({ prompt, references = [], aspectRatio = '16:9' }) {
     aspect_ratio: aspectRatio,
     ...(config.imageQuality ? { quality: config.imageQuality } : {}),
     ...(config.imageFormat ? { output_format: config.imageFormat } : {}),
+    ...(config.imageFormat && config.imageFormat !== 'png' && config.imageCompression ? { output_compression: config.imageCompression } : {}),
     ...(references.length ? {
       input_references: references.map(ref => ({
         type: 'image_url',

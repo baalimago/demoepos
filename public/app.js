@@ -116,36 +116,40 @@ function drawChapter(chapter) {
     parts.push(verdict);
   }
 
+  // Each panel is one card, read top to bottom: the picture (with its caption on it when there
+  // is a spot clear of faces), then the caption if it did not fit, then the lines in order.
   const strip = el('div', 'panels');
   chapter.panels.forEach((panel, index) => {
     const figure = el('figure', `panel ${index === 0 ? 'wide' : 'tall'}`);
     const frame = el('div', 'frame');
     if (panel.image) {
       const img = el('img');
-      img.src = panel.image;
+      if (panel.image.srcset) {
+        img.srcset = panel.image.srcset;
+        img.sizes = index === 0 ? '(max-width: 1000px) 100vw, 950px' : '(max-width: 620px) 100vw, 470px';
+      }
+      if (panel.image.w) { img.width = panel.image.w; img.height = panel.image.h; }
+      img.src = panel.image.src;
       img.alt = `Chapter ${chapter.n}, panel ${index + 1}`;
       img.loading = index === 0 ? 'eager' : 'lazy';
+      img.decoding = 'async';
       frame.append(img);
     } else {
       frame.classList.add('blank');
     }
-    // The server places each caption in a corner that is clear of faces, or below the picture.
     const place = panel.place || 'below';
     const inside = panel.caption && place !== 'below' && panel.image;
     if (inside) frame.append(el('p', `caption ${place}`, panel.caption));
-    if (inside && (place === 'bl' || place === 'br')) figure.classList.add('cap-bottom');
     figure.append(frame);
-    if (panel.caption && !inside) figure.append(el('p', 'caption below', panel.caption));
-    if (panel.lines.length) {
-      const lines = el('div', 'lines');
-      panel.lines.forEach((line, i) => {
-        const bubble = el('p', `bubble ${i % 2 ? 'r' : 'l'}`);
-        if (line.speaker) bubble.append(el('b', '', line.speaker));
-        bubble.append(el('span', '', line.text));
-        lines.append(bubble);
-      });
-      figure.append(lines);
+    const letters = el('figcaption', 'letters');
+    if (panel.caption && !inside) letters.append(el('p', 'caption below', panel.caption));
+    for (const line of panel.lines) {
+      const bubble = el('p', 'bubble');
+      if (line.speaker) bubble.append(el('b', '', line.speaker));
+      bubble.append(el('span', '', line.text));
+      letters.append(bubble);
     }
+    if (letters.children.length) figure.append(letters);
     strip.append(figure);
   });
   parts.push(strip);

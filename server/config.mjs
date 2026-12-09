@@ -23,7 +23,9 @@ export const config = {
   visionModel: env.VISION_MODEL || env.TEXT_MODEL || 'google/gemini-4-neon',
   imageModel: env.IMAGE_MODEL || 'openai/gpt-image-2',
   imageQuality: env.IMAGE_QUALITY ?? 'medium',
-  imageFormat: env.IMAGE_FORMAT ?? 'webp',
+  // JPEG so the server can crop and resize it (images.mjs); 90 keeps the master clean for that.
+  imageFormat: env.IMAGE_FORMAT ?? 'jpeg',
+  imageCompression: Number(env.IMAGE_COMPRESSION ?? 90),
   // How long each poll stays open. The proof of concept runs fast; a real story sets 1440 (daily).
   pollMinutes: Number(env.POLL_MINUTES || 30),
   // How long a background job may go without a heartbeat before the next tick treats it as dead.

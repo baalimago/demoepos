@@ -155,7 +155,7 @@ export function createServer() {
         vote(reader, body.chapter, body.option, body.label);
         return send(res, 200, publicView(reader));
       }
-      const mediaFile = pathname.match(/^\/media\/([a-z0-9-]{1,40})\/([a-z0-9-]{1,40}\.(?:png|jpg|webp))$/);
+      const mediaFile = pathname.match(/^\/media\/([a-z0-9-]{1,40})\/([a-z0-9-]{1,60}\.(?:png|jpg|webp))$/);
       if (mediaFile && req.method === 'GET') return serveMedia(res, mediaFile[1], mediaFile[2]);
       if (pathname.startsWith('/api/admin/')) return await admin(req, res, pathname);
       if (pathname === '/admin') return serveStatic(res, '/admin.html');

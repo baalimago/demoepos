@@ -12,6 +12,7 @@ import { config } from './config.mjs';
 import { seed } from './seed.mjs';
 import { startJob } from './jobs.mjs';
 import { chatJson, paint, setMeter } from './openrouter.mjs';
+import { makeVariants } from './images.mjs';
 import {
   appendCost, castVote, claim, loadChapter, readCosts, loadStory, readJson, readVote, saveChapter, saveStory, storyDir, tally, writeBytes, writeJson,
 } from './store.mjs';
@@ -303,7 +304,7 @@ async function runChapter({ owner, log }) {
       const art = await paintOne(story, chapter, index, images[0], fail);
       fence(owner);
       if (!art) return;
-      images[index] = { file: saveArt(chapter.n, index, art) };
+      images[index] = saveArt(chapter.n, index, art);
       chapter.images = images;
       saveChapter(STORY_ID, chapter);
       log({ step: 'paint', panel: index + 1, ok: true });
@@ -372,7 +373,7 @@ async function runRepaint({ owner, log }) {
   mark(chapter.n, 'repaint');
   const paintPanel = async index => {
     const art = await paintOne(story, chapter, index, images[0], fail);
-    if (art) images[index] = { file: saveArt(chapter.n, index, art) };
+    if (art) images[index] = saveArt(chapter.n, index, art);
   };
   await paintPanel(0);
   await Promise.all(images.slice(1).map((_, offset) => paintPanel(offset + 1)));
@@ -396,10 +397,22 @@ const MEDIA = { png: 'image/png', jpg: 'image/jpeg', webp: 'image/webp' };
 const artReference = image => {
   try { return [{ bytes: readFileSync(join(storyDir(STORY_ID), 'img', image.file)), mediaType: MEDIA[image.file.split('.').pop()] || 'image/png' }]; } catch { return []; }
 };
+// Saves the painter's original (kept as the reference for later panels) and, when it is a JPEG,
+// copies cropped to the panel's shape at the widths the page shows. Returns the image record.
 function saveArt(n, index, art) {
-  const file = `c${String(n).padStart(4, '0')}-p${index + 1}-${randomBytes(3).toString('hex')}.${art.ext}`;
-  writeBytes(join(storyDir(STORY_ID), 'img', file), art.bytes);
-  return file;
+  const base = `c${String(n).padStart(4, '0')}-p${index + 1}-${randomBytes(3).toString('hex')}`;
+  const dir = join(storyDir(STORY_ID), 'img');
+  const file = `${base}.${art.ext}`;
+  writeBytes(join(dir, file), art.bytes);
+  let variants = [];
+  try {
+    variants = (makeVariants(art.bytes, index === 0 ? 16 / 9 : 4 / 5) || []).map(variant => {
+      const name = `${base}-w${variant.w}.jpg`;
+      writeBytes(join(dir, name), variant.bytes);
+      return { file: name, w: variant.w, h: variant.h, bytes: variant.bytes.length };
+    });
+  } catch (error) { console.error('resizing failed, serving the original', error); }
+  return { file, bytes: art.bytes.length, variants };
 }
 
 // One panel's picture: with references first, then a plainer prompt without them. Null if both fail.
@@ -427,7 +440,9 @@ async function look(story, chapter, index, log) {
   if (!image) return { subjects: [], failed: true };
   try {
     const reply = await chatJson({
-      temperature: 0, maxTokens: 2500, image: artReference(image)[0], reasoning: 'low',
+      temperature: 0, maxTokens: 2500, reasoning: 'low',
+      // A mid-size copy is plenty for finding faces and costs fewer tokens than the original.
+      image: artReference(image.variants?.find(variant => variant.w >= 800) || image.variants?.at(-1) || image)[0],
       system: [
         'You locate things in a comic illustration so that lettering can be placed without covering them.',
         'Reply with one JSON object only: { "subjects": [ { "name": "who or what", "kind": "face" | "figure" | "object", "box": [x0, y0, x1, y1] } ] }',
@@ -650,7 +665,15 @@ function quickTally(n, size) {
 
 // What the reader gets per panel: its words, its picture and where the caption sits. The
 // painter's description stays behind. (chapter.image is the single-picture format of the first live story.)
-const imageOf = (chapter, index) => media(chapter.images?.[index] || chapter.images?.[0] || chapter.image);
+// For the page: the largest copy as src, every copy in srcset, and the size for layout.
+function imageOf(chapter, index) {
+  const image = chapter.images?.[index] || chapter.images?.[0] || chapter.image;
+  if (!image) return null;
+  const variants = image.variants || [];
+  if (!variants.length) return { src: media(image), srcset: null, w: null, h: null };
+  const largest = variants.at(-1);
+  return { src: media(largest), srcset: variants.map(variant => `${media(variant)} ${variant.w}w`).join(', '), w: largest.w, h: largest.h };
+}
 const withLayout = chapter => {
   const layout = computeLayout(chapter.script, chapter.visions);
   return chapter.script.panels.map((panel, index) => ({ caption: panel.caption, lines: panel.lines, image: imageOf(chapter, index), place: layout[index].caption }));
@@ -720,7 +743,8 @@ export function directorView() {
     const options = chapter.script?.options || [];
     const counts = chapter.result?.counts || (options.length ? tally(STORY_ID, n, options.length) : []);
     chapters.push({
-      n, state: chapter.state, script: chapter.script || null, images: (chapter.script?.panels || []).map((_, index) => imageOf(chapter, index)), artLate: Boolean(chapter.artLate),
+      n, state: chapter.state, script: chapter.script || null, images: (chapter.script?.panels || []).map((_, index) => imageOf(chapter, index)?.src || null),
+      imageBytes: (chapter.images || []).map(image => (image ? (image.variants?.length ? image.variants.map(variant => variant.bytes) : [image.bytes || null]) : [])), artLate: Boolean(chapter.artLate),
       chosen: chapter.chosen || null, counts, total: counts.reduce((a, b) => a + b, 0), winner: chapter.result?.winner ?? null,
       closesAt: chapter.closesAt || null, extended: chapter.extended || 0, publishedAt: chapter.publishedAt || null,
       layout: chapter.script ? computeLayout(chapter.script, chapter.visions).map(item => item.caption) : [],
