@@ -88,10 +88,11 @@ export function startStub({ fail = () => false, anatomy = () => false } = {}) {
         title: `Stub chapter ${n}`,
         recap: `Things happened in chapter ${n}.`,
         panels: [
-          { picture: 'Wide shot: Mara and Odo in a small skiff at dusk beside a drowned bell tower, the Salt Lantern glowing blue.', caption: `Chapter ${n} opens over the drowned rooftops of Verrow, and the lantern burns cold blue.`, lines: [] },
-          { picture: 'Close on Mara holding the glowing lantern at arm\'s length, Odo behind her.', caption: '', lines: [{ speaker: 'Mara', text: 'It lit itself. I did not touch anything!' }, { speaker: 'Odo', text: 'Then put it down. Slowly.' }] },
-          { picture: 'The dark water beside the skiff, a huge shape turning below the surface.', caption: 'Out in the dark water, something turns.', lines: [{ speaker: 'Mara', text: 'Too late for slowly.' }] },
+          { shot: { size: 'wide', angle: 'high', light: 'last grey daylight', mood: 'quiet, uneasy' }, picture: 'Wide shot: Mara and Odo in a small skiff at dusk beside a drowned bell tower, the Salt Lantern glowing blue.', caption: `Chapter ${n} opens over the drowned rooftops of Verrow, and the lantern burns cold blue.`, lines: [] },
+          { shot: { size: 'Medium shot', angle: 'eye', light: 'blue lantern glow from below', mood: 'startled' }, picture: 'Close on Mara holding the glowing lantern at arm\'s length, Odo behind her.', caption: '', lines: [{ speaker: 'Mara', text: 'It lit itself. I did not touch anything!' }, { speaker: 'Odo', text: 'Then put it down. Slowly.' }] },
+          { shot: { size: 'detail', angle: 'top', light: 'faint blue on black water', mood: 'dread' }, picture: 'The dark water beside the skiff, a huge shape turning below the surface.', caption: 'Out in the dark water, something turns. A Tidewarden cutter idles by the bell tower.', lines: [{ speaker: 'Mara', text: 'Too late for slowly. Tower, bilge, or the cutter?' }] },
         ],
+        dilemma: last ? '' : 'Something huge is rising under the skiff. What do Mara and Odo do with the lantern?',
         options: last ? [] : [
           { label: `Row for the bell tower (${n})`, detail: 'Fast and exposed, but it has a door.' },
           { label: 'Douse the lantern in the bilge', detail: 'It may go dark, or it may not like that.' },

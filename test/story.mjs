@@ -59,6 +59,18 @@ try {
   assert.equal(firstPanel.aspect_ratio, '16:9');
   assert.equal(secondPanel.input_references.length, 2); // panels 2 and 3: the sheet and panel 1
   assert.equal(secondPanel.aspect_ratio, '4:5');
+  assert.match(secondPanel.prompt, /Medium shot/); // the narrator's shot plan reaches the painter
+  assert.match(firstPanel.prompt, /Wide shot[^]*Camera high[^]*quiet, uneasy/);
+  assert.equal(stub.calls.filter(call => call.path.endsWith('/images')).at(-1).body.input_references.length, 1); // a detail shot is painted from the cast sheet alone
+  assert.equal(view.ballot.dilemma, 'Something huge is rising under the skiff. What do Mara and Odo do with the lantern?');
+  // The narrator's reply must set the vote up: a question, and options that use only what the chapter showed.
+  const sample = { title: 't', recap: 'r', dilemma: 'The guard wants a name. Who does Mara say she is?', panels: ['wide', 'medium', 'close'].map(size => ({ picture: 'Mara and Odo at the gate, waiting.', shot: { size }, caption: 'Mara and Odo reach the gate.', lines: [] })) };
+  const options = [{ label: 'Give her real name', detail: 'Honest and quick, but the guard may know it.' }, { label: 'Claim to be a pilgrim', detail: 'It may pass, but pilgrims get searched.' }, { label: 'Call on the Hollow Saints', detail: 'A gale would scatter the guard, but binds them to a favour.' }];
+  assert.throws(() => validateScript({ ...sample, options }, { strict: true }), /relies on "Hollow", "Saints"/);
+  assert.throws(() => validateScript({ ...sample, dilemma: '', options: options.slice(0, 2) }, { strict: true }), /dilemma/);
+  assert.throws(() => validateScript({ ...sample, options: options.slice(0, 2), panels: sample.panels.map(panel => ({ ...panel, shot: { size: 'wide' } })) }, { strict: true }), /different shot sizes/);
+  assert.equal(validateScript({ ...sample, options }).options.length, 3); // a director's edit is not held to that
+  assert.equal(validateScript({ ...sample, options: options.slice(0, 2) }, { strict: true, known: 'Mara Odo' }).panels[2].shot.size, 'close');
   assert.equal(new Set(view.chapters[0].panels.map(panel => panel.image.src)).size, 3); // three different pictures
   // Each picture is cropped to its panel's shape and served in several widths, never larger than painted.
   const [wideArt, tallArt] = view.chapters[0].panels.map(panel => panel.image);
@@ -99,11 +111,11 @@ try {
   assert.equal(cleanSubjects([{ name: 'x', kind: 'face', box: [100, 200, 300, 400] }, { box: [0, 0, 0, 0] }, null])[0].box[2], 0.3);
   // Anatomy: the stub's first look saw a three-armed Mara, so panel 1 was painted twice and
   // the second, clean picture was kept. The other panels were painted once.
-  const paints = stub.calls.filter(call => call.path.endsWith('/images') && /One comic panel/.test(call.body.prompt));
+  const paints = stub.calls.filter(call => call.path.endsWith('/images') && /One panel of a comic/.test(call.body.prompt));
   assert.equal(paints.length, 4);
   assert.match(paints[1].body.prompt, /thrown away for these mistakes.*Mara Venn is drawn with 3 arms/);
   assert.doesNotMatch(paints[0].body.prompt, /thrown away/);
-  assert.match(paints[0].body.prompt, /top quarter of the picture calm/);
+  assert.match(paints[0].body.prompt, /not a poster[^]*leave one calm, low-detail area/);
   const ledger = costSummary(20).recent.map(entry => entry.step);
   assert.equal(ledger.filter(step => step === 'repaint').length, 1);
   assert.equal(ledger.filter(step => step === 'look').length, 4);

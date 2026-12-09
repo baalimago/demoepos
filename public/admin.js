@@ -134,18 +134,67 @@ function genesisCard(story, genesis) {
         h('ul', {}, question.options.map((option, index) => h('li', { class: (genesis.closed ? question.winner === index : best > 0 && option.votes === best) ? 'lead' : '' },
           h('span', {}, option.label), h('b', {}, genesis.closed && question.winner === index && question.by === 'chance' ? 'by chance' : genesis.closed && question.winner === index && question.by === 'default' ? 'default' : String(option.votes))))));
     })),
+    !genesis.closed && suggestionList(genesis),
     !genesis.closed && h('div', { class: 'row-actions' },
       h('button', { class: 'primary', type: 'button', onclick: () => act('genesis/close', {}, 'Vote closed. The world is being built.') }, 'Close the vote and build the world now')),
     !genesis.closed && h('p', { class: 'muted' }, 'Anything you write under "Standing direction" before it closes goes to the world-builder as your note.'),
   );
 }
 
+// Readers' own ideas waiting for a yes or no, and the ones already on the ballot.
+function suggestionList(genesis) {
+  const titleOf = id => genesis.questions.find(question => question.id === id)?.title || id;
+  const waiting = genesis.suggestions.filter(item => item.state === 'pending');
+  const live = genesis.suggestions.filter(item => item.state === 'approved');
+  if (!waiting.length && !live.length) return h('p', { class: 'muted' }, 'No reader has suggested an option of their own yet. Suggestions appear here for your approval before anyone else sees them.');
+  const row = (item, buttons) => h('li', {}, h('div', {}, h('small', {}, titleOf(item.question)), h('b', {}, item.label), item.detail && h('span', {}, item.detail)), h('div', { class: 'row-actions' }, buttons));
+  return h('div', { class: 'ideas' },
+    waiting.length ? h('h3', {}, `Readers' ideas waiting for you (${waiting.length})`) : null,
+    waiting.length ? h('ul', {}, waiting.map(item => row(item, [
+      h('button', { class: 'primary', type: 'button', onclick: () => act('suggestion/approve', { id: item.id }, 'On the ballot.') }, 'Approve'),
+      h('button', { type: 'button', onclick: () => act('suggestion/reject', { id: item.id }, 'Rejected.') }, 'Reject')]))) : null,
+    live.length ? h('h3', {}, 'Readers\' ideas on the ballot') : null,
+    live.length ? h('ul', {}, live.map(item => row(item, [h('button', { type: 'button', onclick: () => act('suggestion/reject', { id: item.id }, 'Taken off the ballot.') }, 'Take off')]))) : null);
+}
+
+// The pitch: what the world-builder made, the vote on it, and the director's override.
+function pitchCard(story, pitch) {
+  const left = Math.max(0, Math.round((Date.parse(pitch.closesAt) - (Date.now() + skew)) / 60000));
+  const share = pitch.total ? Math.round((pitch.roll / pitch.total) * 100) : 0;
+  return h('section', { class: 'card' },
+    h('h2', {}, pitch.rebuilding ? `Pitch ${pitch.n + 1} is being made` : `Pitch ${pitch.n} of at most ${pitch.maxPitches}`),
+    story.error && h('p', { class: 'alert' }, story.error),
+    pitch.rebuilding
+      ? h('p', { class: 'muted' }, S.jobRunning ? 'The world-builder is writing a different story from the same choices, and the cast is being painted.' : 'Waiting for the next tick to build it.')
+      : [
+        h('p', {}, h('b', {}, `${story.title}. `), story.tagline),
+        pitch.sheet && h('img', { class: 'art', src: pitch.sheet, alt: 'The cast sheet for this pitch' }),
+        h('p', {}, `Run with it: ${pitch.keep}. Roll again: ${pitch.roll} (${share}%). `, pitch.last ? 'This is the last pitch, so it runs whatever the vote.' : `Rolling again needs more than ${Math.round(pitch.needs * 100)}%. `, `The vote closes in about ${left} min; no votes means run with it.`),
+        h('div', { class: 'row-actions' },
+          h('button', { class: 'primary', type: 'button', onclick: () => act('pitch/proceed', {}, 'Running with it. Chapter 1 is being made.') }, 'Run with it now'),
+          !pitch.last && h('button', { type: 'button', onclick: () => act('pitch/reroll', {}, 'Rolling a new pitch.') }, 'Roll again now'),
+          h('button', { type: 'button', onclick: () => act('pitch/count', {}, 'Counted.') }, 'Count the votes now')),
+      ],
+    pitch.history.length ? h('ul', { class: 'looks' }, pitch.history.map(item => h('li', {}, h('b', {}, `Pitch ${item.n}: `), `${item.title}. ${item.decision === 'reroll' ? 'Rolled again' : 'Accepted'} (${item.roll} to roll, ${item.keep} to keep; decided by ${item.by}).`))) : null,
+  );
+}
+
 // What the founding vote produced: the story's goal, rules and cast.
+// The art style, editable. Saving a new one repaints the cast sheet before the next picture.
+function artStyle(story) {
+  if (!story.look) return null;
+  const look = h('textarea', { rows: 4, maxLength: 700, oninput: mark }, story.look);
+  return h('details', {}, h('summary', {}, 'Art style'),
+    field('What the painter is told about the style', look, 'Changing it applies from the next picture on. The cast sheet is painted again in the new style first. Use Repaint to redo the newest chapter.'),
+    h('button', { type: 'button', onclick: () => act('dials', { look: look.value }, 'Art style saved.') }, 'Save art style'));
+}
+
 function bible(story) {
   if (!story.objective && !story.rules?.length) return null;
   return h('section', { class: 'card' },
     h('h2', {}, 'The story'),
     story.backstory && h('p', {}, h('b', {}, 'Backstory: '), story.backstory),
+    artStyle(story),
     story.objective && h('p', {}, h('b', {}, 'Objective: '), story.objective),
     story.stakes && h('p', {}, h('b', {}, 'If they fail: '), story.stakes),
     story.opposition && h('p', {}, h('b', {}, 'In their way: '), story.opposition),
@@ -158,7 +207,7 @@ function bible(story) {
 function summary(story, current) {
   const state = story.status === 'running' && current
     ? { open: 'Poll open', generating: 'Generating', review: 'Draft waiting for you', closed: 'Closed' }[current.state]
-    : { genesis: S.genesis?.closed ? 'Building the world' : 'Founding vote', setup: 'Setting up', paused: 'Paused', ended: 'Ended', running: 'Running' }[story.status];
+    : { pitch: S.pitch?.rebuilding ? 'Rolling a new pitch' : `Pitch ${S.pitch?.n || ''} vote`, genesis: S.genesis?.closed ? 'Building the world' : 'Founding vote', setup: 'Setting up', paused: 'Paused', ended: 'Ended', running: 'Running' }[story.status];
   const tone = story.status === 'paused' ? 'bad' : current?.state === 'review' ? 'warn' : 'ok';
   return h('section', { class: 'summary' },
     h('div', {}, h('p', { class: 'kicker' }, 'Now directing'), h('h1', {}, story.title)),
@@ -175,6 +224,7 @@ function summary(story, current) {
 // ---- the stage: whatever the current chapter needs from the director ----------------------
 
 function stage(story, current) {
+  if (S.pitch && (story.status === 'pitch' || story.resumeTo === 'pitch')) return pitchCard(story, S.pitch);
   if (S.genesis && !story.current && (story.status === 'genesis' || story.resumeTo === 'genesis')) return genesisCard(story, S.genesis);
   if (story.status === 'setup') return h('section', { class: 'card' }, h('h2', {}, 'Setting up'), h('p', {}, 'Painting the character model sheet and writing chapter 1.'));
   if (!current) return null;
@@ -244,7 +294,8 @@ function pollCard(story, chapter) {
       act('generate', body, `Chapter ${chapter.n + 1} is being generated.`).then(() => { pick = 'leading'; });
     } }, `Close the poll and generate chapter ${chapter.n + 1}`),
     h('div', { class: 'row-actions' },
-      h('button', { type: 'button', onclick: () => act('repaint', {}, 'Repainting all three panels.') }, 'Repaint this chapter\'s art')),
+      h('button', { type: 'button', onclick: () => act('repaint', {}, 'Repainting all three panels.') }, 'Repaint this chapter\'s art'),
+      !chapter.total && h('button', { type: 'button', onclick: () => act('chapter/rewrite', {}, 'Writing and painting it again.') }, 'Rewrite this chapter (no votes yet)')),
   );
 }
 

@@ -6,7 +6,7 @@ import { tick, lastTick, nudge } from './tick.mjs';
 import { randomBytes } from 'node:crypto';
 import * as engine from './engine.mjs';
 import { sessionOf, signIn, signOut } from './auth.mjs';
-const { archiveView, engineStatus, genesisVote, listArchive, publicView, shareView, vote } = engine;
+const { archiveView, engineStatus, genesisVote, listArchive, pitchVote, publicView, shareView, suggest, vote } = engine;
 import { storyDir } from './store.mjs';
 import { activeJobs, getJob, recentJobs } from './jobs.mjs';
 
@@ -44,6 +44,9 @@ export function shareTags(share, origin, n) {
     title = `${share.story.title}, chapter ${share.chapter.n}: ${share.chapter.title}`;
     description = clip(share.chapter.opening || share.story.tagline, 200);
     path = `/chapter/${share.chapter.n}`; type = 'article';
+  } else if (share?.pitching) {
+    title = `${share.story.title}: run with it or roll again? · Demoepos`;
+    description = clip(`The readers founded a new comic. The pitch: ${share.story.tagline} Vote to run with it or roll again.`, 220);
   } else if (share?.founding) {
     title = 'Vote on the next story · Demoepos';
     description = 'A new comic is about to begin and it does not exist yet. Vote on its age, its world, its magic, its heroes and what they are after.';
@@ -202,12 +205,18 @@ async function admin(req, res, pathname) {
     case 'draft/publish': engine.publishDraft(); break;
     case 'draft/rewrite': job = engine.rewriteDraft(body.note); break;
     case 'repaint': job = engine.repaint(); break;
+    case 'chapter/rewrite': job = engine.rewriteChapter(body.note); break;
     case 'relayout': job = engine.relayout(); break;
     case 'option': engine.editOption(body.index, body); break;
     case 'pause': engine.setPaused(true); break;
     case 'resume': engine.setPaused(false); nudge(true); break;
     case 'restart': engine.restartStory(body); nudge(true); break;
     case 'genesis/close': job = engine.closeGenesisNow(); break;
+    case 'pitch/count': job = engine.settlePitch(null); break;
+    case 'pitch/proceed': job = engine.settlePitch('proceed'); break;
+    case 'pitch/reroll': job = engine.settlePitch('reroll'); break;
+    case 'suggestion/approve': engine.moderate(body.id, 'approve'); break;
+    case 'suggestion/reject': engine.moderate(body.id, 'reject'); break;
     default: return send(res, 404, { error: 'Not found' });
   }
   console.log(`admin ${name}: ${action}`);
@@ -236,13 +245,23 @@ export function createServer() {
         if (!voteBudget(address)) return send(res, 429, { error: 'Too many requests. Try again in a minute.' }, { 'retry-after': '60' });
         const body = await readBody(req);
         const reader = readerOf(req, res, true);
-        if (body.genesis !== undefined) genesisVote(reader, body.genesis, body.option, body.label, address);
+        if (body.pitch !== undefined) pitchVote(reader, body.pitch, address);
+        else if (body.genesis !== undefined) genesisVote(reader, body.genesis, body.option, body.label, address);
         else vote(reader, body.chapter, body.option, body.label, address);
         return send(res, 200, publicView(reader));
       }
       if (pathname === '/api/archive' && req.method === 'GET') return send(res, 200, { stories: listArchive() });
       const old = pathname.match(/^\/api\/archive\/(archive-[0-9]{14})$/);
       if (old && req.method === 'GET') return (found => found ? send(res, 200, found) : send(res, 404, { error: 'Unknown story' }))(archiveView(old[1]));
+      if (pathname === '/api/suggest') {
+        if (req.method !== 'POST') return send(res, 405, { error: 'POST only' }, { allow: 'POST' });
+        const address = clientOf(req);
+        if (!voteBudget(address)) return send(res, 429, { error: 'Too many requests. Try again in a minute.' }, { 'retry-after': '60' });
+        const body = await readBody(req);
+        const reader = readerOf(req, res, true);
+        suggest(reader, body.genesis, body.label, body.detail, address);
+        return send(res, 200, publicView(reader));
+      }
       const mediaFile = pathname.match(/^\/media\/([a-z0-9-]{1,40})\/([a-z0-9-]{1,60}\.(?:png|jpg|webp))$/);
       if (mediaFile && req.method === 'GET') return serveMedia(res, mediaFile[1], mediaFile[2]);
       if (pathname.startsWith('/api/admin/')) return await admin(req, res, pathname);

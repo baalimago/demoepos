@@ -57,7 +57,7 @@ function render() {
       $('founded-cards').replaceChildren(...questionCards(story.founding.map(question => ({ ...question, myVote: null })), true));
     }
     $('from-archive').hidden = !archive;
-    $('issue').textContent = genesis ? 'A new story is being founded' : archive ? `From the archive · ${chapters.length} chapter${chapters.length === 1 ? '' : 's'}` : chapters.length
+    $('issue').textContent = view.pitch ? `The pitch · number ${view.pitch.n} of at most ${view.pitch.maxPitches}` : genesis ? 'A new story is being founded' : archive ? `From the archive · ${chapters.length} chapter${chapters.length === 1 ? '' : 's'}` : chapters.length
       ? `Chapter ${chapters.length}${story.totalChapters ? ` of ${story.totalChapters}` : ''}${story.status === 'ended' ? ' · complete' : ''}`
       : 'Issue #1 is on the press';
   }
@@ -95,6 +95,9 @@ function render() {
   const founding = $('genesis');
   founding.hidden = !genesis;
   if (genesis) drawGenesis(founding, genesis);
+  const pitchBox = $('pitch');
+  pitchBox.hidden = !view.pitch || view.pitch.rebuilding;
+  if (!pitchBox.hidden) drawPitch(pitchBox, view.pitch, story);
   const press = $('press');
   press.hidden = !(generating && newest);
   if (!press.hidden) drawPress(press, view.progress, genesis ? 'The votes are counted. The world is being built from them; then chapter one is written and painted. It takes a few minutes.' : chapters.length
@@ -315,7 +318,7 @@ const timerText = (closesAt, what = 'Poll') => { const left = remaining(closesAt
 function drawBallot(box, ballot) {
   const voted = ballot.myVote != null;
   const head = el('div', 'ballot-head');
-  head.append(el('h2', '', 'What happens next?'));
+  head.append(el('h2', '', ballot.dilemma || 'What happens next?'));
   const timer = el('p', 'timer');
   timer.id = 'timer';
   timer.dataset.closes = ballot.closesAt;
@@ -349,12 +352,12 @@ function drawBallot(box, ballot) {
   box.replaceChildren(head, list, hint);
 }
 
-async function castVote(chapter, option, label, genesis) {
+async function castVote(chapter, option, label, genesis, pitch) {
   if (busy) return;
   busy = true;
   try {
     const response = await fetch('/api/vote', {
-      method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(genesis ? { genesis, option, label } : { chapter, option, label }),
+      method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(pitch ? { pitch } : genesis ? { genesis, option, label } : { chapter, option, label }),
     });
     if (response.ok) apply(await response.json()); else await load();
   } catch { /* the next poll shows the truth */ }
@@ -366,6 +369,8 @@ async function castVote(chapter, option, label, genesis) {
 // Before a story exists, readers vote on what it will be. One card per question; an answer
 // can be changed until the vote closes.
 function drawGenesis(box, genesis) {
+  // Someone is typing an idea of their own: leave the ballot as it is until they are done.
+  if ([...box.querySelectorAll('.suggest input')].some(input => input.value.trim() || input === document.activeElement)) return;
   const head = el('div', 'ballot-head');
   head.append(el('h2', '', genesis.closed ? 'The readers have spoken' : 'Found the next story'));
   if (!genesis.closed) {
@@ -379,9 +384,9 @@ function drawGenesis(box, genesis) {
   const answered = genesis.questions.filter(question => question.myVote != null).length;
   const intro = el('p', 'hint lead', genesis.closed
     ? 'These choices are now the law of the new story: its age, its world, its heroes and what they are after.'
-    : `The next story does not exist yet. Answer as many of the ${genesis.questions.length} questions as you like; the winners decide its age, its world, its rules, its heroes and their goal.${answered ? ` You have answered ${answered} of ${genesis.questions.length}.` : ''}`);
+    : `The next story does not exist yet. Answer as many of the ${genesis.questions.length} questions as you like, or add an idea of your own to any of them; the winners decide its age, its world, its look, its heroes and their goal.${answered ? ` You have answered ${answered} of ${genesis.questions.length}.` : ''}`);
   const cards = el('div', 'questions');
-  cards.append(...questionCards(genesis.questions, genesis.closed));
+  cards.append(...questionCards(genesis.questions, genesis.closed, true));
   const foot = el('p', 'hint', genesis.closed ? '' : genesis.extended && !genesis.voters
     ? 'No votes yet, so the vote stays open. The story is built as soon as someone has voted and the timer runs out.'
     : 'Ties, and questions nobody answers, are settled by chance. When the timer runs out the world is built and chapter one follows.');
@@ -389,7 +394,7 @@ function drawGenesis(box, genesis) {
 }
 
 // One card per founding question. Closed: the winner is marked and every count shows.
-function questionCards(questions, closed) {
+function questionCards(questions, closed, live = false) {
   return questions.map(question => {
     const card = el('section', 'question');
     const title = el('h3');
@@ -398,6 +403,7 @@ function questionCards(questions, closed) {
     const voted = question.myVote != null || closed;
     const list = el('div', 'options');
     question.options.forEach((option, index) => {
+      if (option.gone) return; // taken off the ballot; its place is kept so the others' numbers hold
       const won = closed && question.winner === index;
       const button = el('button', `option slim${question.myVote === index ? ' mine' : ''}${won ? ' won' : ''}`);
       button.type = 'button';
@@ -407,6 +413,7 @@ function questionCards(questions, closed) {
       const label = el('span', 'label', option.label);
       if (question.myVote === index) label.append(el('em', 'tag yours', 'Your vote'));
       if (won) label.append(el('em', 'tag winner', 'Winner'));
+      if (option.reader) label.append(el('em', 'tag idea', 'A reader\'s idea'));
       button.append(label);
       if (option.detail) button.append(el('span', 'detail', option.detail));
       if (voted) {
@@ -418,8 +425,98 @@ function questionCards(questions, closed) {
       list.append(button);
     });
     card.append(list);
+    if (live && !closed) card.append(suggestBox(question));
     return card;
   });
+}
+
+// "Add your own": a reader's idea for this question. It shows for everyone once the director
+// has let it through.
+function suggestBox(question) {
+  const wrap = el('div', 'suggest');
+  for (const label of question.pending || []) wrap.append(el('p', 'waiting', `Your idea “${label}” is waiting for the director's nod.`));
+  if (!question.canSuggest) return wrap;
+  const fold = el('details');
+  fold.append(el('summary', '', question.id === 'character' ? 'Describe a character you want' : 'Add your own'));
+  const name = el('input'), detail = el('input'), send = el('button', 'send', 'Suggest it'), note = el('p', 'suggest-note');
+  name.maxLength = 60; detail.maxLength = 160;
+  name.placeholder = question.id === 'character' ? 'Who? For example: a one-eyed ship\'s cat' : question.id === 'style' ? 'A style, for example: woodcut print' : 'Your option, in a few words';
+  detail.placeholder = question.id === 'style' ? 'How it looks: line, colour, mood' : 'One line that sells it';
+  name.setAttribute('aria-label', `Your own answer to: ${question.prompt}`);
+  detail.setAttribute('aria-label', 'One line describing it');
+  send.type = 'button';
+  send.onclick = async () => {
+    if (name.value.trim().length < 3) { note.textContent = 'Give it a name of at least 3 characters.'; return; }
+    send.disabled = true;
+    try {
+      const response = await fetch('/api/suggest', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ genesis: question.id, label: name.value, detail: detail.value }) });
+      const body = await response.json();
+      if (!response.ok) { note.textContent = body.error || 'That did not work.'; send.disabled = false; return; }
+      name.value = ''; detail.value = '';
+      apply(body);
+    } catch { note.textContent = 'That did not work. Try again.'; send.disabled = false; }
+  };
+  fold.append(name, detail, send, note, el('p', 'suggest-note', 'Others can vote for it once the director has approved it.'));
+  wrap.append(fold);
+  return wrap;
+}
+
+// ---- the pitch -----------------------------------------------------------------------------
+// The world-builder's story is an offer. Readers run with it or roll again; rolling again
+// needs a bigger majority every time.
+function drawPitch(box, pitch, story) {
+  const head = el('div', 'ballot-head');
+  head.append(el('h2', '', pitch.last ? 'The final pitch' : `Pitch ${pitch.n}: run with it, or roll again?`));
+  const timer = el('p', 'timer');
+  timer.id = 'timer';
+  timer.dataset.closes = pitch.closesAt;
+  timer.dataset.what = 'Vote';
+  timer.textContent = timerText(pitch.closesAt, 'Vote');
+  head.append(timer);
+  const parts = [head];
+  parts.push(el('p', 'hint lead', 'This is the story built from the founding vote: its title, backstory and goal are above, and this is its cast. Keep it, or ask for a different story from the same choices.'));
+  if (pitch.sheet) {
+    const img = el('img', 'sheet');
+    img.src = pitch.sheet; img.alt = 'The cast, as the painter will draw them'; img.loading = 'lazy';
+    parts.push(img);
+  }
+  if (story.cast?.length) {
+    const cast = el('ul', 'cast');
+    for (const member of story.cast) { const li = el('li'); li.append(el('b', '', member.name), el('span', '', member.nature)); cast.append(li); }
+    parts.push(cast);
+  }
+  const share = pitch.total ? Math.round((pitch.roll / pitch.total) * 100) : 0;
+  const list = el('div', 'options two');
+  const choice = (key, letter, label, detail, votes) => {
+    const button = el('button', `option${pitch.myVote === key ? ' mine' : ''}`);
+    button.type = 'button';
+    button.disabled = busy || (key === 'reroll' && pitch.last);
+    const name = el('span', 'label', label);
+    if (pitch.myVote === key) name.append(el('em', 'tag yours', 'Your vote'));
+    button.append(el('span', 'letter', letter), name, el('span', 'detail', detail));
+    if (pitch.myVote) button.append(el('span', 'count', `${votes} vote${votes === 1 ? '' : 's'}`));
+    button.onclick = () => castVote(null, null, null, null, key);
+    return button;
+  };
+  list.append(
+    choice('proceed', '✓', 'Run with it', 'This is the story. Chapter one gets written and painted.', pitch.keep),
+    choice('reroll', '↻', 'Roll again', pitch.last ? 'Not this time: this is the last pitch.' : 'Same choices, a different story: new world, new heroes, new goal.', pitch.roll),
+  );
+  parts.push(list);
+  if (!pitch.last) {
+    const need = Math.round(pitch.needs * 100);
+    const meter = el('div', 'pressure');
+    const fill = el('span', 'fill'), line = el('span', 'line');
+    fill.style.width = `${share}%`; line.style.left = `${need}%`;
+    meter.append(fill, line);
+    meter.setAttribute('role', 'img');
+    meter.setAttribute('aria-label', `${share}% want to roll again; more than ${need}% is needed`);
+    parts.push(meter, el('p', 'hint', `Rolling again needs more than ${need}% of the votes this time${pitch.myVote ? ` (now ${share}%)` : ''}. The bar rises with every roll, and pitch ${pitch.maxPitches} is final, so the story always starts. No votes means run with it.`));
+  } else {
+    parts.push(el('p', 'hint', 'The readers rolled as often as they could. This one runs when the timer ends.'));
+  }
+  if (pitch.history.length) parts.push(el('p', 'hint', `Turned down so far: ${pitch.history.filter(item => item.decision === 'reroll').map(item => `“${item.title}” (${item.roll} to ${item.keep}${item.by === 'director' ? ', by the director' : ''})`).join(', ')}.`));
+  box.replaceChildren(...parts);
 }
 
 // How a chapter's poll went: every option with its count, the winner marked.
@@ -453,7 +550,7 @@ const PANEL_WORD = { waiting: 'waiting', painting: 'being painted', checking: 'b
 
 function drawPress(box, progress, fallback, n) {
   const head = el('header', 'press-head');
-  const making = progress?.what === 'founding' ? 'The new story is being made' : `Chapter ${progress?.chapter || n} is on the press`;
+  const making = progress?.what === 'pitch' ? 'The pitch is being made' : progress?.what === 'founding' ? 'The new story is being made' : `Chapter ${progress?.chapter || n} is on the press`;
   head.append(el('span', 'stamp', 'In the making'), el('h2', '', making));
   if (progress) {
     const clock = el('p', 'elapsed');

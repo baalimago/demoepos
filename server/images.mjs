@@ -50,7 +50,7 @@ export function makeCopy(bytes, w, h, quality = 85) {
 
 // aspect is width / height of the panel. Returns [{ bytes, w, h }] from small to large, or
 // null when the picture is not a JPEG we can read (the caller then serves the original).
-export function makeVariants(bytes, aspect, quality = 82) {
+export function makeVariants(bytes, aspect, quality = 88) {
   if (!(bytes[0] === 0xff && bytes[1] === 0xd8)) return null;
   let image;
   try { image = decode(bytes, { useTArray: true, maxMemoryUsageInMB: 384, maxResolutionInMP: 30 }); } catch { return null; }

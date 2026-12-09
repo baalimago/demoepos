@@ -199,6 +199,10 @@ export function advance() {
     if (!story.genesis.result && now() >= Date.parse(story.genesis.closesAt)) story = closeGenesis(story);
     return story.genesis.result ? started(dispatch('genesis', {}, runGenesis)) : [];
   }
+  if (story.status === 'pitch') {
+    if (!story.pitch.rebuilding && now() >= Date.parse(story.pitch.closesAt)) story = decidePitch(story);
+    if (story.status === 'pitch') return story.pitch.rebuilding ? started(dispatch('genesis', { pitch: story.pitch.n + 1 }, runGenesis)) : [];
+  }
   if (story.status === 'setup') return started(dispatch('setup', {}, runSetup));
 
   let chapter = loadChapter(STORY_ID, story.current);
@@ -289,8 +293,10 @@ function closeGenesis(story, forced = false) {
     return story;
   }
   const result = questions.map((question, index) => {
-    const row = counts[index], best = Math.max(...row), total = row.reduce((a, b) => a + b, 0);
-    const tied = row.map((count, option) => (count === best ? option : -1)).filter(option => option >= 0);
+    // An option the director removed cannot win; votes it got are still shown.
+    const live = option => !question.options[option].removed;
+    const row = counts[index], best = Math.max(...row.filter((_, option) => live(option))), total = row.reduce((a, b) => a + b, 0);
+    const tied = row.map((count, option) => (count === best && live(option) ? option : -1)).filter(option => option >= 0);
     // Nobody answered: the question's own default if it has one (the opening does), else chance.
     if (!total && Number.isInteger(question.fallback)) return { id: question.id, winner: question.fallback, counts: row, total, by: 'default', tieBroken: false };
     return { id: question.id, winner: tied[seeded(story, 'genesis', question.id) % tied.length], counts: row, total, by: total ? 'readers' : 'chance', tieBroken: total > 0 && tied.length > 1 };
@@ -309,14 +315,17 @@ const chosenOf = story => story.genesis.result.map(row => {
 // Builds the story bible from the winning choices, then goes straight on to setup and chapter 1.
 async function runGenesis({ owner, log }) {
   let story = loadStory(STORY_ID);
-  if (story.status !== 'genesis' || !story.genesis?.result) return { skipped: true };
+  const first = story.status === 'genesis' && Boolean(story.genesis?.result);
+  const again = story.status === 'pitch' && Boolean(story.pitch?.rebuilding);
+  if (!first && !again) return { skipped: true };
   const pause = reason => { const fresh = loadStory(STORY_ID); saveStory({ ...fresh, status: 'paused', resumeTo: fresh.status === 'paused' ? fresh.resumeTo : fresh.status, error: reason }); };
   if (story.genesis.attempts >= MAX_ATTEMPTS) { pause(`The world could not be built in ${MAX_ATTEMPTS} attempts.`); return { paused: true }; }
   story.genesis.attempts += 1;
   saveStory(story);
   const choices = chosenOf(story);
-  const { system, user } = builderPrompt(choices, story.direction);
-  startProgress('founding', ['count', 'world', 'cast', 'write', 'paint', 'publish'], ['count']);
+  const rejected = story.pitch?.rejected || [];
+  const { system, user } = builderPrompt(choices, story.foundingNote ?? story.direction, rejected);
+  startProgress('pitch', first ? ['count', 'world', 'cast'] : ['world', 'cast'], ['count']);
   phase('world');
   mark(null, 'genesis');
   let bible = null, complaint = '', model = null;
@@ -337,15 +346,94 @@ async function runGenesis({ owner, log }) {
   fence(owner);
   story = loadStory(STORY_ID);
   saveStory({
-    ...withStatus(story, 'setup'), ...bible, error: null, builtAt: iso(), builderModel: model,
+    ...story, ...bible, error: null, builtAt: iso(), builderModel: model,
+    // The drawing style the readers chose leads; the world-builder adds palette and mood.
+    look: [choices.find(choice => choice.id === 'style')?.look, bible.look].filter(Boolean).join(' '),
     premise: choices.map(choice => ({ title: choice.title, label: choice.label, by: choice.by })),
     // "Straight into the action": no backstory on the page, and chapter 1 starts mid-scene.
     coldOpen: story.genesis.result.find(row => row.id === 'opening')?.winner === 1,
     // The founding note was for the world-builder; the narrator starts with a clean slate.
-    foundingNote: story.direction || '', direction: '',
+    foundingNote: story.foundingNote ?? story.direction ?? '', direction: '',
+    // The cast is painted for the pitch, so readers judge the look as well as the words.
+    sheet: null, sheetWanted: true,
   });
   log({ step: 'genesis', ok: true, title: bible.title });
-  return runSetup({ owner, log });
+  phase('cast');
+  mark(null, 'sheet');
+  await ensureSheet(owner, log);
+  fence(owner);
+  // The result is a pitch: readers now vote to run with it or roll again (see decidePitch).
+  story = loadStory(STORY_ID);
+  const n = (story.pitch?.n || 0) + 1;
+  const minutes = story.pitch?.minutes || Math.max(1, Math.min(story.genesis.minutes, PITCH_MINUTES));
+  saveStory({
+    ...withStatus(story, 'pitch'),
+    genesis: { ...story.genesis, attempts: 0 },
+    pitch: { n, minutes, openedAt: iso(), closesAt: iso(now() + minutes * 60_000), rebuilding: false, rejected, history: story.pitch?.history || [] },
+  });
+  return { pitch: n, title: bible.title };
+}
+
+// ---- the pitch -------------------------------------------------------------------------------
+// What the world-builder made is an offer. Readers vote to run with it or to roll again (same
+// founding choices, a different story). So that a story cannot be stuck at its start, rolling
+// again gets harder each time: it needs more than half the votes on the first pitch, more
+// than 60% on the second, 70%, 80%, and the fifth pitch is final. No votes means run with it.
+const PITCH_MINUTES = 15;
+const REROLL_NEEDS = [0.5, 0.6, 0.7, 0.8];
+const rerollNeeds = n => REROLL_NEEDS[n - 1] ?? null; // null: this pitch cannot be rolled again
+const pitchKey = n => `pitch-${n}`;
+
+// forced: 'proceed' | 'reroll' (the director), or null to go by the votes.
+function decidePitch(story, forced = null) {
+  const { pitch } = story;
+  const [keep, roll] = tally(STORY_ID, pitchKey(pitch.n), 2);
+  const total = keep + roll, needs = rerollNeeds(pitch.n);
+  const byVotes = needs != null && total > 0 && roll / total > needs ? 'reroll' : 'proceed';
+  const decision = forced || byVotes;
+  const record = { n: pitch.n, title: story.title, tagline: story.tagline, keep, roll, needs, decision, by: forced ? 'director' : total ? 'readers' : 'nobody', at: iso() };
+  const history = [...(pitch.history || []), record];
+  if (decision === 'reroll') {
+    story = { ...story, pitch: { ...pitch, history, rebuilding: true, rejected: [...(pitch.rejected || []), { title: story.title, tagline: story.tagline, objective: story.objective }] } };
+  } else {
+    story = { ...withStatus(story, 'setup'), pitch: { ...pitch, history, rebuilding: false, accepted: true } };
+  }
+  saveStory(story);
+  return story;
+}
+
+export function pitchVote(reader, choice, address = null) {
+  const story = loadStory(STORY_ID);
+  const refuse = message => Object.assign(new Error(message), { status: 409 });
+  if (choice !== 'proceed' && choice !== 'reroll') throw Object.assign(new Error('Send "proceed" or "reroll".'), { status: 400 });
+  if (story?.status !== 'pitch' || story.pitch.rebuilding) throw refuse('There is no pitch to vote on right now.');
+  if (choice === 'reroll' && rerollNeeds(story.pitch.n) == null) throw refuse('This is the last pitch; it cannot be rolled again.');
+  if (now() >= Date.parse(story.pitch.closesAt)) throw refuse('The vote on this pitch has just closed.');
+  admit(story, pitchKey(story.pitch.n), reader, address);
+  castVote(STORY_ID, pitchKey(story.pitch.n), reader, choice === 'reroll' ? 1 : 0);
+}
+
+function pitchView(story, reader) {
+  const { pitch } = story;
+  const [keep, roll] = tally(STORY_ID, pitchKey(pitch.n), 2);
+  const mine = reader ? readVote(STORY_ID, pitchKey(pitch.n), reader) : null;
+  return {
+    n: pitch.n, closesAt: pitch.closesAt, rebuilding: Boolean(pitch.rebuilding), keep, roll, total: keep + roll,
+    needs: rerollNeeds(pitch.n), last: rerollNeeds(pitch.n) == null, maxPitches: REROLL_NEEDS.length + 1,
+    myVote: mine == null ? null : mine === 1 ? 'reroll' : 'proceed',
+    sheet: story.sheet ? `/media/${STORY_ID}/${story.sheet.file}` : null,
+    history: (pitch.history || []).map(({ n, title, keep: k, roll: r, decision, by }) => ({ n, title, keep: k, roll: r, decision, by })),
+  };
+}
+
+// Director: settle the pitch now, by the votes so far or by decree.
+export function settlePitch(choice = null) {
+  idle();
+  const story = loadStory(STORY_ID);
+  if (story?.status !== 'pitch' || story.pitch.rebuilding) throw bad('There is no pitch open.');
+  if (choice === 'reroll' && rerollNeeds(story.pitch.n) == null) throw bad('This is the last pitch; it cannot be rolled again.');
+  const next = decidePitch(story, choice === 'proceed' || choice === 'reroll' ? choice : null);
+  return next.status === 'pitch' ? dispatch('genesis', { pitch: next.pitch.n + 1 }, runGenesis) : dispatch('setup', {}, runSetup);
 }
 
 // One answer per reader per question, changeable until the vote closes.
@@ -355,7 +443,7 @@ export function genesisVote(reader, questionId, option, label, address = null) {
   if (typeof questionId !== 'string' || typeof option !== 'number') throw Object.assign(new Error('Send the question as text and the option as a number.'), { status: 400 });
   if (story?.status !== 'genesis' || story.genesis.result) throw refuse('The founding vote is closed.');
   const question = story.genesis.questions.find(item => item.id === questionId);
-  if (!question || !Number.isInteger(option) || option < 0 || option >= question.options.length) throw Object.assign(new Error('Unknown question or option.'), { status: 400 });
+  if (!question || !Number.isInteger(option) || option < 0 || option >= question.options.length || question.options[option].removed) throw Object.assign(new Error('Unknown question or option.'), { status: 400 });
   if (label !== undefined && label !== question.options[option].label) throw refuse('The options changed. Have another look and vote again.');
   if (now() >= Date.parse(story.genesis.closesAt)) {
     // Same rule as a chapter poll: past the deadline with votes in, the count is about to happen.
@@ -364,6 +452,60 @@ export function genesisVote(reader, questionId, option, label, address = null) {
   }
   admit(story, genesisKey(questionId), reader, address);
   castVote(STORY_ID, genesisKey(questionId), reader, option);
+  genesisCache.at = 0;
+}
+
+// ---- readers' own ideas -----------------------------------------------------------------------
+// During the founding vote a reader may add an option of their own to any question (an art
+// style, a place, a character...). It appears for everyone, and can be voted on, once the
+// director has approved it on the desk; nothing a stranger typed is shown unreviewed.
+const MAX_OPTIONS = 9;            // per question, presets included
+const SUGGESTIONS_PER_READER = 4; // per founding vote
+const SUGGESTIONS_PER_ADDRESS = 8;
+
+export function suggest(reader, questionId, label, detail, address = null) {
+  const story = loadStory(STORY_ID);
+  const refuse = (message, status = 409) => Object.assign(new Error(message), { status });
+  if (story?.status !== 'genesis' || story.genesis.result) throw refuse('The founding vote is closed.');
+  const question = story.genesis.questions.find(item => item.id === questionId);
+  if (!question) throw refuse('Unknown question.', 400);
+  const clean = { label: text(label, 60), detail: text(detail, 160) };
+  if (clean.label.length < 3) throw refuse('Give your idea a name of at least 3 characters.', 400);
+  const all = story.genesis.suggestions || [];
+  const mark = address == null ? null : addressMark(story, address);
+  if (all.filter(item => item.reader === reader).length >= SUGGESTIONS_PER_READER) throw refuse(`You have used your ${SUGGESTIONS_PER_READER} suggestions for this vote.`, 429);
+  if (mark && all.filter(item => item.mark === mark).length >= SUGGESTIONS_PER_ADDRESS) throw refuse('Too many suggestions have come from your network.', 429);
+  if (all.filter(item => item.state === 'pending').length >= 60) throw refuse('The director has a full inbox. Try again later.', 429);
+  const same = value => value.toLowerCase().replace(/[^a-z0-9]+/g, '');
+  if (question.options.some(option => same(option.label) === same(clean.label)) || all.some(item => item.question === questionId && item.state === 'pending' && same(item.label) === same(clean.label))) throw refuse('That idea is already there.');
+  if (question.options.filter(option => !option.removed).length >= MAX_OPTIONS) throw refuse('This question is full.');
+  const id = randomBytes(6).toString('hex');
+  saveStory({ ...story, genesis: { ...story.genesis, suggestions: [...all, { id, question: questionId, ...clean, reader, mark, at: iso(), state: 'pending' }] } });
+  return id;
+}
+
+// Director: approve (it becomes an option), reject, or take an approved one off the ballot again.
+export function moderate(id, verdict) {
+  const story = loadStory(STORY_ID);
+  if (story?.status !== 'genesis' || story.genesis.result) throw bad('The founding vote is closed.');
+  const all = story.genesis.suggestions || [];
+  const item = all.find(entry => entry.id === id);
+  if (!item) throw bad('Unknown suggestion.', 404);
+  const questions = story.genesis.questions.map(question => ({ ...question, options: [...question.options] }));
+  const question = questions.find(entry => entry.id === item.question);
+  let next = { ...item };
+  if (verdict === 'approve' && item.state === 'pending') {
+    if (question.options.filter(option => !option.removed).length >= MAX_OPTIONS) throw bad('That question already has its maximum number of options.');
+    // For the art question the reader's words are also what the painter is told.
+    question.options.push({ label: item.label, detail: item.detail, by: 'reader', ...(question.id === 'style' ? { look: `${item.label}. ${item.detail}` } : {}) });
+    next = { ...item, state: 'approved', option: question.options.length - 1 };
+  } else if (verdict === 'reject' && item.state === 'pending') {
+    next = { ...item, state: 'rejected' };
+  } else if (verdict === 'reject' && item.state === 'approved') {
+    question.options[item.option] = { ...question.options[item.option], removed: true };
+    next = { ...item, state: 'removed' };
+  } else throw bad('Nothing to do for that suggestion.');
+  saveStory({ ...story, genesis: { ...story.genesis, questions, suggestions: all.map(entry => (entry.id === id ? next : entry)) } });
   genesisCache.at = 0;
 }
 
@@ -382,8 +524,11 @@ function genesisView(story, reader) {
       const counts = result ? result[index].counts : genesisCache.counts[index];
       return {
         id: question.id, title: question.title, prompt: question.prompt,
-        options: question.options.map((option, i) => ({ label: option.label, detail: option.detail, votes: counts[i] })),
+        // The painter's notes on an art style stay behind. `gone` options keep their place so votes still line up.
+        options: question.options.map((option, i) => ({ label: option.label, detail: option.detail, votes: counts[i] || 0, ...(option.by === 'reader' ? { reader: true } : {}), ...(option.removed ? { gone: true } : {}) })),
         total: counts.reduce((a, b) => a + b, 0),
+        pending: reader && !result ? (story.genesis.suggestions || []).filter(item => item.question === question.id && item.reader === reader && item.state === 'pending').map(item => item.label) : [],
+        canSuggest: !result && question.options.filter(option => !option.removed).length < MAX_OPTIONS,
         myVote: reader ? readVote(STORY_ID, genesisKey(question.id), reader) : null,
         winner: result ? result[index].winner : null, by: result ? result[index].by : null,
       };
@@ -399,6 +544,7 @@ async function runSetup({ owner, log }) {
   }
   story.setupAttempts += 1;
   saveStory(story);
+  if (!progress) startProgress('founding', story.sheet ? ['write', 'paint', 'publish'] : ['cast', 'write', 'paint', 'publish']);
   // The character model sheet: painted once, then passed as a reference to every scene so the
   // cast looks the same in chapter 12 as in chapter 1 (the auto-story trick).
   // Two tries, then the story starts without a sheet rather than not at all.
@@ -475,7 +621,7 @@ async function runChapter({ owner, log }) {
   //    cast, clothes, place and light stay the same across the page. Each finished picture is
   //    saved at once, so a restarted job only paints what is missing.
   if (!chapter.artDone) {
-    story = loadStory(STORY_ID);
+    story = await ensureSheet(owner, log);
     const images = chapter.images || chapter.script.panels.map(() => null);
     const visions = chapter.visions || chapter.script.panels.map(() => null);
     const paintPanel = async index => {
@@ -548,7 +694,7 @@ function publish(story, chapter) {
 
 // Paints every panel of the current chapter again without touching its state (admin: "repaint").
 async function runRepaint({ owner, log }) {
-  const story = loadStory(STORY_ID);
+  const story = await ensureSheet(owner, log);
   const chapter = loadChapter(STORY_ID, story.current);
   if (!chapter?.script) return { skipped: true };
   const images = chapter.script.panels.map(() => null);
@@ -597,6 +743,26 @@ function saveArt(n, index, art) {
   return { file, bytes: art.bytes.length, variants };
 }
 
+// After the director changed the art style there is no model sheet in that style yet: paint one
+// (a single try) before the next picture, so the cast stays recognisable.
+async function ensureSheet(owner, log) {
+  let story = loadStory(STORY_ID);
+  if (story.sheet || !story.sheetWanted || !story.cast?.length) return story;
+  try {
+    const sheet = await paint({ step: 'sheet', prompt: sheetPrompt(story), aspectRatio: '3:2' });
+    fence(owner);
+    const file = `sheet-${randomBytes(3).toString('hex')}.${sheet.ext}`;
+    writeBytes(join(storyDir(STORY_ID), 'img', file), sheet.bytes);
+    story = { ...loadStory(STORY_ID), sheet: { file, mediaType: sheet.mediaType }, sheetWanted: false };
+    saveStory(story);
+    log({ step: 'sheet', ok: true });
+  } catch (error) {
+    if (error instanceof LeaseLost) throw error;
+    log({ step: 'sheet', ok: false, error: String(error.message || error) });
+  }
+  return story;
+}
+
 // How often a panel may be painted again because the check found broken anatomy.
 const MAX_REPAINTS = 2;
 const dropArt = image => {
@@ -633,11 +799,16 @@ async function paintChecked(story, chapter, index, first, fail, log, step = 'pai
 async function paintOne(story, chapter, index, first, fail, complaint = [], step = 'paint') {
   const wide = index === 0;
   const sheet = sheetReference(story);
-  const scene = index > 0 && first ? artReference(first) : [];
-  const picture = chapter.script.panels[index].picture;
+  const panel = chapter.script.panels[index];
+  const picture = panel.picture;
+  const shot = cleanShot(panel.shot, index);
+  // A close-up or a detail has next to no background to keep consistent, and the image model
+  // tends to copy a reference's composition, so those are painted from the cast sheet alone.
+  const scene = index > 0 && first && shot.size !== 'close' && shot.size !== 'detail' ? artReference(first) : [];
+  const lettered = Boolean(panel.caption || panel.lines?.length);
   const tries = [
-    () => paint({ step, prompt: panelPrompt(story, picture, { wide, sheet: sheet.length > 0, scene: scene.length > 0, complaint }), references: [...sheet, ...scene], aspectRatio: wide ? '16:9' : '4:5' }),
-    () => paint({ step, prompt: panelPrompt(story, picture, { wide, simple: true, complaint }), aspectRatio: wide ? '16:9' : '4:5' }),
+    () => paint({ step, prompt: panelPrompt(story, picture, { wide, sheet: sheet.length > 0, scene: scene.length > 0, complaint, shot, lettered }), references: [...sheet, ...scene], aspectRatio: wide ? '16:9' : '4:5' }),
+    () => paint({ step, prompt: panelPrompt(story, picture, { wide, simple: true, complaint, shot, lettered }), aspectRatio: wide ? '16:9' : '4:5' }),
   ];
   for (const attempt of tries) {
     try { return await attempt(); } catch (error) { fail('paint', error); }
@@ -724,16 +895,47 @@ function sheetPrompt(story) {
   ].join('\n');
 }
 
-function panelPrompt(story, picture, { wide, sheet = false, scene = false, simple = false, complaint = [] }) {
+// The camera for one panel. The narrator plans it (script.panels[].shot); pictures written
+// before that existed get a plain default by position.
+const SHOT_SIZES = {
+  wide: 'Wide shot: the place and where everyone stands in it; the figures are small to medium in the frame',
+  full: 'Full shot: the figures head to toe, with a little of the place around them',
+  medium: 'Medium shot: from the waist up, the background plain and out of focus',
+  close: 'Close-up: one face (or two close together) fills most of the frame; almost no background',
+  detail: 'Detail shot: one object or a pair of hands fills the frame; no faces needed, almost no background',
+  'over-shoulder': 'Over-the-shoulder shot: from behind one character, looking at what or whom they face',
+};
+const SHOT_ANGLES = {
+  eye: 'Camera at eye level', low: 'Camera low, looking up', high: 'Camera high, looking down',
+  top: 'Camera straight overhead, looking down', side: 'Camera side-on, in profile', behind: 'Camera behind the characters',
+};
+export function cleanShot(raw, index = 0) {
+  const pick = (value, table, fallback) => { const key = String(value || '').toLowerCase().trim().replace(/[\s_]+/g, '-').replace(/-?(shot|level|angle)$/, '').replace(/^close-?up$/, 'close').replace(/^over-the-shoulder$/, 'over-shoulder'); return table[key] ? key : fallback; };
+  return {
+    size: pick(raw?.size, SHOT_SIZES, ['wide', 'medium', 'close'][index] || 'medium'),
+    angle: pick(raw?.angle, SHOT_ANGLES, 'eye'),
+    light: text(raw?.light, 120), mood: text(raw?.mood, 60),
+  };
+}
+
+function panelPrompt(story, picture, { wide, sheet = false, scene = false, simple = false, complaint = [], shot = null, lettered = true }) {
   const inScene = story.cast.filter(c => picture.toLowerCase().includes(c.name.split(' ')[0].toLowerCase()));
+  const plan = cleanShot(shot, wide ? 0 : 1);
+  const tight = plan.size === 'close' || plan.size === 'detail';
   return [
-    `One comic panel, a single ${wide ? 'wide cinematic establishing' : 'closer, portrait-format'} illustration. Art style: ${story.look}`,
+    `One panel of a comic, a single ${wide ? 'landscape-format' : 'portrait-format'} illustration. Art style: ${story.look}`,
     `It shows: ${picture}`,
-    ...(simple ? [] : [`Setting: ${story.world[0]}`]),
+    `Camera: ${SHOT_SIZES[plan.size]}. ${SHOT_ANGLES[plan.angle]}.`,
+    ...(plan.light ? [`Light: ${plan.light}.`] : []),
+    `Mood: ${plan.mood || 'plain and natural'}. Paint exactly this mood and no more.`,
+    'Direction: this is one beat of a story, not a poster or a cover. Use restraint. One clear focal point, a simple readable composition, a quiet background with little detail. People behave naturally and look at each other or at what they are doing, never posing for the viewer. Do not add spectacle the description does not ask for: no storm, no crashing waves, no god rays, no glowing haze, no sweeping vista, no distant castle or fleet, no crowd, no heroic stance. A quiet moment must look quiet. Draw it like a comic artist would: economical, clear shapes, deliberate empty space.',
     ...(inScene.length ? ['Characters:', ...inScene.map(c => `- ${c.name}: ${c.look}`)] : []),
     ...(sheet ? [`The ${scene ? 'first ' : ''}attached image is the character model sheet. Match faces, hair, clothes and colours to it exactly.`] : []),
-    ...(scene ? [`The ${sheet ? 'second' : ''} attached image is the previous panel of the same scene. Keep the same place, time of day, light, clothes and props, but compose a new picture from a different angle or distance; do not copy it.`] : []),
-    `Speech bubbles are added on top afterwards, so leave headroom: keep the top ${wide ? 'quarter' : 'third'} of the picture calm and empty (sky, wall, shadow, water or mist), with every head and hand below it and no face touching an edge. Show the face of everyone who is named.`,
+    ...(scene ? [`The ${sheet ? 'second' : ''} attached image is an earlier panel of the same scene. Use it only for continuity: the same place, time of day, clothes and props. Do NOT reuse its composition, poses, framing or background layout. This panel has its own camera, given above, and must look clearly different at a glance.`] : []),
+    ...(tight ? [] : [`Setting, for reference only (show no more of it than this shot needs): ${story.world[0]}`]),
+    lettered
+      ? `Speech bubbles are added on top afterwards: leave one calm, low-detail area of about a fifth of the picture at the top or in an upper corner (plain wall, sky, shadow or soft background), and keep faces out of it and away from the edges.${plan.size === 'detail' ? '' : ' Show the face of everyone who is named.'}`
+      : 'No lettering will be added, so use the whole frame.',
     'Anatomy must be right: each person has exactly two arms, two hands with five fingers, two legs and one head; every limb clearly joins its own body; bodies never merge.',
     ...(complaint.length ? [`An earlier attempt at this picture was thrown away for these mistakes, so avoid them: ${complaint.join('; ')}. Choose a simpler pose with both hands of each person clearly placed.`] : []),
     'A single continuous picture. No text, no lettering, no captions, no speech bubbles, no panel borders, no watermark.',
@@ -753,21 +955,29 @@ function narratorPrompt(story, chapter) {
   const note = [story.nextNote, chapter.directorNote].filter(Boolean).join('\n');
   const system = [
     'You are the narrator of a community-voted adventure comic. Readers vote on what the heroes do, a d20 decides how well it goes, and you write the next chapter.',
-    'Write tight, vivid, concrete comic writing: short captions, dialogue that sounds spoken, a clear turn in every chapter. Keep it suitable for a general audience (adventure peril is fine, nothing graphic).',
+    'Write tight, concrete comic writing in plain words: short captions, dialogue that sounds spoken. One chapter is one scene in one place, in which one thing happens and one problem comes to a head. Do not cram: introduce at most one new name (person, place, creature or thing) per chapter and say in plain words what it is the moment it appears. A reader who knows only this chapter must be able to follow it. Keep it suitable for a general audience (adventure peril is fine, nothing graphic).',
     'Stay consistent with the world, the cast and the facts so far. Never contradict an established fact. Honour the voted action and the dice outcome exactly: do not soften a failure or undo a success.',
     'Reply with one JSON object only, no markdown, in this shape:',
     '{',
     '  "title": "chapter title, at most 6 words",',
     '  "recap": "one or two sentences of what happened, for your own memory",',
-    '  "panels": [ exactly 3 panels: { "picture": "what the painter paints for this panel: who is in it (at most 3 characters, by name), what they do, where, the light, the camera distance. At most 50 words. No text in the picture.", "caption": "narration box, at most 22 words, or empty string", "lines": [ { "speaker": "name", "text": "at most 16 words" } ] } ],',
+    '  "panels": [ exactly 3 panels: { "picture": "what the painter paints: who is in it (at most 3 characters, by name; often 1 or 2 is better), exactly what each is doing with their hands and eyes, and the few things around them that matter. Plain and physical, at most 45 words. No adjectives of grandeur. No text in the picture.", "shot": { "size": "wide | full | medium | close | detail | over-shoulder", "angle": "eye | low | high | top | side | behind", "light": "where the light comes from and how strong, at most 12 words", "mood": "at most 4 words, matching what happens in this panel, e.g. tense and still / weary / playful / sudden alarm" }, "caption": "narration box, at most 22 words, or empty string", "lines": [ { "speaker": "name", "text": "at most 16 words" } ] } ],',
     last
-      ? '  "options": [],'
-      : '  "options": [ exactly 3 different actions the heroes could take next: { "label": "imperative, at most 8 words", "detail": "one sentence on what it risks or could win" } ],',
+      ? '  "dilemma": "",\n  "options": [],'
+      : '  "dilemma": "the one question the heroes must answer right now, as a plain question of at most 22 words that names what is at stake, e.g. The bridge guard wants a name. Who does Maren say she is?",\n  "options": [ exactly 3 different answers to the dilemma: { "label": "what they do, imperative, plain words, at most 8 words", "detail": "one sentence: what it could win, but what it puts at risk" } ],',
     '  "facts": [ up to 3 short new facts that later chapters must respect ]',
     '}',
-    'Each panel has its own picture, and a caption, lines, or both; at most 2 lines per panel, because the lines become speech bubbles inside the picture and must leave it visible. Whoever speaks in a panel must be in its picture, face visible. Panel 1 is a wide establishing shot of the scene. Panels 2 and 3 are closer shots of the next two moments, each centred on whoever speaks or acts in it, and each visibly different from the others.',
-    last ? 'This is the final chapter: bring the story to a satisfying end and leave "options" empty.'
-      : 'Make the three options genuinely different (for example bold, careful, strange) and end the chapter on the moment of decision.',
+    'Each panel has its own picture, and a caption, lines, or both; at most 2 lines per panel, because the lines become speech bubbles inside the picture and must leave it visible. Whoever speaks in a panel must be in its picture, face visible.',
+    'CINEMATOGRAPHY. You are also the director of photography; plan the three shots like a good comic artist. The three panels must use three different shot sizes and should not all share one angle. Panel 1 is landscape format and places the reader in the scene, but it does not have to be a vista: a wide or full shot of the people where they are is usually better than scenery. Panels 2 and 3 are portrait format and move in: a medium shot, a close-up of a face, a detail of hands or an object, an over-the-shoulder look at what someone sees. Match the mood to the beat. Most beats are small (talking, waiting, looking, deciding) and must be staged small, still and plain. Allow at most one dramatic picture per chapter, and only where something dramatic actually happens in that panel. Never ask for storms, crashing waves, epic vistas or heroic poses as decoration. Each picture shows one moment and one action.',
+    last ? 'This is the final chapter: bring the story to a satisfying end and leave "dilemma" and "options" empty.'
+      : [
+        'THE DECISION. The readers vote on the options, so the chapter exists to set that vote up. Build it backwards from the dilemma:',
+        '- Panels 1 and 2 show the situation and the problem arriving. Panel 3 puts the dilemma on the page: a character says out loud, in plain words, what they must choose between or why they cannot do everything, and the chapter stops there, before anyone acts.',
+        '- The dilemma is immediate and concrete (what do they do in the next minute?), never a vague "how should they proceed" and never about the journey in general.',
+        '- Each option is a direct answer to the dilemma that the heroes could start doing this second, using only people, places and things this chapter has shown or named. Never bring in a name, power or faction in an option that the chapter did not show and explain.',
+        '- The three options are different kinds of choice (for example force, guile, sacrifice; or trust, refuse, bargain), not three flavours of one. Each has a clear gain and a clear price that a reader can weigh, and none is obviously right or obviously foolish.',
+        'Before you answer, check your own work: could someone who read only these three panels explain what each option means and why it is tempting? If not, rewrite panel 3 and the options.',
+      ].join('\n'),
   ].join('\n');
   const user = [
     `STORY: ${story.title}. ${story.tagline}`,
@@ -795,10 +1005,10 @@ function narratorPrompt(story, chapter) {
 const text = (value, max) => String(value ?? '').replace(/\s+/g, ' ').trim().slice(0, max);
 
 // Returns a cleaned script or throws with a message the narrator can act on.
-export function validateScript(raw, { last = false } = {}) {
+export function validateScript(raw, { last = false, strict = false, known = '' } = {}) {
   const problems = [];
   const script = {
-    title: text(raw?.title, 80), recap: text(raw?.recap, 500),
+    title: text(raw?.title, 80), recap: text(raw?.recap, 500), dilemma: last ? '' : text(raw?.dilemma, 220),
     panels: [], options: [], facts: [],
   };
   if (!script.title) problems.push('"title" is missing');
@@ -813,8 +1023,9 @@ export function validateScript(raw, { last = false } = {}) {
     const picture = text(panel?.picture, 500);
     if (!caption && !lines.length) problems.push('a panel has neither caption nor lines');
     if (picture.length < 15) problems.push('a panel has no "picture" description');
-    script.panels.push({ picture, caption, lines });
+    script.panels.push({ picture, shot: cleanShot(panel?.shot, script.panels.length), caption, lines });
   }
+  if (strict && new Set(script.panels.map(panel => panel.shot.size)).size < script.panels.length) problems.push('the three panels must use three different shot sizes (for example wide, medium, close)');
   if (!last) {
     const options = (Array.isArray(raw?.options) ? raw.options : [])
       .map(option => ({ label: text(option?.label, 90), detail: text(option?.detail, 240) }))
@@ -822,6 +1033,19 @@ export function validateScript(raw, { last = false } = {}) {
     const distinct = new Set(options.map(option => option.label.toLowerCase()));
     if (options.length < 2 || options.length > 4 || distinct.size !== options.length) problems.push('"options" must hold exactly 3 different actions');
     script.options = options.slice(0, 4);
+    // The narrator's own reply is held to more than a director's edit: the vote has to make
+    // sense to someone who read only this chapter.
+    if (strict) {
+      if (script.dilemma.length < 15 || !script.dilemma.includes('?')) problems.push('"dilemma" must be one plain, concrete question the heroes face right now');
+      for (const option of script.options) if (option.detail.length < 25) problems.push(`option "${option.label}" needs a "detail" sentence saying what it could win and what it risks`);
+      const shown = `${script.dilemma} ${script.panels.map(panel => `${panel.caption} ${panel.lines.map(line => `${line.speaker} ${line.text}`).join(' ')}`).join(' ')} ${known}`.toLowerCase();
+      for (const option of script.options) {
+        // Names are capitalised words that do not open a sentence.
+        const names = `${option.label}. ${option.detail}`.split(/(?<=[.!?:;])\s+/).flatMap(sentence => sentence.split(/\s+/).slice(1)).map(word => word.replace(/[^\p{L}'-]/gu, '').replace(/'s$/, '')).filter(word => /^\p{Lu}\p{Ll}{2,}/u.test(word));
+        const unknown = [...new Set(names)].filter(name => !shown.includes(name.toLowerCase()));
+        if (unknown.length) problems.push(`option "${option.label}" relies on ${unknown.map(name => `"${name}"`).join(', ')}, which this chapter's captions and lines never show; set it up in the panels or word the option with what the reader has seen`);
+      }
+    }
   }
   script.facts = (Array.isArray(raw?.facts) ? raw.facts : []).map(fact => text(fact, 200)).filter(Boolean).slice(0, 3);
   if (problems.length) throw new Error(`script rejected: ${problems.join('; ')}`);
@@ -831,11 +1055,13 @@ export function validateScript(raw, { last = false } = {}) {
 async function writeScript(story, chapter) {
   const { system, user, last, note } = narratorPrompt(story, chapter);
   let cost = 0, complaint = '';
-  for (let round = 0; round < 2; round += 1) {
+  const known = `${story.title} ${story.cast.map(c => c.name).join(' ')}`;
+  for (let round = 0; round < 3; round += 1) {
     const reply = await chatJson({ system, user: complaint ? `${user}\n\nYour previous reply was rejected: ${complaint}. Send the full corrected JSON.` : user });
     cost += reply.cost;
     try {
-      return { script: validateScript(reply.value, { last }), cost, model: reply.model, note };
+      // The last round only has to be well-formed, so a fussy check never stalls the story.
+      return { script: validateScript(reply.value, { last, strict: round < 2, known }), cost, model: reply.model, note };
     } catch (error) {
       complaint = error.message;
     }
@@ -906,7 +1132,10 @@ function quickTally(n, size) {
 function imageOf(chapter, index, id = STORY_ID) {
   const image = chapter.images?.[index] || chapter.images?.[0] || chapter.image;
   if (!image) return null;
-  const variants = image.variants || [];
+  // A panel borrowing panel 1's picture shows it in another shape: send the largest copy only,
+  // or the browser would pick a small one and blow it up.
+  const borrowed = !chapter.images?.[index] && index > 0;
+  const variants = borrowed ? (image.variants || []).slice(-1) : image.variants || [];
   if (!variants.length) return { src: media(image, id), srcset: null, w: null, h: null };
   const largest = variants.at(-1);
   return { src: media(largest, id), srcset: variants.map(variant => `${media(variant, id)} ${variant.w}w`).join(', '), w: largest.w, h: largest.h };
@@ -958,6 +1187,7 @@ export function shareView(n = null) {
   return {
     story: { title: story.title, tagline: story.tagline, status: story.status, objective: story.objective || null },
     founding: story.status === 'genesis' && !story.genesis.result,
+    pitching: story.status === 'pitch',
     newest: newest ? { n: newest.n, title: newest.script.title, open: newest.state === 'open' } : null,
     chapter: chapter ? { n: chapter.n, title: chapter.script.title, opening: first.caption || first.lines.map(line => line.text).join(' ') } : null,
     image, imageOf,
@@ -1001,7 +1231,7 @@ export function publicView(reader, id = STORY_ID) {
     if (chapter.state === 'open' && !archived) {
       const counts = quickTally(n, chapter.script.options.length);
       ballot = {
-        chapter: n, closesAt: chapter.closesAt, extended: chapter.extended || 0,
+        chapter: n, closesAt: chapter.closesAt, extended: chapter.extended || 0, dilemma: chapter.script.dilemma || '',
         options: chapter.script.options.map((option, index) => ({ label: option.label, detail: option.detail, votes: counts[index] })),
         total: counts.reduce((a, b) => a + b, 0),
         myVote: reader ? readVote(STORY_ID, n, reader) : null,
@@ -1015,8 +1245,9 @@ export function publicView(reader, id = STORY_ID) {
     story: storyCard(story),
     chapters, ballot,
     genesis: founding ? genesisView(story, reader) : null,
+    pitch: story.status === 'pitch' || (story.status === 'paused' && story.resumeTo === 'pitch') ? pitchView(story, reader) : null,
     progress: progressView(),
-    generating: story.status === 'setup' || (story.status === 'genesis' && Boolean(story.genesis.result)) || current?.state === 'generating' || current?.state === 'review',
+    generating: story.status === 'setup' || (story.status === 'genesis' && Boolean(story.genesis.result)) || (story.status === 'pitch' && Boolean(story.pitch.rebuilding)) || current?.state === 'generating' || current?.state === 'review',
     time: iso(),
   };
 }
@@ -1095,10 +1326,12 @@ export function directorView() {
     });
   }
   return {
-    genesis: story.genesis ? { ...genesisView(story, null), minutes: story.genesis.minutes, attempts: story.genesis.attempts, closedBy: story.genesis.closedBy || null } : null,
+    genesis: story.genesis ? { ...genesisView(story, null), suggestions: (story.genesis.suggestions || []).map(({ id, question, label, detail, state, at }) => ({ id, question, label, detail, state, at })), minutes: story.genesis.minutes, attempts: story.genesis.attempts, closedBy: story.genesis.closedBy || null } : null,
     archive: listArchive(),
+    pitch: story.pitch && !story.current ? pitchView(story, null) : null,
     story: {
-      backstory: story.backstory || null, objective: story.objective || null, stakes: story.stakes || null, opposition: story.opposition || null, rules: story.rules || [], world: story.world || [], premise: story.premise || null,
+      tagline: story.tagline || '',
+      look: story.look || '', backstory: story.backstory || null, objective: story.objective || null, stakes: story.stakes || null, opposition: story.opposition || null, rules: story.rules || [], world: story.world || [], premise: story.premise || null,
       cast: story.cast || [], resumeTo: story.resumeTo || null,
       id: story.id, title: story.title, status: story.status, error: story.error || story.setupError || null, current: story.current,
       totalChapters: story.totalChapters, pollMinutes: story.pollMinutes, review: Boolean(story.review), direction: story.direction || '',
@@ -1108,12 +1341,18 @@ export function directorView() {
   };
 }
 
-export function setDials({ review, direction, nextNote, pollMinutes, budgetUsd, chapters }) {
+export function setDials({ review, direction, nextNote, pollMinutes, budgetUsd, chapters, look }) {
   const story = loadStory(STORY_ID);
   if (!story) throw bad('There is no story yet.');
   if (typeof review === 'boolean') story.review = review;
   if (typeof direction === 'string') story.direction = text(direction, 2000);
   if (typeof nextNote === 'string') story.nextNote = text(nextNote, 1000);
+  if (typeof look === 'string' && text(look, 700) && text(look, 700) !== story.look && story.status !== 'genesis') {
+    // A new art style needs a new model sheet in that style; it is painted before the next picture.
+    story.look = text(look, 700);
+    story.sheet = null;
+    story.sheetWanted = true;
+  }
   if (budgetUsd !== undefined) {
     const budget = Number(budgetUsd);
     if (!(budget >= 0 && budget <= 1000)) throw bad('The monthly budget must be between $0 and $1000.', 400);
@@ -1170,7 +1409,8 @@ function draftOf() {
 export function saveDraft(script) {
   idle();
   const { story, chapter } = draftOf();
-  const clean = validateScript({ ...script, recap: script?.recap || chapter.script.recap, facts: script?.facts ?? chapter.script.facts }, { last: isLast(story, chapter.n) });
+  const panels = Array.isArray(script?.panels) ? script.panels.map((panel, index) => ({ ...panel, shot: panel?.shot || chapter.script.panels[index]?.shot })) : script?.panels;
+  const clean = validateScript({ ...script, panels, dilemma: script?.dilemma ?? chapter.script.dilemma, recap: script?.recap || chapter.script.recap, facts: script?.facts ?? chapter.script.facts }, { last: isLast(story, chapter.n) });
   saveChapter(STORY_ID, { ...chapter, script: clean, editedAt: iso() });
 }
 
@@ -1185,6 +1425,20 @@ export function rewriteDraft(note) {
   idle();
   const { chapter } = draftOf();
   saveChapter(STORY_ID, { ...chapter, state: 'generating', script: null, images: null, visions: null, artDone: false, artLate: false, attempts: 0, errors: [], directorNote: text(note, 1000) });
+  return dispatch('chapter', { chapter: chapter.n, by: 'director', rewrite: true }, runChapter);
+}
+
+// The newest chapter is already out, but nobody has voted on it yet: write and paint it again.
+// With votes in, it stays, because those readers chose between the options as they were.
+export function rewriteChapter(note) {
+  idle();
+  const story = loadStory(STORY_ID);
+  const chapter = currentOf(story);
+  if (!story || story.status !== 'running' || !chapter?.script || chapter.state !== 'open') throw bad('Only the newest chapter can be rewritten, while its poll is open.');
+  if (quickTally(chapter.n, chapter.script.options.length).some(Boolean)) throw bad('Readers have already voted on this chapter, so it stays as it is.');
+  const facts = new Set(chapter.script.facts || []);
+  saveStory({ ...story, facts: story.facts.filter(fact => !facts.has(fact)) });
+  saveChapter(STORY_ID, { ...chapter, state: 'generating', script: null, images: null, visions: null, artDone: false, artLate: false, attempts: 0, errors: [], closesAt: null, publishedAt: null, directorNote: text(note, 1000) });
   return dispatch('chapter', { chapter: chapter.n, by: 'director', rewrite: true }, runChapter);
 }
 
@@ -1250,7 +1504,7 @@ export function setPaused(paused) {
   if (chapter?.state === 'generating') saveChapter(STORY_ID, { ...chapter, attempts: 0 });
   // A poll that ran out while paused restarts its clock, so readers get a full round.
   if (chapter?.state === 'open' && now() >= Date.parse(chapter.closesAt)) saveChapter(STORY_ID, { ...chapter, closesAt: iso(now() + story.pollMinutes * 60_000) });
-  saveStory({ ...story, status: story.current ? (story.resumeTo === 'ended' ? 'ended' : 'running') : (story.resumeTo === 'genesis' ? 'genesis' : 'setup'), resumeTo: undefined, error: null,
+  saveStory({ ...story, status: story.current ? (story.resumeTo === 'ended' ? 'ended' : 'running') : (story.resumeTo === 'genesis' ? 'genesis' : story.resumeTo === 'pitch' ? 'pitch' : 'setup'), resumeTo: undefined, error: null,
     // A world that could not be built gets a fresh set of attempts.
     ...(story.genesis ? { genesis: { ...story.genesis, attempts: 0 } } : {}) });
 }

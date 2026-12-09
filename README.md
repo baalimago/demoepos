@@ -105,3 +105,11 @@ Set the key as an app secret (`wasmer app secrets create OPENROUTER_API_KEY ...`
 npm test
 DATA_DIR=./data PORT=8080 npm start
 ```
+
+## Pitch, readers' ideas and cinematography (0.8.0)
+
+- The founding vote also asks for the art style and lets readers add an option of their own to any question. A reader's idea shows for everyone once the director approves it on the desk.
+- The story built from the founding vote is a pitch. Readers vote "run with it" or "roll again" for 15 minutes. Rolling again needs more than 50% of the votes the first time, then 60, 70 and 80%; the fifth pitch is final, and no votes means run with it.
+- The narrator plans a shot for every panel (size, angle, light, mood) and the painter follows it, with a standing instruction to stage quiet beats quietly. Close-ups and detail shots are painted from the cast sheet alone so they do not copy panel 1.
+- Every chapter ends on a `dilemma`, a plain question shown as the poll's heading. The narrator's reply is rejected if the question is missing, if the three panels share a shot size, or if an option relies on a name the chapter never showed.
+- Desk: art style dial (repaints the cast sheet), and "Rewrite this chapter" for a published chapter nobody has voted on yet.

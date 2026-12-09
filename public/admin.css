@@ -125,3 +125,7 @@ legend { padding: 0 8px; font-size: 12px; letter-spacing: .1em; text-transform: 
 .reset { margin: 18px 0 6px; padding: 14px; border: 1px dashed #3b526a; display: grid; gap: 10px; } .reset h3 { margin: 0; font-size: 15px; }
 .card details { margin: 8px 0; } .card details summary { cursor: pointer; }
 .reset a { color: var(--lamp); }
+
+.ideas h3 { margin: 16px 0 6px; font-size: 14px; } .ideas ul { margin: 0; padding: 0; list-style: none; display: grid; gap: 8px; }
+.ideas li { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 10px; padding: 10px 12px; border: 1px solid #2d4963; }
+.ideas li small { display: block; font-size: 10.5px; letter-spacing: .14em; text-transform: uppercase; color: var(--muted); } .ideas li span { display: block; color: var(--muted); font-size: 14px; }

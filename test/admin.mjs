@@ -11,6 +11,7 @@ const stub = await startStub();
 const dataDir = mkdtempSync(join(tmpdir(), 'demoepos-admin-'));
 const KEY = 'correct-horse-battery';
 Object.assign(process.env, {
+  VOTE_REQUESTS_PER_MINUTE: '80',
   DATA_DIR: dataDir, OPENROUTER_API_KEY: 'test-key', OPENROUTER_BASE_URL: stub.url, POLL_MINUTES: '60',
   AUTH_JSON: JSON.stringify({ users: [{ name: 'tester', hash: bcrypt.hashSync(KEY, 4) }, { name: 'broken', hash: 'not-a-hash' }] }),
 });
@@ -164,7 +165,7 @@ try {
   assert.equal((await call('/api/admin/restart', { mode: 'genesis', minutes: 77 })).status, 200);
   state = (await call('/api/admin/state')).body;
   assert.equal(state.story.status, 'genesis');
-  assert.equal(state.genesis.questions.length, 10);
+  assert.equal(state.genesis.questions.length, 12);
   assert.equal(state.genesis.minutes, 77);
   assert.equal(state.story.pollMinutes, pollBefore); // the dials carry over
   assert.equal(state.archive.length, 1);
@@ -196,6 +197,44 @@ try {
   assert.equal((await ballot({ genesis: 'nope', option: 0 }, one.cookie)).status, 400);
   assert.equal((await ballot({ genesis: 'era', option: 9 }, one.cookie)).status, 400);
   assert.equal((await ballot({ chapter: 1, option: 0 }, one.cookie)).status, 409); // no chapter poll during the founding vote
+  // Readers' own ideas: a suggestion waits for the director, then becomes an option to vote on.
+  const propose = async (body, readerCookie) => {
+    const response = await fetch(`${base}/api/suggest`, { method: 'POST', headers: { 'content-type': 'application/json', ...(readerCookie ? { cookie: readerCookie } : {}) }, body: JSON.stringify(body) });
+    return { status: response.status, body: await response.json() };
+  };
+  assert.ok(!JSON.stringify(await story()).includes('Drawn, not painted')); // the painter's notes on a style stay behind
+  const idea = await propose({ genesis: 'style', label: 'Woodcut   print', detail: 'Thick carved black lines on cream paper, two colours only.' }, one.cookie);
+  assert.equal(idea.status, 200);
+  const artOf = view => view.genesis.questions.find(question => question.id === 'style');
+  assert.deepEqual(artOf(idea.body).pending, ['Woodcut print']);
+  assert.equal(artOf(await story()).options.length, 6); // nobody else sees it yet
+  assert.deepEqual(artOf(await story()).pending, []);
+  assert.equal((await propose({ genesis: 'style', label: 'woodcut print!' }, one.cookie)).status, 409); // already there
+  assert.equal((await propose({ genesis: 'style', label: 'x' }, one.cookie)).status, 400);
+  assert.equal((await propose({ genesis: 'nope', label: 'Something' }, one.cookie)).status, 400);
+  await propose({ genesis: 'character', label: 'A one-eyed ship\'s cat', detail: 'Called Admiral. Trusts nobody.' }, one.cookie);
+  await propose({ genesis: 'place', label: 'Spam spam spam', detail: 'buy now' }, one.cookie);
+  await propose({ genesis: 'tone', label: 'Second thoughts', detail: 'approved, then removed' }, one.cookie);
+  assert.equal((await propose({ genesis: 'tone', label: 'One too many' }, one.cookie)).status, 429); // four per reader
+  state = (await call('/api/admin/state')).body;
+  assert.deepEqual(state.genesis.suggestions.map(item => item.state), ['pending', 'pending', 'pending', 'pending']);
+  assert.ok(!JSON.stringify(state.genesis.suggestions).includes(one.cookie.split('=')[1])); // not even the desk sees who
+  const idOf = label => state.genesis.suggestions.find(item => item.label === label).id;
+  assert.equal((await call('/api/admin/suggestion/approve', { id: idOf('Woodcut print') })).status, 200);
+  assert.equal((await call('/api/admin/suggestion/approve', { id: idOf('A one-eyed ship\'s cat') })).status, 200);
+  assert.equal((await call('/api/admin/suggestion/reject', { id: idOf('Spam spam spam') })).status, 200);
+  assert.equal((await call('/api/admin/suggestion/approve', { id: idOf('Second thoughts') })).status, 200);
+  assert.equal((await ballot({ genesis: 'tone', option: 4 }, one.cookie)).status, 200);
+  assert.equal((await call('/api/admin/suggestion/reject', { id: idOf('Second thoughts') })).status, 200); // taken off again
+  assert.equal((await call('/api/admin/suggestion/approve', { id: 'nope' })).status, 404);
+  page = await story();
+  assert.deepEqual(artOf(page).options[6], { label: 'Woodcut print', detail: 'Thick carved black lines on cream paper, two colours only.', votes: 0, reader: true });
+  assert.equal(page.genesis.questions.find(question => question.id === 'place').options.length, 4);
+  assert.equal(page.genesis.questions.find(question => question.id === 'tone').options[4].gone, true);
+  assert.equal((await ballot({ genesis: 'tone', option: 4 }, one.cookie)).status, 400); // a removed option takes no votes
+  assert.equal((await ballot({ genesis: 'style', option: 6, label: 'Woodcut print' }, one.cookie)).status, 200);
+  assert.equal((await ballot({ genesis: 'character', option: 1 }, one.cookie)).status, 200);
+
   // Clearing cookies does not buy more votes: three readers per network address per question.
   const from = async (body, address) => {
     const response = await fetch(`${base}/api/vote`, { method: 'POST', headers: { 'content-type': 'application/json', ...(address ? { 'x-forwarded-for': address } : {}) }, body: JSON.stringify(body) });
@@ -210,36 +249,70 @@ try {
   assert.deepEqual((await story()).genesis.questions[1].options.map(option => option.votes), [3, 1, 0, 0]);
   // And a script hammering the endpoint is cut off for the minute.
   const hammer = [];
-  for (let i = 0; i < 33; i += 1) hammer.push(await from({ genesis: 'nope', option: 0 }, '192.0.2.77'));
-  assert.deepEqual([hammer[0], hammer[29], hammer[30], hammer[32]], [400, 400, 429, 429]);
+  for (let i = 0; i < 83; i += 1) hammer.push(await from({ genesis: 'nope', option: 0 }, '192.0.2.77'));
+  assert.deepEqual([hammer[0], hammer[79], hammer[80], hammer[82]], [400, 400, 429, 429]);
 
   // The clock has not run out, so a tick changes nothing; the director closes the vote.
   await fetch(`${base}/api/tick`, { method: 'POST' });
   assert.equal((await call('/api/admin/state')).body.genesis.closed, false);
   const chatsBefore = stub.calls.length;
   assert.equal((await call('/api/admin/genesis/close', {})).status, 200);
+  // What comes out is a pitch, with the cast painted. Readers vote to run with it or roll again.
+  state = await until(s => s.story.status === 'pitch' && !s.jobRunning, 'the first pitch');
+  assert.equal(state.pitch.n, 1);
+  assert.equal(state.pitch.needs, 0.5);
+  assert.equal(state.story.title, 'The Brass Meridian');
+  page = await story();
+  assert.equal(page.pitch.n, 1);
+  assert.match(page.pitch.sheet, /^\/media\/salt-lantern\/sheet-[0-9a-f]+\.(png|jpg)$/);
+  assert.equal(page.story.objective, 'Steal back the Meridian Clock before the Guild winds the city to a stop.');
+  assert.equal(page.chapters.length, 0);
+  assert.match(await (await fetch(`${base}/`)).text(), /run with it or roll again\?/);
+  assert.equal((await ballot({ pitch: 'maybe' }, one.cookie)).status, 400);
+  assert.equal((await ballot({ pitch: 'proceed' }, one.cookie)).body.pitch.myVote, 'proceed');
+  assert.equal((await ballot({ pitch: 'reroll' }, one.cookie)).body.pitch.roll, 1); // changed their mind
+  assert.equal((await ballot({ genesis: 'era', option: 0 }, one.cookie)).status, 409); // the founding vote is over
+  // One vote, for rolling again: more than half, so the count orders a new pitch from the same choices.
+  const beforeReroll = stub.calls.length;
+  assert.equal((await call('/api/admin/pitch/count', {})).status, 200);
+  state = await until(s => s.story.status === 'pitch' && s.pitch.n === 2 && !s.jobRunning, 'the second pitch');
+  assert.equal(state.pitch.needs, 0.6); // rolling again is harder now
+  assert.deepEqual(state.pitch.history.map(item => [item.n, item.decision, item.by, item.roll]), [[1, 'reroll', 'readers', 1]]);
+  const second = stub.calls.slice(beforeReroll).find(call => /world-builder/.test(call.body.messages?.[0]?.content || ''));
+  assert.match(second.body.messages[1].content, /THE READERS TURNED DOWN THIS EARLIER PITCH[^]*"The Brass Meridian"/);
+  assert.equal((await story()).pitch.total, 0); // a new pitch, a new vote
+  // A tie is not enough to roll again on pitch 2 (it needs more than 60%); the director just runs with it.
+  assert.equal((await call('/api/admin/pitch/proceed', {})).status, 200);
   state = await until(s => s.story.status === 'running' && currentOf(s)?.state === 'open', 'the founded story');
+  assert.equal(state.pitch, null);
   assert.equal(state.story.title, 'The Brass Meridian');
   assert.equal(state.story.objective, 'Steal back the Meridian Clock before the Guild winds the city to a stop.');
   assert.equal(state.story.premise.find(item => item.title === 'The age').label, 'The age of steam');
   assert.equal(state.story.premise.find(item => item.title === 'Magic').label, 'Rare and costly');
-  assert.equal(state.story.premise.find(item => item.title === 'The tone').by, 'chance'); // nobody answered it
+  assert.notEqual(state.story.premise.find(item => item.title === 'The tone').label, 'Second thoughts'); // a removed option cannot win, even with the only vote
+  assert.equal(state.story.premise.find(item => item.title === 'The company').by, 'chance'); // nobody answered it
+  assert.equal(state.story.premise.find(item => item.title === 'The art').label, 'Woodcut print');
+  assert.match(state.story.look, /^Woodcut print\. Thick carved black lines on cream paper, two colours only\. Ink and watercolour/);
   assert.deepEqual(state.story.premise.find(item => item.title === 'The opening'), { title: 'The opening', label: 'Set the scene first', by: 'default' }); // unanswered: backstory, not chance
   const made = stub.calls.slice(chatsBefore);
   const builder = made.find(call => /world-builder/.test(call.body.messages?.[0]?.content || ''));
   assert.match(builder.body.messages[1].content, /The age \(When does it happen\?\) The age of steam\./);
+  assert.match(builder.body.messages[1].content, /A character \(Is there someone who must be in it\?\) A one-eyed ship's cat\. Called Admiral/);
+  assert.match(builder.body.messages[0].content, /The readers asked for a particular character/);
+  assert.match(builder.body.messages[0].content, /Do not describe the drawing style/);
   const narrator = made.find(call => /narrator of a community-voted/.test(call.body.messages?.[0]?.content || ''));
   assert.match(narrator.body.messages[1].content, /THE HEROES' OBJECTIVE: Steal back the Meridian Clock/);
   assert.match(narrator.body.messages[1].content, /RULES OF THIS WORLD[^]*Magic is rare and always costs the user a memory\./);
   assert.match(made.find(call => /Character model sheet/.test(call.body.prompt || '')).body.prompt, /clockwork heron/);
+  assert.match(made.find(call => /Character model sheet/.test(call.body.prompt || '')).body.prompt, /Art style: Woodcut print\./);
   page = await story();
   assert.equal(page.genesis, null);
   assert.equal(page.story.objective, state.story.objective);
-  assert.equal(page.story.premise.length, 10);
+  assert.equal(page.story.premise.length, 12);
   assert.match(page.story.backstory, /sold the city its hours/);
   assert.match(narrator.body.messages[1].content, /BACKSTORY \(readers have seen this\)[^]*This is the first chapter/);
-  assert.equal((await ballot({ genesis: 'era', option: 0 }, one.cookie)).status, 409); // the founding vote is over
-  assert.ok(state.costs.recent.some(entry => entry.step === 'genesis' && entry.costUsd === 0.02));
+  assert.equal((await ballot({ pitch: 'proceed' }, one.cookie)).status, 409); // and so is the pitch
+  assert.ok((await call('/api/admin/state')).body.costs.recent.some(entry => entry.step === 'genesis' && entry.costUsd === 0.02));
   assert.ok(!JSON.stringify(page).includes('"look"')); // the painter's notes stay behind
 
   // A stranger's wrong keys lock out the stranger, not the director.
