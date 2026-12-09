@@ -6,7 +6,7 @@
 // with its instance is picked up by a later tick where it stopped. A lease file with a
 // heartbeat tells a dead job from a slow one, and every save checks the lease is still ours.
 import { createHash, randomBytes } from 'node:crypto';
-import { readFileSync } from 'node:fs';
+import { mkdirSync, readFileSync, renameSync } from 'node:fs';
 import { join } from 'node:path';
 import { config } from './config.mjs';
 import { seed } from './seed.mjs';
@@ -55,6 +55,8 @@ function createStory() {
     opening: seed.opening, totalChapters: seed.chapters, pollMinutes: config.pollMinutes,
     seed: randomBytes(16).toString('hex'), status: 'setup', current: 0, sheet: null, setupAttempts: 0,
     facts: [], spend: 0, error: null, createdAt: iso(),
+    // Director's dials (admin view): hold each chapter for approval, standing direction, a note for the next chapter only.
+    review: false, direction: '', nextNote: '',
   };
   saveStory(story);
   return story;
@@ -104,11 +106,11 @@ function dispatch(kind, input, work) {
 
 // Tally, break ties with the story seed, roll the d20 and queue the next chapter.
 // Safe to run twice: votes are refused after closesAt, so the result is the same.
-function closePoll(story, chapter) {
+function closePoll(story, chapter, forced = null) {
   const options = chapter.script.options;
   const counts = tally(STORY_ID, chapter.n, options.length);
   const total = counts.reduce((a, b) => a + b, 0);
-  if (total === 0) {
+  if (total === 0 && !forced) {
     // Nobody voted. Keep the poll open for another round instead of spending on a chapter no one asked for.
     chapter.closesAt = iso(now() + story.pollMinutes * 60_000);
     chapter.extended = (chapter.extended || 0) + 1;
@@ -117,15 +119,21 @@ function closePoll(story, chapter) {
   }
   const best = Math.max(...counts);
   const tied = counts.map((count, index) => (count === best ? index : -1)).filter(index => index >= 0);
-  const winner = tied[seeded(story, chapter.n, 'tie') % tied.length];
+  let winner = tied[seeded(story, chapter.n, 'tie') % tied.length];
+  // by: who decided. "readers" is the vote; "director" is an admin override and the page says so.
+  let by = total === 0 ? 'narrator' : 'readers';
+  let action = null;
+  if (forced?.custom) { winner = null; by = 'director'; action = { label: forced.custom.label, detail: forced.custom.detail || '' }; }
+  else if (Number.isInteger(forced?.option)) { if (forced.option !== winner || total === 0) by = 'director'; winner = forced.option; }
+  action = action || { label: options[winner].label, detail: options[winner].detail };
   const d20 = (seeded(story, chapter.n, 'roll') % 20) + 1;
   const next = {
     n: chapter.n + 1, state: 'generating', attempts: 0, errors: [], createdAt: iso(),
-    chosen: { label: options[winner].label, detail: options[winner].detail, votes: counts[winner], total, d20, outcome: outcomeOf(d20) },
+    chosen: { ...action, by, votes: winner == null ? 0 : counts[winner], total, d20, outcome: outcomeOf(d20) },
   };
   saveChapter(STORY_ID, next);
   saveStory({ ...story, current: next.n });
-  saveChapter(STORY_ID, { ...chapter, state: 'closed', closedAt: iso(), result: { counts, winner, tieBroken: tied.length > 1 } });
+  saveChapter(STORY_ID, { ...chapter, state: 'closed', closedAt: iso(), result: { counts, winner, by, tieBroken: by === 'readers' && tied.length > 1 } });
   return next;
 }
 
@@ -180,6 +188,7 @@ async function runChapter({ owner, log }) {
       fence(owner);
       chapter.script = written.script;
       chapter.textModel = written.model;
+      chapter.usedNote = written.note;
       saveChapter(STORY_ID, chapter);
       addSpend(written.cost);
       log({ step: 'write', ok: true, cost: written.cost, model: written.model });
@@ -224,9 +233,21 @@ async function runChapter({ owner, log }) {
     saveChapter(STORY_ID, chapter);
   }
 
-  // 3. Publish and open the poll (the last chapter has none).
+  // 3. Publish and open the poll, or hold the chapter for the director when approval is on.
   fence(owner);
   story = loadStory(STORY_ID);
+  if (story.review) {
+    chapter.state = 'review';
+    chapter.draftAt = iso();
+    saveChapter(STORY_ID, chapter);
+    return { chapter: chapter.n, published: false, awaitingReview: true };
+  }
+  publish(story, chapter);
+  return { chapter: chapter.n, published: true, artLate: Boolean(chapter.artLate) };
+}
+
+// Opens the poll (the last chapter has none) and records the chapter's facts for later chapters.
+function publish(story, chapter) {
   const last = chapter.n >= story.totalChapters;
   chapter.state = last ? 'closed' : 'open';
   chapter.publishedAt = iso();
@@ -235,9 +256,29 @@ async function runChapter({ owner, log }) {
   saveStory({
     ...story,
     status: last ? 'ended' : 'running',
+    nextNote: chapter.usedNote && chapter.usedNote === story.nextNote ? '' : story.nextNote,
     facts: [...story.facts, ...(chapter.script.facts || [])].slice(-40),
   });
-  return { chapter: chapter.n, published: true, artLate: Boolean(chapter.artLate) };
+}
+
+// Paints the current chapter again without touching its state (admin: "repaint").
+async function runRepaint({ owner, log }) {
+  const story = loadStory(STORY_ID);
+  const chapter = loadChapter(STORY_ID, story.current);
+  if (!chapter?.script) return { skipped: true };
+  const references = [];
+  if (story.sheet) {
+    try { references.push({ bytes: readFileSync(join(storyDir(STORY_ID), 'img', story.sheet.file)), mediaType: story.sheet.mediaType }); } catch {}
+  }
+  const art = await paint({ prompt: scenePrompt(story, chapter.script, references.length > 0), references });
+  fence(owner);
+  const file = `c${String(chapter.n).padStart(4, '0')}-${randomBytes(3).toString('hex')}.${art.ext}`;
+  writeBytes(join(storyDir(STORY_ID), 'img', file), art.bytes);
+  const fresh = loadChapter(STORY_ID, chapter.n); // the director may have edited the text meanwhile
+  saveChapter(STORY_ID, { ...fresh, image: { file }, artLate: false });
+  addSpend(art.cost);
+  log({ step: 'repaint', ok: true, cost: art.cost });
+  return { chapter: chapter.n, repainted: true };
 }
 
 // ---- prompts and validators --------------------------------------------------------------
@@ -276,6 +317,7 @@ function narratorPrompt(story, chapter) {
   const previous = earlier.at(-1);
   const last = chapter.n >= story.totalChapters;
   const left = story.totalChapters - chapter.n;
+  const note = [story.nextNote, chapter.directorNote].filter(Boolean).join('\n');
   const system = [
     'You are the narrator of a community-voted adventure comic. Readers vote on what the heroes do, a d20 decides how well it goes, and you write the next chapter.',
     'Write tight, vivid, concrete comic writing: short captions, dialogue that sounds spoken, a clear turn in every chapter. Keep it suitable for a general audience (adventure peril is fine, nothing graphic).',
@@ -305,9 +347,11 @@ function narratorPrompt(story, chapter) {
     chapter.chosen
       ? `THE READERS VOTED: "${chapter.chosen.label}" (${chapter.chosen.detail})\nTHE DICE: d20 = ${chapter.chosen.d20}, which means ${chapter.chosen.outcome}.`
       : `OPENING SITUATION: ${story.opening}`,
+    story.direction ? `DIRECTOR'S STANDING DIRECTION (follow it, never mention it):\n${story.direction}` : '',
+    note ? `DIRECTOR'S NOTE FOR THIS CHAPTER (work it in, never mention it):\n${note}` : '',
     `Write chapter ${chapter.n} of ${story.totalChapters}.${!last && left <= 2 ? ' The end is near: steer toward the finale.' : ''}`,
   ].filter(Boolean).join('\n\n');
-  return { system, user, last };
+  return { system, user, last, note: story.nextNote || '' };
 }
 
 const text = (value, max) => String(value ?? '').replace(/\s+/g, ' ').trim().slice(0, max);
@@ -346,13 +390,13 @@ export function validateScript(raw, { last = false } = {}) {
 }
 
 async function writeScript(story, chapter) {
-  const { system, user, last } = narratorPrompt(story, chapter);
+  const { system, user, last, note } = narratorPrompt(story, chapter);
   let cost = 0, complaint = '';
   for (let round = 0; round < 2; round += 1) {
     const reply = await chatJson({ system, user: complaint ? `${user}\n\nYour previous reply was rejected: ${complaint}. Send the full corrected JSON.` : user });
     cost += reply.cost;
     try {
-      return { script: validateScript(reply.value, { last }), cost, model: reply.model };
+      return { script: validateScript(reply.value, { last }), cost, model: reply.model, note };
     } catch (error) {
       complaint = error.message;
     }
@@ -389,11 +433,11 @@ export function publicView(reader) {
   let ballot = null;
   for (let n = 1; n <= story.current; n += 1) {
     const chapter = loadChapter(STORY_ID, n);
-    if (!chapter || chapter.state === 'generating') continue;
+    if (!chapter || chapter.state === 'generating' || chapter.state === 'review') continue;
     chapters.push({
       n, title: chapter.script.title, panels: chapter.script.panels, image: media(chapter.image), artLate: Boolean(chapter.artLate),
       publishedAt: chapter.publishedAt,
-      chosen: chapter.chosen ? { label: chapter.chosen.label, votes: chapter.chosen.votes, total: chapter.chosen.total, d20: chapter.chosen.d20, outcome: chapter.chosen.outcome } : null,
+      chosen: chapter.chosen ? { label: chapter.chosen.label, by: chapter.chosen.by || 'readers', votes: chapter.chosen.votes, total: chapter.chosen.total, d20: chapter.chosen.d20, outcome: chapter.chosen.outcome } : null,
     });
     if (chapter.state === 'open') {
       const counts = tally(STORY_ID, n, chapter.script.options.length);
@@ -409,7 +453,7 @@ export function publicView(reader) {
   return {
     story: { id: story.id, title: story.title, tagline: story.tagline, status: story.status, totalChapters: story.totalChapters, pollMinutes: story.pollMinutes },
     chapters, ballot,
-    generating: story.status === 'setup' || current?.state === 'generating',
+    generating: story.status === 'setup' || current?.state === 'generating' || current?.state === 'review',
     time: iso(),
   };
 }
@@ -425,4 +469,152 @@ export function engineStatus() {
     lastError: story.error || current?.errors?.at(-1)?.error || story.setupError || null,
     hasSheet: Boolean(story.sheet), spendUsd: story.spend, jobRunning: leaseAlive(),
   };
+}
+
+// ---- director (admin view) ---------------------------------------------------------------
+// Every function here is called only behind the admin session check in server.mjs.
+
+const bad = (message, status = 409) => Object.assign(new Error(message), { status });
+const currentOf = story => (story ? loadChapter(STORY_ID, story.current) : null);
+function idle() { if (leaseAlive()) throw bad('A generation job is running. Try again when it has finished.'); }
+
+export function directorView() {
+  const story = loadStory(STORY_ID);
+  if (!story) return { story: null, chapters: [], jobRunning: leaseAlive(), time: iso() };
+  const chapters = [];
+  for (let n = 1; n <= story.current; n += 1) {
+    const chapter = loadChapter(STORY_ID, n);
+    if (!chapter) continue;
+    const options = chapter.script?.options || [];
+    const counts = chapter.result?.counts || (options.length ? tally(STORY_ID, n, options.length) : []);
+    chapters.push({
+      n, state: chapter.state, script: chapter.script || null, image: media(chapter.image), artLate: Boolean(chapter.artLate),
+      chosen: chapter.chosen || null, counts, total: counts.reduce((a, b) => a + b, 0), winner: chapter.result?.winner ?? null,
+      closesAt: chapter.closesAt || null, extended: chapter.extended || 0, publishedAt: chapter.publishedAt || null,
+      attempts: chapter.attempts || 0, errors: chapter.errors || [], textModel: chapter.textModel || null, directorNote: chapter.directorNote || '',
+    });
+  }
+  return {
+    story: {
+      id: story.id, title: story.title, status: story.status, error: story.error || story.setupError || null, current: story.current,
+      totalChapters: story.totalChapters, pollMinutes: story.pollMinutes, review: Boolean(story.review), direction: story.direction || '',
+      nextNote: story.nextNote || '', facts: story.facts, spendUsd: story.spend, sheet: story.sheet ? media(story.sheet) : null, createdAt: story.createdAt,
+    },
+    chapters, jobRunning: leaseAlive(), models: { text: config.textModel, image: config.imageModel }, time: iso(),
+  };
+}
+
+export function setDials({ review, direction, nextNote, pollMinutes }) {
+  const story = loadStory(STORY_ID);
+  if (!story) throw bad('There is no story yet.');
+  if (typeof review === 'boolean') story.review = review;
+  if (typeof direction === 'string') story.direction = text(direction, 2000);
+  if (typeof nextNote === 'string') story.nextNote = text(nextNote, 1000);
+  if (pollMinutes !== undefined) {
+    const minutes = Number(pollMinutes);
+    if (!(minutes >= 1 && minutes <= 10080)) throw bad('Poll length must be between 1 minute and 7 days.', 400);
+    story.pollMinutes = minutes; // applies from the next poll that opens
+  }
+  saveStory(story);
+}
+
+// Manual generation: close the open poll now and write the next chapter. `choice` is
+// { option: index } to pick an option, { custom: { label, detail } } for the director's own
+// storyline, or empty to go with the leading vote (the narrator's pick when nobody voted).
+export function generateNow(choice = {}) {
+  idle();
+  const story = loadStory(STORY_ID);
+  const chapter = currentOf(story);
+  if (!story || story.status !== 'running' || chapter?.state !== 'open') throw bad('There is no open poll to close right now.');
+  let forced = { leading: true };
+  if (choice.custom) {
+    const label = text(choice.custom.label, 90);
+    if (!label) throw bad('Write the action the heroes take.', 400);
+    forced = { custom: { label, detail: text(choice.custom.detail, 240) } };
+  } else if (choice.option !== undefined) {
+    const option = Number(choice.option);
+    if (!Number.isInteger(option) || option < 0 || option >= chapter.script.options.length) throw bad('Unknown option.', 400);
+    forced = { option };
+  }
+  const next = closePoll(story, chapter, forced);
+  if (typeof choice.note === 'string' && choice.note.trim()) saveChapter(STORY_ID, { ...next, directorNote: text(choice.note, 1000) });
+  return dispatch('chapter', { chapter: next.n, by: 'director' }, runChapter);
+}
+
+function draftOf() {
+  const story = loadStory(STORY_ID);
+  const chapter = currentOf(story);
+  if (chapter?.state !== 'review') throw bad('There is no draft waiting for review.');
+  return { story, chapter };
+}
+
+export function saveDraft(script) {
+  idle();
+  const { story, chapter } = draftOf();
+  const clean = validateScript({ ...script, recap: script?.recap || chapter.script.recap, facts: script?.facts ?? chapter.script.facts }, { last: chapter.n >= story.totalChapters });
+  saveChapter(STORY_ID, { ...chapter, script: clean, editedAt: iso() });
+}
+
+export function publishDraft() {
+  idle();
+  const { story, chapter } = draftOf();
+  publish(story, chapter);
+}
+
+// Throw the draft's text (and its picture) away and write it again, with an optional note.
+export function rewriteDraft(note) {
+  idle();
+  const { chapter } = draftOf();
+  saveChapter(STORY_ID, { ...chapter, state: 'generating', script: null, image: null, artLate: false, attempts: 0, errors: [], directorNote: text(note, 1000) });
+  return dispatch('chapter', { chapter: chapter.n, by: 'director', rewrite: true }, runChapter);
+}
+
+export function repaint() {
+  idle();
+  const story = loadStory(STORY_ID);
+  const chapter = currentOf(story);
+  if (!chapter?.script || !['review', 'open'].includes(chapter.state)) throw bad('Only the newest chapter can be repainted.');
+  return dispatch('repaint', { chapter: chapter.n }, runRepaint);
+}
+
+// Ballot edits on the open poll. An option that already has votes keeps its wording: changing
+// what people voted for after the fact would falsify the vote.
+export function editOption(index, { label, detail }) {
+  const story = loadStory(STORY_ID);
+  const chapter = currentOf(story);
+  if (chapter?.state !== 'open') throw bad('There is no open poll.');
+  const options = chapter.script.options;
+  const clean = { label: text(label, 90), detail: text(detail, 240) };
+  if (!clean.label) throw bad('An option needs a label.', 400);
+  if (index === options.length) {
+    if (options.length >= 4) throw bad('A poll holds at most 4 options.');
+    options.push(clean);
+  } else {
+    if (!Number.isInteger(index) || index < 0 || index >= options.length) throw bad('Unknown option.', 400);
+    if (tally(STORY_ID, chapter.n, options.length)[index] > 0) throw bad('That option already has votes, so its wording is locked.');
+    options[index] = clean;
+  }
+  saveChapter(STORY_ID, chapter);
+}
+
+export function setPaused(paused) {
+  const story = loadStory(STORY_ID);
+  if (!story) throw bad('There is no story yet.');
+  if (story.status === 'ended') throw bad('The story has ended.');
+  if (paused) { saveStory({ ...story, resumeTo: story.status === 'paused' ? story.resumeTo : story.status, status: 'paused', error: null }); return; }
+  if (story.status !== 'paused') return;
+  const chapter = currentOf(story);
+  // A story that paused because a chapter could not be written gets a fresh set of attempts.
+  if (chapter?.state === 'generating') saveChapter(STORY_ID, { ...chapter, attempts: 0 });
+  // A poll that ran out while paused restarts its clock, so readers get a full round.
+  if (chapter?.state === 'open' && now() >= Date.parse(chapter.closesAt)) saveChapter(STORY_ID, { ...chapter, closesAt: iso(now() + story.pollMinutes * 60_000) });
+  saveStory({ ...story, status: story.resumeTo || (story.current ? 'running' : 'setup'), resumeTo: undefined, error: null });
+}
+
+// Archive the story and start a new one from the seed on the next tick.
+export function restartStory() {
+  idle();
+  if (!loadStory(STORY_ID)) return;
+  mkdirSync(join(config.dataDir, 'archive'), { recursive: true });
+  renameSync(storyDir(STORY_ID), join(config.dataDir, 'archive', `${STORY_ID}-${iso().replace(/[:.]/g, '-')}`));
 }

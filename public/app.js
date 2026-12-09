@@ -108,9 +108,9 @@ function drawChapter(chapter) {
     die.title = `d20: ${chapter.chosen.d20}`;
     const words = el('div', 'verdict-words');
     words.append(
-      el('p', 'verdict-label', 'The readers chose'),
+      el('p', 'verdict-label', { director: "Director's call", narrator: 'No votes came in, so the narrator chose' }[chapter.chosen.by] || 'The readers chose'),
       el('p', 'verdict-choice', chapter.chosen.label),
-      el('p', 'verdict-meta', `${chapter.chosen.votes} of ${chapter.chosen.total} vote${chapter.chosen.total === 1 ? '' : 's'} · rolled ${chapter.chosen.d20} · ${OUTCOME(chapter.chosen.d20)}`),
+      el('p', 'verdict-meta', `${chapter.chosen.by === 'readers' ? `${chapter.chosen.votes} of ${chapter.chosen.total} vote${chapter.chosen.total === 1 ? '' : 's'} · ` : ''}rolled ${chapter.chosen.d20} · ${OUTCOME(chapter.chosen.d20)}`),
     );
     verdict.append(die, words);
     parts.push(verdict);

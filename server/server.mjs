@@ -4,7 +4,9 @@ import { extname, join, normalize } from 'node:path';
 import { config } from './config.mjs';
 import { tick, lastTick, nudge } from './tick.mjs';
 import { randomBytes } from 'node:crypto';
-import { engineStatus, publicView, vote } from './engine.mjs';
+import * as engine from './engine.mjs';
+import { sessionOf, signIn, signOut } from './auth.mjs';
+const { engineStatus, publicView, vote } = engine;
 import { storyDir } from './store.mjs';
 import { activeJobs, getJob, recentJobs } from './jobs.mjs';
 
@@ -54,6 +56,7 @@ function readerOf(req, res, create) {
 }
 
 function readBody(req, limit = 2048) {
+  if (!/^application\/json\b/i.test(req.headers['content-type'] || '')) return Promise.reject(Object.assign(new Error('Send JSON'), { status: 415 }));
   return new Promise((resolve, reject) => {
     let size = 0; const chunks = [];
     req.on('data', chunk => {
@@ -74,6 +77,46 @@ function serveMedia(res, story, name) {
   if (!existsSync(file)) return send(res, 404, 'Not found');
   res.writeHead(200, { 'content-type': TYPES[extname(file)] || 'application/octet-stream', 'cache-control': 'public, max-age=31536000, immutable' });
   createReadStream(file).pipe(res);
+}
+
+// The director's API. Everything but sign-in needs a session; writes must also come from our
+// own pages (same origin), on top of the SameSite=Strict cookie.
+async function admin(req, res, pathname) {
+  const action = pathname.slice('/api/admin/'.length);
+  const post = req.method === 'POST';
+  if (post) {
+    const origin = req.headers.origin;
+    if (origin && new URL(origin).host !== req.headers.host) return send(res, 403, { error: 'Cross-site request refused' });
+  }
+  if (action === 'login' && post) {
+    const body = await readBody(req);
+    const session = await signIn(body.key);
+    if (!session) return send(res, 401, { error: 'That key is not valid.' });
+    res.setHeader('set-cookie', `admin=${session.token}; Path=/; Max-Age=${session.maxAge}; HttpOnly; SameSite=Strict; Secure`);
+    return send(res, 200, { name: session.name });
+  }
+  const name = sessionOf(req);
+  if (!name) return send(res, 401, { error: 'Sign in first.' });
+  if (action === 'state' && req.method === 'GET') return send(res, 200, { admin: name, ...engine.directorView(), jobs: recentJobs(8), lastTick: lastTick() });
+  if (!post) return send(res, 405, { error: 'POST only' }, { allow: 'POST' });
+  const body = await readBody(req, 32_768);
+  let job = null;
+  switch (action) {
+    case 'logout': signOut(req); res.setHeader('set-cookie', 'admin=; Path=/; Max-Age=0; HttpOnly; SameSite=Strict; Secure'); return send(res, 200, { ok: true });
+    case 'dials': engine.setDials(body); break;
+    case 'generate': job = engine.generateNow(body); break;
+    case 'draft/save': engine.saveDraft(body.script); break;
+    case 'draft/publish': engine.publishDraft(); break;
+    case 'draft/rewrite': job = engine.rewriteDraft(body.note); break;
+    case 'repaint': job = engine.repaint(); break;
+    case 'option': engine.editOption(Number(body.index), body); break;
+    case 'pause': engine.setPaused(true); break;
+    case 'resume': engine.setPaused(false); nudge(true); break;
+    case 'restart': engine.restartStory(); nudge(true); break;
+    default: return send(res, 404, { error: 'Not found' });
+  }
+  console.log(`admin ${name}: ${action}`);
+  return send(res, 200, { ok: true, job, admin: name, ...engine.directorView(), jobs: recentJobs(8), lastTick: lastTick() });
 }
 
 export function createServer() {
@@ -99,14 +142,17 @@ export function createServer() {
       }
       const mediaFile = pathname.match(/^\/media\/([a-z0-9-]{1,40})\/([a-z0-9-]{1,40}\.(?:png|jpg|webp))$/);
       if (mediaFile && req.method === 'GET') return serveMedia(res, mediaFile[1], mediaFile[2]);
+      if (pathname.startsWith('/api/admin/')) return await admin(req, res, pathname);
+      if (pathname === '/admin') return serveStatic(res, '/admin.html');
       if (pathname === '/api/jobs' && req.method === 'GET') return send(res, 200, { jobs: recentJobs() });
       const job = pathname.match(/^\/api\/jobs\/([0-9]{8}-[0-9a-f]{8})$/);
       if (job) return (found => found ? send(res, 200, found) : send(res, 404, { error: 'Unknown job' }))(getJob(job[1]));
       if (pathname.startsWith('/api/')) return send(res, 404, { error: 'Not found' });
       return serveStatic(res, pathname);
     } catch (error) {
-      if (!error.status) console.error(error);
-      return send(res, error.status || 500, { error: error.status ? error.message : 'Internal error' });
+      if (!error.status && !/^script rejected/.test(error?.message || '')) console.error(error);
+      const rejected = /^script rejected/.test(error?.message || '');
+      return send(res, error.status || (rejected ? 400 : 500), { error: error.status || rejected ? error.message : 'Internal error' });
     }
   });
 }

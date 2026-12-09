@@ -27,8 +27,8 @@ export function lastTick() {
 // Readers keep the story moving between cron ticks: the story endpoint nudges the engine,
 // at most once every 15 seconds, so a poll closes within seconds of its deadline.
 let nudgedAt = 0;
-export function nudge() {
-  if (Date.now() - nudgedAt < 15_000) return;
+export function nudge(force = false) {
+  if (!force && Date.now() - nudgedAt < 15_000) return;
   nudgedAt = Date.now();
   try { advance(); } catch (error) { console.error('advance failed', error); }
 }

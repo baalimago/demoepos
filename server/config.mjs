@@ -10,6 +10,7 @@ const pkg = (() => { try { return JSON.parse(readFileSync(join(repo, 'package.js
 
 export const config = {
   version: pkg.version || 'dev',
+  repoDir: repo,
   port: Number(env.PORT || 8080),
   dataDir: env.DATA_DIR || '/data',
   publicDir: env.PUBLIC_DIR || mounted('/public', 'public'),

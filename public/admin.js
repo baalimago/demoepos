@@ -1,0 +1,348 @@
+// The director's desk. One state object from /api/admin/state, redrawn when it changes.
+// All story text is set with textContent or input values, never as HTML.
+const $ = id => document.getElementById(id);
+function h(tag, props = {}, ...children) {
+  const node = document.createElement(tag);
+  for (const [key, value] of Object.entries(props || {})) {
+    if (value == null || value === false) continue;
+    if (key === 'class') node.className = value;
+    else if (key.startsWith('on')) node.addEventListener(key.slice(2), value);
+    else if (key in node && key !== 'list') node[key] = value;
+    else node.setAttribute(key, value === true ? '' : value);
+  }
+  for (const child of children.flat()) if (child != null && child !== false) node.append(child);
+  return node;
+}
+
+let S = null;          // last state
+let signature = '';    // what is on screen
+let dirty = false;     // the director has unsaved typing; do not redraw under them
+let skew = 0;
+let confirmRestart = false;
+let pick = 'leading';  // the "call it now" choice
+
+async function api(path, body) {
+  const response = await fetch(`/api/admin/${path}`, body === undefined
+    ? { cache: 'no-store' }
+    : { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
+  const json = await response.json().catch(() => ({}));
+  if (response.status === 401 && path !== 'login') { showLogin(); throw new Error('signed out'); }
+  if (!response.ok) throw new Error(json.error || `Request failed (${response.status})`);
+  return json;
+}
+
+function toast(message, bad = false) {
+  const box = $('toast');
+  box.textContent = message;
+  box.className = `toast${bad ? ' bad' : ''}`;
+  box.hidden = false;
+  clearTimeout(toast.timer);
+  toast.timer = setTimeout(() => { box.hidden = true; }, bad ? 7000 : 3000);
+}
+
+// Runs an admin action, then redraws from the state it returns.
+async function act(path, body, done) {
+  document.body.classList.add('busy');
+  try {
+    const next = await api(path, body || {});
+    dirty = false;
+    if (next.story !== undefined) apply(next, true);
+    if (done) toast(done);
+  } catch (error) {
+    if (error.message !== 'signed out') toast(error.message, true);
+  }
+  document.body.classList.remove('busy');
+}
+
+function showLogin() {
+  $('desk').hidden = true; $('who').hidden = true; $('login').hidden = false;
+  $('key').focus();
+}
+
+$('login-form').addEventListener('submit', async event => {
+  event.preventDefault();
+  $('login-error').textContent = '';
+  try {
+    await api('login', { key: $('key').value });
+    $('key').value = '';
+    $('login').hidden = true;
+    await refresh(true);
+  } catch (error) {
+    $('login-error').textContent = error.message;
+  }
+});
+
+async function refresh(force = false) {
+  try { apply(await api('state'), force); } catch { /* signed out, or offline: keep the screen */ }
+}
+
+function apply(next, force) {
+  S = next;
+  skew = Date.parse(next.time) - Date.now();
+  const { time, ...rest } = next;
+  const sig = JSON.stringify(rest);
+  const typing = dirty || /^(INPUT|TEXTAREA)$/.test(document.activeElement?.tagName || '');
+  if (!force && (sig === signature || typing)) return;
+  signature = sig;
+  draw();
+}
+
+const left = closesAt => {
+  const s = Math.round((Date.parse(closesAt) - (Date.now() + skew)) / 1000);
+  if (s <= 0) return 'due, waiting for the next tick';
+  const hrs = Math.floor(s / 3600), m = Math.floor((s % 3600) / 60), sec = s % 60;
+  return hrs ? `${hrs} h ${String(m).padStart(2, '0')} min` : `${m}:${String(sec).padStart(2, '0')}`;
+};
+const when = iso => (iso ? new Date(iso).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' }) : '');
+const field = (label, control, hint) => h('label', { class: 'field' }, h('span', {}, label), control, hint && h('small', {}, hint));
+const mark = () => { dirty = true; };
+
+function draw() {
+  $('login').hidden = true;
+  const desk = $('desk');
+  desk.hidden = false;
+  $('who').hidden = false;
+  $('who').replaceChildren(`Signed in as ${S.admin} `, h('button', { class: 'link', type: 'button', onclick: async () => { await api('logout', {}).catch(() => {}); showLogin(); } }, 'Sign out'));
+  if (!S.story) {
+    desk.replaceChildren(h('section', { class: 'card' }, h('h2', {}, 'No story yet'), h('p', {}, 'The story starts on the next cron tick, or as soon as someone opens the reader page.')));
+    return;
+  }
+  const story = S.story;
+  const current = S.chapters.find(chapter => chapter.n === story.current) || null;
+  desk.replaceChildren(
+    summary(story, current),
+    h('div', { class: 'columns' },
+      h('div', { class: 'col' }, stage(story, current), chapterList()),
+      h('div', { class: 'col side' }, direction(story), engineRoom(story)),
+    ),
+  );
+}
+
+function summary(story, current) {
+  const state = story.status === 'running' && current
+    ? { open: 'Poll open', generating: 'Generating', review: 'Draft waiting for you', closed: 'Closed' }[current.state]
+    : { setup: 'Setting up', paused: 'Paused', ended: 'Ended', running: 'Running' }[story.status];
+  const tone = story.status === 'paused' ? 'bad' : current?.state === 'review' ? 'warn' : 'ok';
+  return h('section', { class: 'summary' },
+    h('div', {}, h('p', { class: 'kicker' }, 'Now directing'), h('h1', {}, story.title)),
+    h('dl', { class: 'stats' },
+      h('div', {}, h('dt', {}, 'State'), h('dd', { class: tone }, state, S.jobRunning && h('span', { class: 'dot', title: 'A generation job is running' }))),
+      h('div', {}, h('dt', {}, 'Chapter'), h('dd', {}, `${story.current} of ${story.totalChapters}`)),
+      h('div', {}, h('dt', {}, 'Votes in this poll'), h('dd', {}, current?.state === 'open' ? String(current.total) : '–')),
+      h('div', {}, h('dt', {}, 'Spent'), h('dd', {}, `$${Number(story.spendUsd || 0).toFixed(2)}`)),
+    ),
+    story.error && h('p', { class: 'alert' }, story.error),
+  );
+}
+
+// ---- the stage: whatever the current chapter needs from the director ----------------------
+
+function stage(story, current) {
+  if (story.status === 'setup') return h('section', { class: 'card' }, h('h2', {}, 'Setting up'), h('p', {}, 'Painting the character model sheet and writing chapter 1.'));
+  if (!current) return null;
+  if (current.state === 'open') return pollCard(story, current);
+  if (current.state === 'review') return draftCard(story, current);
+  if (current.state === 'generating') {
+    return h('section', { class: 'card' },
+      h('h2', {}, `Chapter ${current.n} is being made`),
+      current.chosen && h('p', {}, `From: “${current.chosen.label}” (${decided(current.chosen)}, d20 = ${current.chosen.d20}).`),
+      h('p', { class: 'muted' }, S.jobRunning ? 'A job is writing and painting it now.' : story.status === 'paused' ? 'The story is paused. Resume it in the engine room to try again.' : 'Waiting for the next tick to pick it up.'),
+      errorList(current),
+    );
+  }
+  return h('section', { class: 'card' }, h('h2', {}, 'The story has ended'), h('p', {}, 'Restart it from the engine room to run it again.'));
+}
+
+const decided = chosen => ({ readers: `readers, ${chosen.votes} of ${chosen.total}`, director: 'director\'s call', narrator: 'no votes, narrator\'s pick' }[chosen.by || 'readers']);
+
+function errorList(chapter) {
+  if (!chapter.errors?.length) return null;
+  return h('details', { class: 'errors' }, h('summary', {}, `${chapter.errors.length} error${chapter.errors.length === 1 ? '' : 's'} on the way`),
+    h('ul', {}, chapter.errors.map(error => h('li', {}, `${error.step}: ${error.error}`))));
+}
+
+function pollCard(story, chapter) {
+  const options = chapter.script.options;
+  const best = Math.max(0, ...chapter.counts);
+  const rows = options.map((option, index) => {
+    const votes = chapter.counts[index] || 0;
+    const share = chapter.total ? Math.round((votes / chapter.total) * 100) : 0;
+    const row = h('div', { class: `vote-row${votes && votes === best ? ' lead' : ''}` },
+      h('span', { class: 'letter' }, 'ABCD'[index]),
+      h('div', { class: 'vote-text' }, h('strong', {}, option.label), h('span', {}, option.detail),
+        h('div', { class: 'meter' }, h('i', { style: `width:${share}%` }))),
+      h('span', { class: 'vote-count' }, `${votes}`, h('small', {}, ` · ${share}%`)),
+      votes === 0 && h('button', { class: 'link', type: 'button', onclick: () => row.replaceWith(optionForm(index, option)) }, 'Edit'),
+    );
+    return row;
+  });
+
+  const custom = h('div', { class: 'custom', hidden: pick !== 'custom' },
+    field('What the heroes do', h('input', { id: 'c-label', maxLength: 90, placeholder: 'Sink the skiff and swim for the bell tower', oninput: mark })),
+    field('What it risks or could win (optional)', h('input', { id: 'c-detail', maxLength: 240, oninput: mark })),
+  );
+  const choice = (value, label) => h('label', { class: 'radio' },
+    h('input', { type: 'radio', name: 'pick', value, checked: pick === value, onchange: () => { pick = value; custom.hidden = value !== 'custom'; } }), h('span', {}, label));
+  const note = h('textarea', { id: 'g-note', rows: 2, maxLength: 1000, placeholder: 'Optional note to the narrator for this chapter only', oninput: mark });
+
+  return h('section', { class: 'card' },
+    h('div', { class: 'card-head' }, h('h2', {}, `Live poll · chapter ${chapter.n}`),
+      h('p', { class: 'timer', id: 'timer', 'data-closes': chapter.closesAt }, `Closes in ${left(chapter.closesAt)}`)),
+    h('p', { class: 'muted' }, `“${chapter.script.title}” · ${chapter.total} vote${chapter.total === 1 ? '' : 's'}${chapter.extended ? ` · extended ${chapter.extended}× for lack of votes` : ''}`),
+    h('div', { class: 'votes' }, rows),
+    options.length < 4 && h('details', { class: 'add' }, h('summary', {}, 'Add an option to this poll'), optionForm(options.length, { label: '', detail: '' })),
+    h('h3', {}, 'Call it now'),
+    h('p', { class: 'muted' }, `Closes the poll at once and starts chapter ${chapter.n + 1}. Readers see a director's call marked as such.`),
+    h('div', { class: 'picks' },
+      choice('leading', chapter.total ? 'Go with the leading vote' : 'Let the narrator pick (no votes yet)'),
+      options.map((option, index) => choice(String(index), `${'ABCD'[index]}: ${option.label}`)),
+      choice('custom', 'My own storyline'),
+    ),
+    custom, note,
+    h('button', { class: 'primary', type: 'button', onclick: () => {
+      const body = { note: note.value };
+      if (pick === 'custom') body.custom = { label: $('c-label').value, detail: $('c-detail').value };
+      else if (pick !== 'leading') body.option = Number(pick);
+      act('generate', body, `Chapter ${chapter.n + 1} is being generated.`).then(() => { pick = 'leading'; });
+    } }, `Close the poll and generate chapter ${chapter.n + 1}`),
+    h('div', { class: 'row-actions' },
+      h('button', { type: 'button', onclick: () => act('repaint', {}, 'Repainting this chapter.') }, 'Repaint this chapter\'s art')),
+  );
+}
+
+function optionForm(index, option) {
+  const label = h('input', { value: option.label, maxLength: 90, placeholder: 'Imperative, at most 8 words', oninput: mark });
+  const detail = h('input', { value: option.detail, maxLength: 240, placeholder: 'One sentence on what it risks or could win', oninput: mark });
+  return h('form', { class: 'option-form', onsubmit: event => { event.preventDefault(); act('option', { index, label: label.value, detail: detail.value }, 'Option saved.'); } },
+    field('Option', label), field('Detail', detail),
+    h('div', { class: 'row-actions' }, h('button', { class: 'primary', type: 'submit' }, 'Save option'),
+      h('button', { type: 'button', onclick: () => { dirty = false; draw(); } }, 'Cancel')),
+  );
+}
+
+function draftCard(story, chapter) {
+  const script = chapter.script;
+  const title = h('input', { value: script.title, maxLength: 80, oninput: mark });
+  const scene = h('textarea', { rows: 3, maxLength: 700, oninput: mark }, script.scene);
+  const panels = script.panels.map((panel, index) => {
+    const caption = h('textarea', { rows: 2, maxLength: 320, oninput: mark }, panel.caption);
+    const lines = [0, 1, 2].map(i => ({
+      speaker: h('input', { value: panel.lines[i]?.speaker || '', maxLength: 40, placeholder: 'Speaker', 'aria-label': `Panel ${index + 1}, line ${i + 1}, speaker`, oninput: mark }),
+      text: h('input', { value: panel.lines[i]?.text || '', maxLength: 220, placeholder: 'Line (leave empty to drop it)', 'aria-label': `Panel ${index + 1}, line ${i + 1}`, oninput: mark }),
+    }));
+    return { caption, lines, node: h('fieldset', {}, h('legend', {}, `Panel ${index + 1} · ${['whole picture', 'left half', 'right half'][index] || ''}`),
+      field('Caption', caption), lines.map(line => h('div', { class: 'line' }, line.speaker, line.text))) };
+  });
+  const options = script.options.map((option, index) => ({
+    label: h('input', { value: option.label, maxLength: 90, 'aria-label': `Option ${index + 1}`, oninput: mark }),
+    detail: h('input', { value: option.detail, maxLength: 240, 'aria-label': `Option ${index + 1} detail`, oninput: mark }),
+  }));
+  const collect = () => ({
+    title: title.value, scene: scene.value,
+    panels: panels.map(panel => ({ caption: panel.caption.value, lines: panel.lines.map(line => ({ speaker: line.speaker.value, text: line.text.value })).filter(line => line.text.trim()) })),
+    options: options.map(option => ({ label: option.label.value, detail: option.detail.value })),
+  });
+  const note = h('textarea', { rows: 2, maxLength: 1000, placeholder: 'What should change? For example: less talk, end on the creature surfacing.', oninput: mark });
+  const save = () => act('draft/save', { script: collect() }, 'Draft saved.');
+
+  return h('section', { class: 'card draft' },
+    h('div', { class: 'card-head' }, h('h2', {}, `Draft · chapter ${chapter.n}`), h('p', { class: 'chip warn' }, 'Not visible to readers')),
+    chapter.chosen && h('p', { class: 'muted' }, `Follows “${chapter.chosen.label}” (${decided(chapter.chosen)}), d20 = ${chapter.chosen.d20}: ${chapter.chosen.outcome}.`),
+    chapter.image ? h('img', { class: 'art', src: chapter.image, alt: `Draft art for chapter ${chapter.n}` }) : h('p', { class: 'alert' }, 'No art was painted for this draft.'),
+    chapter.artLate && h('p', { class: 'alert' }, 'The painter failed, so this is the previous chapter\'s art. Repaint before publishing if you can.'),
+    field('Title', title),
+    panels.map(panel => panel.node),
+    options.length ? h('fieldset', {}, h('legend', {}, 'Ballot options'), options.map(option => h('div', { class: 'line opt' }, option.label, option.detail))) : null,
+    field('Scene for the painter', scene, 'Used when you repaint.'),
+    h('div', { class: 'row-actions' },
+      h('button', { class: 'primary', type: 'button', onclick: async () => { if (dirty) await save(); await act('draft/publish', {}, 'Published. The poll is open.'); } }, 'Approve and publish'),
+      h('button', { type: 'button', onclick: save }, 'Save edits'),
+      h('button', { type: 'button', onclick: async () => { if (dirty) await save(); await act('repaint', {}, 'Repainting from the scene text.'); } }, 'Repaint art'),
+    ),
+    h('h3', {}, 'Or send it back'),
+    note,
+    h('div', { class: 'row-actions' }, h('button', { type: 'button', onclick: () => act('draft/rewrite', { note: note.value }, 'Writing it again.') }, 'Rewrite the whole chapter')),
+    errorList(chapter),
+  );
+}
+
+// ---- right column -------------------------------------------------------------------------
+
+function direction(story) {
+  const review = h('input', { type: 'checkbox', checked: story.review, onchange: mark });
+  const minutes = h('input', { type: 'number', min: 1, max: 10080, step: 1, value: story.pollMinutes, oninput: mark });
+  const standing = h('textarea', { rows: 5, maxLength: 2000, placeholder: 'Where the story should head over the coming chapters. For example: build toward the lantern being a beacon for a drowned fleet; Odo betrays the Tidewardens by chapter 8.', oninput: mark }, story.direction);
+  const next = h('textarea', { rows: 3, maxLength: 1000, placeholder: 'A one-off beat for the next chapter. For example: a storm hits mid-scene.', oninput: mark }, story.nextNote);
+  return h('section', { class: 'card' },
+    h('h2', {}, 'Direction'),
+    h('label', { class: 'switch' }, review, h('span', {}, h('strong', {}, 'Hold each new chapter for my approval'), h('small', {}, 'You review, edit and publish the draft. Readers wait meanwhile.'))),
+    field('Upcoming storyline', standing, 'The narrator follows this in every chapter from now on. Readers never see it.'),
+    field('Note for the next chapter only', next, 'Cleared once that chapter is published.'),
+    field('Poll length in minutes', minutes, 'Applies from the next poll. 1440 is one chapter a day.'),
+    h('div', { class: 'row-actions' }, h('button', { class: 'primary', type: 'button',
+      onclick: () => act('dials', { review: review.checked, direction: standing.value, nextNote: next.value, pollMinutes: Number(minutes.value) }, 'Direction saved.') }, 'Save direction')),
+    story.facts.length ? h('details', {}, h('summary', {}, `Canon so far (${story.facts.length} facts)`), h('ul', { class: 'facts' }, story.facts.map(fact => h('li', {}, fact)))) : null,
+  );
+}
+
+function engineRoom(story) {
+  const paused = story.status === 'paused';
+  const restart = h('button', { class: confirmRestart ? 'danger' : '', type: 'button', onclick: () => {
+    if (!confirmRestart) { confirmRestart = true; draw(); setTimeout(() => { if (confirmRestart) { confirmRestart = false; draw(); } }, 6000); return; }
+    confirmRestart = false;
+    act('restart', {}, 'Story archived. A new one starts now.');
+  } }, confirmRestart ? 'Click again to archive this story and start over' : 'Restart the story');
+  return h('section', { class: 'card' },
+    h('h2', {}, 'Engine room'),
+    h('div', { class: 'row-actions' },
+      story.status !== 'ended' && h('button', { type: 'button', onclick: () => act(paused ? 'resume' : 'pause', {}, paused ? 'Resumed.' : 'Paused. Polls stay open but nothing is generated.') }, paused ? 'Resume the story' : 'Pause the story'),
+      restart),
+    h('dl', { class: 'facts-list' },
+      h('div', {}, h('dt', {}, 'Narrator'), h('dd', {}, S.models.text)),
+      h('div', {}, h('dt', {}, 'Painter'), h('dd', {}, S.models.image)),
+      h('div', {}, h('dt', {}, 'Last cron tick'), h('dd', {}, S.lastTick ? `${when(S.lastTick.at)} (#${S.lastTick.count})` : 'none yet')),
+      h('div', {}, h('dt', {}, 'Started'), h('dd', {}, when(story.createdAt))),
+    ),
+    story.sheet && h('details', {}, h('summary', {}, 'Character model sheet'), h('img', { class: 'art', src: story.sheet, alt: 'Character model sheet', loading: 'lazy' })),
+    h('h3', {}, 'Recent jobs'),
+    S.jobs.length ? h('ul', { class: 'jobs' }, S.jobs.map(job => h('li', {},
+      h('span', { class: `chip ${job.status === 'done' ? 'ok' : job.status === 'running' ? 'warn' : 'bad'}` }, job.status),
+      ` ${job.kind}${job.input?.chapter ? ` ${job.input.chapter}` : ''} · ${when(job.startedAt)}`,
+      job.error && h('small', {}, job.error)))) : h('p', { class: 'muted' }, 'None yet.'),
+  );
+}
+
+function chapterList() {
+  const done = S.chapters.filter(chapter => chapter.script && chapter.n !== S.story.current || chapter.state === 'closed').reverse();
+  if (!done.length) return null;
+  return h('section', { class: 'card' },
+    h('h2', {}, 'Chapters and votes'),
+    done.map(chapter => h('details', { class: 'past' },
+      h('summary', {}, h('strong', {}, `${chapter.n}. ${chapter.script.title}`),
+        h('span', { class: 'muted' }, chapter.script.options.length ? ` · ${chapter.total} vote${chapter.total === 1 ? '' : 's'}` : ' · final chapter')),
+      h('div', { class: 'past-body' },
+        chapter.image && h('img', { class: 'art', src: chapter.image, alt: '', loading: 'lazy' }),
+        h('div', {},
+          chapter.chosen && h('p', {}, `Came from “${chapter.chosen.label}” (${decided(chapter.chosen)}), d20 = ${chapter.chosen.d20}.`),
+          chapter.script.options.length ? h('ol', { class: 'tally' }, chapter.script.options.map((option, index) => h('li', { class: chapter.winner === index ? 'won' : '' },
+            h('span', {}, option.label), h('b', {}, String(chapter.counts[index] || 0))))) : null,
+          chapter.winner == null && chapter.state === 'closed' && chapter.script.options.length ? h('p', { class: 'muted' }, 'Closed by a director\'s own storyline.') : null,
+          h('p', { class: 'muted' }, chapter.script.recap),
+          errorList(chapter),
+        ),
+      ))),
+  );
+}
+
+setInterval(() => {
+  const timer = $('timer');
+  if (timer) timer.textContent = `Closes in ${left(timer.dataset.closes)}`;
+}, 1000);
+
+async function loop() {
+  if ($('login').hidden) await refresh();
+  setTimeout(loop, S?.jobRunning ? 4000 : 10_000);
+}
+await refresh(true);
+if (!S) showLogin();
+loop();
