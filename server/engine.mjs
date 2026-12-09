@@ -1057,7 +1057,7 @@ async function writeScript(story, chapter) {
   let cost = 0, complaint = '';
   const known = `${story.title} ${story.cast.map(c => c.name).join(' ')}`;
   for (let round = 0; round < 3; round += 1) {
-    const reply = await chatJson({ system, user: complaint ? `${user}\n\nYour previous reply was rejected: ${complaint}. Send the full corrected JSON.` : user });
+    const reply = await chatJson({ system, user: complaint ? `${user}\n\nYour previous reply was rejected: ${complaint}. Send the full corrected JSON.` : user , reasoning: 'low' });
     cost += reply.cost;
     try {
       // The last round only has to be well-formed, so a fussy check never stalls the story.
