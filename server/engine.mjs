@@ -689,6 +689,7 @@ function publish(story, chapter) {
     ...(last ? { ...story, status: 'ended', resumeTo: undefined } : withStatus(story, 'running')),
     nextNote: chapter.usedNote && chapter.usedNote === story.nextNote ? '' : story.nextNote,
     facts: [...story.facts, ...(chapter.script.facts || [])].slice(-40),
+    marks: [...(story.marks || []), ...(chapter.script.consequences || []).map(text => ({ n: chapter.n, text }))].slice(-30),
   });
 }
 
@@ -942,6 +943,22 @@ function panelPrompt(story, picture, { wide, sheet = false, scene = false, simpl
   ].join('\n');
 }
 
+// The tempo the next chapter must have, from the ones before it. A story that is all peaks has
+// no peaks, so the code keeps count rather than trusting the narrator's taste: a quiet chapter
+// follows every peak, and at least one chapter in three is quiet.
+function tempoFor(earlier) {
+  if (!earlier.length) return 'rising'; // a first chapter: the trouble arrives, nothing explodes yet
+  const recent = earlier.slice(-2).map(past => past.script.tempo || 'peak'); // chapters from before tempo existed were all action
+  if (recent.at(-1) === 'peak') return 'quiet';
+  if (recent.length === 2 && recent.every(tempo => tempo !== 'quiet')) return 'quiet';
+  return recent.at(-1) === 'quiet' ? 'rising' : 'free';
+}
+const TEMPO_BRIEF = {
+  quiet: 'THIS IS A QUIET CHAPTER ("tempo": "quiet"). First play out the result of the vote honestly, with its cost. After that no new threat, enemy, chase or spectacle arrives. Stay with the people in the aftermath: tending a wound, mending, eating, keeping watch, arguing, counting what is left, a confession, a small kindness or a small meanness. The dilemma is small and personal: who gets the last dry blanket, whether to tell the truth about something, what to trade away, whether to rest or press on tired. Small does not mean empty: the choice says who these people are, and it leaves a mark that a later chapter must pay off.',
+  rising: 'THIS CHAPTER BUILDS ("tempo": "rising"). Things get more complicated or a problem comes into view, but nothing explodes: no battle, no chase, no monster attack. The dilemma is a real choice of approach with a price, at human scale.',
+  free: 'TEMPO IS YOURS TO CHOOSE ("tempo": "quiet", "rising" or "peak"). Use "peak" (open danger, a confrontation, something breaks) only if the story so far has earned it and the voted action leads straight into it; otherwise "rising".',
+};
+
 function narratorPrompt(story, chapter) {
   const earlier = [];
   for (let n = 1; n < chapter.n; n += 1) {
@@ -953,19 +970,29 @@ function narratorPrompt(story, chapter) {
   const last = isLast(story, chapter.n);
   const left = story.totalChapters ? story.totalChapters - chapter.n : Infinity;
   const note = [story.nextNote, chapter.directorNote].filter(Boolean).join('\n');
+  const tempo = last ? 'free' : tempoFor(earlier);
   const system = [
     'You are the narrator of a community-voted adventure comic. Readers vote on what the heroes do, a d20 decides how well it goes, and you write the next chapter.',
     'Write tight, concrete comic writing in plain words: short captions, dialogue that sounds spoken. One chapter is one scene in one place, in which one thing happens and one problem comes to a head. Do not cram: introduce at most one new name (person, place, creature or thing) per chapter and say in plain words what it is the moment it appears. A reader who knows only this chapter must be able to follow it. Keep it suitable for a general audience (adventure peril is fine, nothing graphic).',
     'Stay consistent with the world, the cast and the facts so far. Never contradict an established fact. Honour the voted action and the dice outcome exactly: do not soften a failure or undo a success.',
+    [
+      'CONSEQUENCES. This is not a fairy tale. What the readers choose changes the story for good, and things do not conveniently work out.',
+      '- Cause and effect: everything that happens in this chapter follows from the voted action, the dice, or something already established. The chapter opens by showing the voted action being carried out and what it did.',
+      '- No lucky breaks. Nothing helpful may turn up by chance: no rope, door, ally, shortcut or rescue that happens to be exactly where it is needed. Help exists only if an earlier chapter put it there, or if the heroes pay for it now. Chance may only make things harder. In particular, a wrong turn never delivers the heroes to where they wanted to go.',
+      '- The price named in the voted option is real. On a failure or a disaster it is paid in full and something more is lost. On a success at a cost it is paid in part. Only a clean success or a triumph escapes it.',
+      '- Costs last. People get hurt and stay hurt for chapters; things break and stay broken; supplies run out; trust cracks; time is lost; enemies learn things. A hero can be crippled, captured, leave, or die if that is where the choices and the dice lead, and a dead hero stays dead. A lasting consequence limits what the heroes can do afterwards, and later chapters must show that.',
+      '- The story may be derailed. If the choices put the objective out of reach, or change what the heroes want, follow that honestly. Never steer events back toward the plan.',
+    ].join('\n'),
     'Reply with one JSON object only, no markdown, in this shape:',
     '{',
     '  "title": "chapter title, at most 6 words",',
     '  "recap": "one or two sentences of what happened, for your own memory",',
     '  "panels": [ exactly 3 panels: { "picture": "what the painter paints: who is in it (at most 3 characters, by name; often 1 or 2 is better), exactly what each is doing with their hands and eyes, and the few things around them that matter. Plain and physical, at most 45 words. No adjectives of grandeur. No text in the picture.", "shot": { "size": "wide | full | medium | close | detail | over-shoulder", "angle": "eye | low | high | top | side | behind", "light": "where the light comes from and how strong, at most 12 words", "mood": "at most 4 words, matching what happens in this panel, e.g. tense and still / weary / playful / sudden alarm" }, "caption": "narration box, at most 22 words, or empty string", "lines": [ { "speaker": "name", "text": "at most 16 words" } ] } ],',
     last
-      ? '  "dilemma": "",\n  "options": [],'
-      : '  "dilemma": "the one question the heroes must answer right now, as a plain question of at most 22 words that names what is at stake, e.g. The bridge guard wants a name. Who does Maren say she is?",\n  "options": [ exactly 3 different answers to the dilemma: { "label": "what they do, imperative, plain words, at most 8 words", "detail": "one sentence: what it could win, but what it puts at risk" } ],',
-    '  "facts": [ up to 3 short new facts that later chapters must respect ]',
+      ? '  "tempo": "quiet | rising | peak",\n  "dilemma": "",\n  "options": [],'
+      : '  "tempo": "quiet | rising | peak",\n  "dilemma": "the one question the heroes must answer right now, as a plain question of at most 22 words that names what is at stake, e.g. The bridge guard wants a name. Who does Maren say she is?",\n  "options": [ exactly 3 different answers to the dilemma: { "label": "what they do, imperative, plain words, at most 8 words", "detail": "one sentence: what it could win, but what it puts at risk" } ],',
+    '  "consequences": [ up to 3 lasting changes this chapter caused, each one plain sentence naming who or what and how it limits them from now on, e.g. \\"Tomas\'s left hand is crushed; he cannot pick locks with it.\\" Leave empty only after a clean success or a triumph. ],',
+    '  "facts": [ up to 3 short new facts about the world that later chapters must respect ]',
     '}',
     'Each panel has its own picture, and a caption, lines, or both; at most 2 lines per panel, because the lines become speech bubbles inside the picture and must leave it visible. Whoever speaks in a panel must be in its picture, face visible.',
     'CINEMATOGRAPHY. You are also the director of photography; plan the three shots like a good comic artist. The three panels must use three different shot sizes and should not all share one angle. Panel 1 is landscape format and places the reader in the scene, but it does not have to be a vista: a wide or full shot of the people where they are is usually better than scenery. Panels 2 and 3 are portrait format and move in: a medium shot, a close-up of a face, a detail of hands or an object, an over-the-shoulder look at what someone sees. Match the mood to the beat. Most beats are small (talking, waiting, looking, deciding) and must be staged small, still and plain. Allow at most one dramatic picture per chapter, and only where something dramatic actually happens in that panel. Never ask for storms, crashing waves, epic vistas or heroic poses as decoration. Each picture shows one moment and one action.',
@@ -973,7 +1000,7 @@ function narratorPrompt(story, chapter) {
       : [
         'THE DECISION. The readers vote on the options, so the chapter exists to set that vote up. Build it backwards from the dilemma:',
         '- Panels 1 and 2 show the situation and the problem arriving. Panel 3 puts the dilemma on the page: a character says out loud, in plain words, what they must choose between or why they cannot do everything, and the chapter stops there, before anyone acts.',
-        '- The dilemma is immediate and concrete (what do they do in the next minute?), never a vague "how should they proceed" and never about the journey in general.',
+        '- The dilemma is immediate and concrete (what do they do next?), never a vague "how should they proceed" and never about the journey in general. Its size matches the chapter\'s tempo: most dilemmas are small or middling, so that the rare big one lands.',
         '- Each option is a direct answer to the dilemma that the heroes could start doing this second, using only people, places and things this chapter has shown or named. Never bring in a name, power or faction in an option that the chapter did not show and explain.',
         '- The three options are different kinds of choice (for example force, guile, sacrifice; or trust, refuse, bargain), not three flavours of one. Each has a clear gain and a clear price that a reader can weigh, and none is obviously right or obviously foolish.',
         'Before you answer, check your own work: could someone who read only these three panels explain what each option means and why it is tempting? If not, rewrite panel 3 and the options.',
@@ -984,33 +1011,38 @@ function narratorPrompt(story, chapter) {
     `WORLD:\n${story.world.map(line => `- ${line}`).join('\n')}`,
     `CAST:\n${castLines(story)}`,
     story.rules?.length ? `RULES OF THIS WORLD (never break them):\n${story.rules.map(line => `- ${line}`).join('\n')}` : '',
-    story.objective ? `THE HEROES' OBJECTIVE: ${story.objective}${story.stakes ? `\nIF THEY FAIL: ${story.stakes}` : ''}${story.opposition ? `\nIN THEIR WAY: ${story.opposition}` : ''}\nEvery chapter must visibly move them toward the objective, set them back from it, or raise its price; a reader should always know what they are after.` : '',
+    story.objective ? `THE HEROES' OBJECTIVE: ${story.objective}${story.stakes ? `\nIF THEY FAIL: ${story.stakes}` : ''}${story.opposition ? `\nIN THEIR WAY: ${story.opposition}` : ''}\nA reader should always know what they are after, but not every chapter has to advance it: some chapters are about the people, and some set the heroes back for good.` : '',
+    story.marks?.length ? `LASTING CONSEQUENCES OF EARLIER CHOICES (all still true; they limit the heroes now, and this chapter must respect and show them where they apply):\n${story.marks.map(mark => `- (chapter ${mark.n}) ${mark.text}`).join('\n')}` : '',
     story.facts.length ? `FACTS SO FAR:\n${story.facts.map(fact => `- ${fact}`).join('\n')}` : '',
     recaps.length ? `STORY SO FAR:\n${recaps.join('\n')}` : '',
     previous ? `PREVIOUS CHAPTER IN FULL:\n${JSON.stringify({ title: previous.script.title, panels: previous.script.panels.map(({ caption, lines }) => ({ caption, lines })) })}` : '',
     chapter.chosen
-      ? `THE READERS VOTED: "${chapter.chosen.label}" (${chapter.chosen.detail})\nTHE DICE: d20 = ${chapter.chosen.d20}, which means ${chapter.chosen.outcome}.`
+      ? `THE READERS VOTED: "${chapter.chosen.label}" (${chapter.chosen.detail})\nTHE DICE: d20 = ${chapter.chosen.d20}, which means ${chapter.chosen.outcome}.\nShow this action and this exact outcome first, and make its cost visible on the page.`
       : story.coldOpen
         ? `${story.backstory ? `BACKSTORY (readers have NOT seen this; let it surface over later chapters): ${story.backstory}\n\n` : ''}OPENING SITUATION: ${story.opening}\n\nThis is the first chapter and the readers chose a cold open: start in the middle of the action, no narrated history and no introductions. Let names and what the heroes are after come out in what they say and do under pressure. End on the first decision.`
         : `${story.backstory ? `BACKSTORY (readers have seen this): ${story.backstory}\n\n` : ''}OPENING SITUATION: ${story.opening}\n\nThis is the first chapter, and the reader knows nothing yet. Panel 1 establishes the world. Introduce each hero by name, show who they are to each other, and make what they are after and what it will cost unmistakable in a caption or a line. The adventure has not begun yet: nothing has been stolen, won or escaped from off the page. Show the trouble or the chance arriving, and end on the first decision, which is the heroes' first step.`,
+    last ? '' : TEMPO_BRIEF[tempo],
     story.direction ? `DIRECTOR'S STANDING DIRECTION (follow it, never mention it):\n${story.direction}` : '',
     note ? `DIRECTOR'S NOTE FOR THIS CHAPTER (work it in, never mention it):\n${note}` : '',
     story.totalChapters
       ? `Write chapter ${chapter.n} of ${story.totalChapters}.${!last && left <= 2 ? ' The end is near: steer toward the finale.' : ''}`
       : `Write chapter ${chapter.n}. The story is open-ended: keep it moving and deepening, and do not wrap it up.`,
   ].filter(Boolean).join('\n\n');
-  return { system, user, last, note: story.nextNote || '' };
+  return { system, user, last, tempo, note: story.nextNote || '' };
 }
 
 const text = (value, max) => String(value ?? '').replace(/\s+/g, ' ').trim().slice(0, max);
 
 // Returns a cleaned script or throws with a message the narrator can act on.
-export function validateScript(raw, { last = false, strict = false, known = '' } = {}) {
+export function validateScript(raw, { last = false, strict = false, known = '', tempo = 'free' } = {}) {
   const problems = [];
   const script = {
     title: text(raw?.title, 80), recap: text(raw?.recap, 500), dilemma: last ? '' : text(raw?.dilemma, 220),
     panels: [], options: [], facts: [],
+    tempo: ['quiet', 'rising', 'peak'].includes(String(raw?.tempo).toLowerCase().trim()) ? String(raw.tempo).toLowerCase().trim() : (tempo === 'free' ? 'rising' : tempo),
+    consequences: (Array.isArray(raw?.consequences) ? raw.consequences : []).map(item => text(item, 220)).filter(Boolean).slice(0, 3),
   };
+  if (strict && tempo !== 'free' && script.tempo !== tempo) problems.push(`this chapter must be "tempo": "${tempo}", and its panels and dilemma must really be that`);
   if (!script.title) problems.push('"title" is missing');
   if (!script.recap) problems.push('"recap" is missing');
   const panels = Array.isArray(raw?.panels) ? raw.panels : [];
@@ -1053,7 +1085,7 @@ export function validateScript(raw, { last = false, strict = false, known = '' }
 }
 
 async function writeScript(story, chapter) {
-  const { system, user, last, note } = narratorPrompt(story, chapter);
+  const { system, user, last, note, tempo } = narratorPrompt(story, chapter);
   let cost = 0, complaint = '';
   const known = `${story.title} ${story.cast.map(c => c.name).join(' ')}`;
   for (let round = 0; round < 3; round += 1) {
@@ -1061,7 +1093,7 @@ async function writeScript(story, chapter) {
     cost += reply.cost;
     try {
       // The last round only has to be well-formed, so a fussy check never stalls the story.
-      return { script: validateScript(reply.value, { last, strict: round < 2, known }), cost, model: reply.model, note };
+      return { script: validateScript(reply.value, { last, strict: round < 2, known, tempo }), cost, model: reply.model, note };
     } catch (error) {
       complaint = error.message;
     }
@@ -1221,6 +1253,7 @@ export function publicView(reader, id = STORY_ID) {
     chapters.push({
       n, title: chapter.script.title, panels: withLayout(chapter, id), artLate: Boolean(chapter.artLate),
       publishedAt: chapter.publishedAt,
+      consequences: chapter.script.consequences || [],
       chosen: chapter.chosen ? { label: chapter.chosen.label, by: chapter.chosen.by || 'readers', votes: chapter.chosen.votes, total: chapter.chosen.total, d20: chapter.chosen.d20, outcome: chapter.chosen.outcome } : null,
       // How this chapter's own poll went, once it is closed: every option with its count.
       poll: chapter.result ? {
@@ -1410,7 +1443,7 @@ export function saveDraft(script) {
   idle();
   const { story, chapter } = draftOf();
   const panels = Array.isArray(script?.panels) ? script.panels.map((panel, index) => ({ ...panel, shot: panel?.shot || chapter.script.panels[index]?.shot })) : script?.panels;
-  const clean = validateScript({ ...script, panels, dilemma: script?.dilemma ?? chapter.script.dilemma, recap: script?.recap || chapter.script.recap, facts: script?.facts ?? chapter.script.facts }, { last: isLast(story, chapter.n) });
+  const clean = validateScript({ ...script, panels, dilemma: script?.dilemma ?? chapter.script.dilemma, tempo: script?.tempo ?? chapter.script.tempo, consequences: script?.consequences ?? chapter.script.consequences, recap: script?.recap || chapter.script.recap, facts: script?.facts ?? chapter.script.facts }, { last: isLast(story, chapter.n) });
   saveChapter(STORY_ID, { ...chapter, script: clean, editedAt: iso() });
 }
 
@@ -1437,7 +1470,7 @@ export function rewriteChapter(note) {
   if (!story || story.status !== 'running' || !chapter?.script || chapter.state !== 'open') throw bad('Only the newest chapter can be rewritten, while its poll is open.');
   if (quickTally(chapter.n, chapter.script.options.length).some(Boolean)) throw bad('Readers have already voted on this chapter, so it stays as it is.');
   const facts = new Set(chapter.script.facts || []);
-  saveStory({ ...story, facts: story.facts.filter(fact => !facts.has(fact)) });
+  saveStory({ ...story, facts: story.facts.filter(fact => !facts.has(fact)), marks: (story.marks || []).filter(mark => mark.n !== chapter.n) });
   saveChapter(STORY_ID, { ...chapter, state: 'generating', script: null, images: null, visions: null, artDone: false, artLate: false, attempts: 0, errors: [], closesAt: null, publishedAt: null, directorNote: text(note, 1000) });
   return dispatch('chapter', { chapter: chapter.n, by: 'director', rewrite: true }, runChapter);
 }

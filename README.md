@@ -113,3 +113,9 @@ DATA_DIR=./data PORT=8080 npm start
 - The narrator plans a shot for every panel (size, angle, light, mood) and the painter follows it, with a standing instruction to stage quiet beats quietly. Close-ups and detail shots are painted from the cast sheet alone so they do not copy panel 1.
 - Every chapter ends on a `dilemma`, a plain question shown as the poll's heading. The narrator's reply is rejected if the question is missing, if the three panels share a shot size, or if an option relies on a name the chapter never showed.
 - Desk: art style dial (repaints the cast sheet), and "Rewrite this chapter" for a published chapter nobody has voted on yet.
+
+## Consequences and tempo (0.9.0)
+
+- Every chapter returns `consequences`: lasting changes (injuries, losses, broken things, lost trust). They are kept on the story (`marks`), shown under the chapter, and handed to the narrator of every later chapter as limits that still apply. Heroes can be hurt for good or die.
+- The narrator may not hand out lucky breaks: help exists only if an earlier chapter put it there or the heroes pay for it, and the price named in a voted option is real.
+- Tempo is governed by code (`tempoFor`): a quiet chapter follows every peak and at least one chapter in three is quiet, with a small personal decision. The first chapter builds rather than explodes.

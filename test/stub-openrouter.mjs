@@ -92,6 +92,8 @@ export function startStub({ fail = () => false, anatomy = () => false } = {}) {
           { shot: { size: 'Medium shot', angle: 'eye', light: 'blue lantern glow from below', mood: 'startled' }, picture: 'Close on Mara holding the glowing lantern at arm\'s length, Odo behind her.', caption: '', lines: [{ speaker: 'Mara', text: 'It lit itself. I did not touch anything!' }, { speaker: 'Odo', text: 'Then put it down. Slowly.' }] },
           { shot: { size: 'detail', angle: 'top', light: 'faint blue on black water', mood: 'dread' }, picture: 'The dark water beside the skiff, a huge shape turning below the surface.', caption: 'Out in the dark water, something turns. A Tidewarden cutter idles by the bell tower.', lines: [{ speaker: 'Mara', text: 'Too late for slowly. Tower, bilge, or the cutter?' }] },
         ],
+        tempo: /"tempo": "quiet"\)/.test(user) ? 'quiet' : 'rising',
+        consequences: [`Odo's oar hand is burned in chapter ${n}; he rows badly.`],
         dilemma: last ? '' : 'Something huge is rising under the skiff. What do Mara and Odo do with the lantern?',
         options: last ? [] : [
           { label: `Row for the bell tower (${n})`, detail: 'Fast and exposed, but it has a door.' },

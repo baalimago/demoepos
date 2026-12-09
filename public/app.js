@@ -180,6 +180,14 @@ function drawChapter(chapter) {
     strip.append(figure);
   });
   parts.push(strip);
+  if (chapter.consequences?.length) {
+    const marks = el('section', 'marks');
+    marks.append(el('h3', '', 'What this changed, for good'));
+    const list = el('ul');
+    for (const item of chapter.consequences) list.append(el('li', '', item));
+    marks.append(list);
+    parts.push(marks);
+  }
   if (chapter.poll) parts.push(drawResult(chapter));
   if (chapter.artLate) parts.push(el('p', 'late', 'The art for this chapter is late, so the story runs over the previous picture.'));
   return parts;

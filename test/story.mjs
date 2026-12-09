@@ -59,6 +59,8 @@ try {
   assert.equal(firstPanel.aspect_ratio, '16:9');
   assert.equal(secondPanel.input_references.length, 2); // panels 2 and 3: the sheet and panel 1
   assert.equal(secondPanel.aspect_ratio, '4:5');
+  assert.deepEqual(view.chapters[0].consequences, ["Odo's oar hand is burned in chapter 1; he rows badly."]);
+  assert.throws(() => validateScript({ title: 't', recap: 'r', tempo: 'peak', panels: [] }, { strict: true, tempo: 'quiet' }), /must be "tempo": "quiet"/);
   assert.match(secondPanel.prompt, /Medium shot/); // the narrator's shot plan reaches the painter
   assert.match(firstPanel.prompt, /Wide shot[^]*Camera high[^]*quiet, uneasy/);
   assert.equal(stub.calls.filter(call => call.path.endsWith('/images')).at(-1).body.input_references.length, 1); // a detail shot is painted from the cast sheet alone
@@ -197,6 +199,8 @@ try {
   assert.equal((await vote(1, 0, b.cookie)).status, 409); // the old poll is closed
   const narrator = stub.calls.slice(callsBefore).find(call => call.path.endsWith('/chat/completions')).body.messages[1].content;
   assert.match(narrator, /THE READERS VOTED: "Douse the lantern in the bilge"/);
+  assert.match(narrator, /LASTING CONSEQUENCES OF EARLIER CHOICES[^]*\(chapter 1\) Odo's oar hand is burned/); // what a choice cost is carried forward
+  assert.match(narrator, /TEMPO IS YOURS|THIS IS A QUIET CHAPTER|THIS CHAPTER BUILDS/);
   assert.match(narrator, new RegExp(`d20 = ${chosen.d20}`));
   assert.match(narrator, /Fact from chapter 1/);
 
