@@ -50,7 +50,7 @@ export async function signIn(key, client = 'unknown') {
   if (typeof key !== 'string' || key.length < 8 || key.length > 200) return null;
   const users = loadUsers();
   if (!users.length) throw Object.assign(new Error('No admin keys are configured (auth.json is missing or empty).'), { status: 503 });
-  const { default: bcrypt } = await import('bcryptjs');
+  const { default: bcrypt } = await import('./vendor/bcryptjs.mjs');
   waiting += 1;
   const run = queue.then(async () => {
     let match = null;

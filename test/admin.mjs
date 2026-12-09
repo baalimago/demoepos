@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import bcrypt from 'bcryptjs';
+import bcrypt from '../server/vendor/bcryptjs.mjs';
 import { startStub } from './stub-openrouter.mjs';
 
 const stub = await startStub();

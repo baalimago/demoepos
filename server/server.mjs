@@ -32,6 +32,9 @@ function serveStatic(res, pathname) {
   createReadStream(file).pipe(res);
 }
 
+// The last unexpected error, shown on /api/status: there is no log access on the edge.
+let lastServerError = null;
+
 export function status() {
   return {
     app: 'demoepos',
@@ -40,6 +43,7 @@ export function status() {
     lastTick: lastTick(),
     activeJobs: activeJobs(),
     engine: engineStatus(),
+    lastServerError,
     openrouter: { keyConfigured: Boolean(config.openrouterKey), textModel: config.textModel || null, imageModel: config.imageModel || null },
   };
 }
@@ -160,7 +164,10 @@ export function createServer() {
       if (pathname.startsWith('/api/')) return send(res, 404, { error: 'Not found' });
       return serveStatic(res, pathname);
     } catch (error) {
-      if (!error.status && !/^script rejected/.test(error?.message || '')) console.error(error);
+      if (!error.status && !/^script rejected/.test(error?.message || '')) {
+        console.error(error);
+        lastServerError = { at: new Date().toISOString(), path: req.url.split('?')[0].slice(0, 80), error: String(error?.message || error).slice(0, 300) };
+      }
       const rejected = /^script rejected/.test(error?.message || '');
       return send(res, error.status || (rejected ? 400 : 500), { error: error.status || rejected ? error.message : 'Internal error' });
     }
