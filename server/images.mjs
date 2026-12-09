@@ -35,6 +35,19 @@ function resample(src, srcW, cropX, cropY, cropW, cropH, outW, outH) {
   return out;
 }
 
+// One copy at an exact size (centre-cropped), for link previews. Null when it is not a JPEG.
+export function makeCopy(bytes, w, h, quality = 85) {
+  if (!(bytes[0] === 0xff && bytes[1] === 0xd8)) return null;
+  let image;
+  try { image = decode(bytes, { useTArray: true, maxMemoryUsageInMB: 384, maxResolutionInMP: 30 }); } catch { return null; }
+  const { width, height, data } = image;
+  let cropW = width, cropH = Math.round(width * h / w);
+  if (cropH > height) { cropH = height; cropW = Math.round(height * w / h); }
+  const outW = Math.min(w, cropW), outH = Math.round(outW * h / w);
+  const pixels = resample(data, width, Math.floor((width - cropW) / 2), Math.floor((height - cropH) / 2), cropW, cropH, outW, outH);
+  return { bytes: encode({ data: pixels, width: outW, height: outH }, quality).data, w: outW, h: outH };
+}
+
 // aspect is width / height of the panel. Returns [{ bytes, w, h }] from small to large, or
 // null when the picture is not a JPEG we can read (the caller then serves the original).
 export function makeVariants(bytes, aspect, quality = 82) {

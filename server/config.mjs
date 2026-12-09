@@ -13,6 +13,7 @@ export const config = {
   repoDir: repo,
   port: Number(env.PORT || 8080),
   dataDir: env.DATA_DIR || '/data',
+  publicUrl: (env.PUBLIC_URL || '').replace(/\/+$/, ''), // e.g. https://demoepos.wasmer.app; else taken from the request
   publicDir: env.PUBLIC_DIR || mounted('/public', 'public'),
   // OpenRouter serves both the story model (chat) and the painter (POST /api/v1/images).
   openrouterKey: env.OPENROUTER_API_KEY || '',

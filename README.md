@@ -84,6 +84,7 @@ test/           npm test (runs the whole loop against a stand-in for OpenRouter)
 |---|---|
 | `OPENROUTER_API_KEY` | One key for the story model and the painter (`POST /api/v1/images` with character sheets as `input_references`) |
 | `TEXT_MODEL`, `TEXT_FALLBACKS`, `IMAGE_MODEL` | OpenRouter model ids. Defaults: `google/gemini-4-neon`, then `anthropic/claude-fable-5.2`, `openai/gpt-6.2-astra`; `openai/gpt-image-2` |
+| `PUBLIC_URL` | The site's address for link previews, e.g. `https://demoepos.wasmer.app`. Default: taken from the request |
 | `VISION_MODEL` | Looks at the art: faces for lettering, and anatomy. Default: the text model |
 | `IMAGE_QUALITY`, `IMAGE_FORMAT` | Default `medium`, `webp` |
 | `POLL_MINUTES` | How long a poll stays open. Default 30 for the proof of concept; applies to a story when it is created |

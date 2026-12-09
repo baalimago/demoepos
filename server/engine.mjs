@@ -6,13 +6,13 @@
 // with its instance is picked up by a later tick where it stopped. A lease file with a
 // heartbeat tells a dead job from a slow one, and every save checks the lease is still ours.
 import { createHash, randomBytes } from 'node:crypto';
-import { mkdirSync, readFileSync, renameSync, rmSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, renameSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { config } from './config.mjs';
 import { seed } from './seed.mjs';
 import { startJob } from './jobs.mjs';
 import { chatJson, paint, setMeter } from './openrouter.mjs';
-import { makeVariants } from './images.mjs';
+import { makeCopy, makeVariants } from './images.mjs';
 import {
   appendCost, castVote, claim, loadChapter, readCosts, loadStory, readJson, readVote, saveChapter, saveStory, storyDir, tally, writeBytes, writeJson,
 } from './store.mjs';
@@ -713,6 +713,50 @@ const withLayout = chapter => chapter.script.panels.map((panel, index) => ({
   keep: chapter.images?.[index] && !chapter.visions?.[index]?.failed ? chapter.visions?.[index]?.subjects || null : null,
 }));
 const media = image => (image ? `/media/${STORY_ID}/${image.file}` : null);
+
+// ---- link previews -------------------------------------------------------------------------
+// What a shared link shows: the story, or one chapter of it, with a 1200 x 630 picture cut
+// from that chapter's first panel. The picture is made the first time it is asked for and
+// named after the art it came from, so a repaint gets a new one. Chapters whose art cannot be
+// cropped here (the first story's WebP pictures) borrow the nearest later or earlier one.
+const published = chapter => chapter?.script && chapter.state !== 'generating' && chapter.state !== 'review';
+
+function shareImage(chapter) {
+  const image = chapter?.images?.[0];
+  if (!image || !/\.jpg$/.test(image.file)) return null;
+  const name = `og-${image.file.replace(/\.jpg$/, '')}.jpg`;
+  const dir = join(storyDir(STORY_ID), 'img');
+  try {
+    if (!existsSync(join(dir, name))) {
+      const copy = makeCopy(readFileSync(join(dir, image.file)), 1200, 630);
+      if (!copy) return null;
+      writeBytes(join(dir, name), copy.bytes);
+    }
+    return { src: `/media/${STORY_ID}/${name}`, w: 1200, h: 630 };
+  } catch (error) { console.error('share image failed', error); return null; }
+}
+
+// n: a chapter number, or null for the story as a whole (its newest chapter's picture).
+export function shareView(n = null) {
+  const story = loadStory(STORY_ID);
+  if (!story) return null;
+  const chapters = [];
+  for (let i = 1; i <= story.current; i += 1) { const chapter = loadChapter(STORY_ID, i); if (published(chapter)) chapters.push(chapter); }
+  const newest = chapters.at(-1) || null;
+  const chapter = n == null ? null : chapters.find(item => item.n === n) || null;
+  const from = chapter || newest;
+  // The chapter's own picture, else the nearest one that has a usable picture.
+  const order = from ? [...chapters].sort((a, b) => Math.abs(a.n - from.n) - Math.abs(b.n - from.n) || b.n - a.n) : [];
+  let image = null, imageOf = null;
+  for (const candidate of order) { image = shareImage(candidate); if (image) { imageOf = candidate.n; break; } }
+  const first = chapter?.script.panels[0];
+  return {
+    story: { title: story.title, tagline: story.tagline, status: story.status },
+    newest: newest ? { n: newest.n, title: newest.script.title, open: newest.state === 'open' } : null,
+    chapter: chapter ? { n: chapter.n, title: chapter.script.title, opening: first.caption || first.lines.map(line => line.text).join(' ') } : null,
+    image, imageOf,
+  };
+}
 
 // Everything the reader page needs, with nothing internal in it (no prompts, errors or seed).
 export function publicView(reader) {

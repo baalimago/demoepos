@@ -16,6 +16,10 @@ const get = path => fetch(base + path);
 
 try {
   assert.equal(await (await get('/healthz')).text(), 'ok');
+  // No story yet: the page still carries share tags, without a picture.
+  const bare = await (await get('/')).text();
+  assert.match(bare, /<meta property="og:title" content="Demoepos · A comic you steer">/);
+  assert.match(bare, /<meta name="twitter:card" content="summary">/);
 
   let status = await (await get('/api/status')).json();
   assert.equal(status.app, 'demoepos');

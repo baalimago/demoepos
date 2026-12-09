@@ -10,8 +10,10 @@ const el = (tag, cls, text) => {
 };
 
 let view = null;        // last /api/story answer
-let shown = 0;          // chapter number on screen
-let follow = true;      // jump to the newest chapter when one arrives
+// A link to /chapter/3 opens on chapter 3; the plain address follows the newest chapter.
+const linked = () => Number(/^\/chapter\/(\d+)\/?$/.exec(location.pathname)?.[1] || 0);
+let shown = linked();   // chapter number on screen
+let follow = !shown;    // jump to the newest chapter when one arrives
 let clockSkew = 0;      // server time minus browser time
 let busy = false;
 
@@ -29,14 +31,15 @@ function apply(next) {
   view = next;
   clockSkew = Date.parse(next.time) - Date.now();
   const count = next.chapters.length;
-  if (count && (follow || !shown || count > before && shown === before)) shown = count;
+  if (count && (follow || !shown || shown > count || count > before && shown === before)) shown = count;
   render();
 }
 
 function render() {
   const { story, chapters, ballot, generating } = view;
   if (story) {
-    document.title = `${story.title} · Demoepos`;
+    const titled = chapters.find(item => item.n === shown);
+    document.title = titled && location.pathname !== '/' ? `${story.title}, chapter ${titled.n}: ${titled.title}` : `${story.title} · Demoepos`;
     $('title').textContent = story.title;
     $('tagline').textContent = story.tagline;
     $('issue').textContent = chapters.length
@@ -93,9 +96,10 @@ function render() {
   } else { box.hidden = true; }
 }
 
-function go(n) {
+function go(n, push = true) {
   shown = n;
   follow = n === view.chapters.length;
+  if (push && linked() !== n) history.pushState(null, '', `/chapter/${n}`);
   render();
   $('chapter').scrollIntoView({ behavior: 'smooth', block: 'start' });
 }
@@ -364,6 +368,7 @@ async function refreshStatus() {
   }
 }
 
+addEventListener('popstate', () => { if (view?.chapters.length) go(Math.min(linked() || view.chapters.length, view.chapters.length), false); });
 $('prev').onclick = () => go(Math.max(1, shown - 1));
 $('next').onclick = () => go(Math.min(view.chapters.length, shown + 1));
 document.addEventListener('keydown', event => {

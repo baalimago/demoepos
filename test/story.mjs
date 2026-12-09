@@ -68,6 +68,26 @@ try {
   assert.deepEqual(wideArt.srcset.split(', ').map(part => part.split(' ')[1]), ['480w', '800w', '1200w', '1344w']);
   assert.deepEqual([tallArt.w, tallArt.h], [614, 768]); // 4:5 centre crop
   assert.match(tallArt.srcset, /-w480\.jpg 480w, .*-w614\.jpg 614w$/);
+  // Link previews: the home page describes the story, /chapter/1 that chapter, each with a 1200 x 630 picture.
+  const home = await (await fetch(`${base}/`)).text();
+  assert.match(home, /<title>The Salt Lantern · Demoepos<\/title>/);
+  assert.ok(home.includes(`<meta property="og:url" content="${base}/">`));
+  assert.match(home, /Chapter 1 is out: vote on what happens next\./);
+  assert.match(home, /<meta name="twitter:card" content="summary_large_image">/);
+  assert.ok(!home.includes('share:start'));
+  const one = await (await fetch(`${base}/chapter/1`)).text();
+  assert.match(one, /<meta property="og:title" content="The Salt Lantern, chapter 1: Stub chapter 1">/);
+  assert.match(one, /<meta property="og:description" content="Chapter 1 opens over the drowned rooftops of Verrow, and the lantern burns cold blue\.">/);
+  assert.ok(one.includes(`<link rel="canonical" href="${base}/chapter/1">`));
+  assert.match(one, /<meta property="og:image:width" content="1200">/);
+  const shareUrl = /<meta property="og:image" content="http:\/\/[0-9.:]+(\/media\/salt-lantern\/og-[a-z0-9-]+\.jpg)">/.exec(one)[1];
+  assert.ok(home.includes(shareUrl)); // the story's preview shows its newest chapter
+  const shareImage = await fetch(base + shareUrl);
+  assert.equal(shareImage.headers.get('content-type'), 'image/jpeg');
+  const decoded = (await import('../server/vendor/jpeg-decoder.cjs')).default(Buffer.from(await shareImage.arrayBuffer()));
+  assert.deepEqual([decoded.width, decoded.height], [1200, 630]);
+  assert.match(await (await fetch(`${base}/chapter/99`)).text(), /<title>The Salt Lantern · Demoepos<\/title>/); // not out yet: the story's tags
+  assert.equal((await fetch(`${base}/chapter/x`)).status, 404);
   const small = await fetch(base + wideArt.srcset.split(' ')[0]);
   assert.equal(small.headers.get('content-type'), 'image/jpeg');
   assert.ok((await small.arrayBuffer()).byteLength < 40_000);

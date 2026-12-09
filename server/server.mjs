@@ -1,12 +1,12 @@
 import http from 'node:http';
-import { createReadStream, existsSync, statSync } from 'node:fs';
+import { createReadStream, existsSync, readFileSync, statSync } from 'node:fs';
 import { extname, join, normalize } from 'node:path';
 import { config } from './config.mjs';
 import { tick, lastTick, nudge } from './tick.mjs';
 import { randomBytes } from 'node:crypto';
 import * as engine from './engine.mjs';
 import { sessionOf, signIn, signOut } from './auth.mjs';
-const { engineStatus, publicView, vote } = engine;
+const { engineStatus, publicView, shareView, vote } = engine;
 import { storyDir } from './store.mjs';
 import { activeJobs, getJob, recentJobs } from './jobs.mjs';
 
@@ -30,6 +30,64 @@ function serveStatic(res, pathname) {
   if (!existsSync(file)) return send(res, 404, 'Not found');
   res.writeHead(200, { 'content-type': TYPES[extname(file)] || 'application/octet-stream', 'cache-control': 'no-cache' });
   createReadStream(file).pipe(res);
+}
+
+// The reader page, with the tags link previews are built from (OpenGraph, Twitter cards).
+// "/" describes the story; "/chapter/3" describes that chapter. The page itself is the same.
+const esc = value => String(value).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const clip = (value, max) => (value.length <= max ? value : `${value.slice(0, max - 1).replace(/\s+\S*$/, '')}…`);
+const PITCH = 'A comic you steer. Readers vote on what the heroes do, the dice decide how it goes, and the next chapter is written and painted from the result.';
+
+export function shareTags(share, origin, n) {
+  let title = 'Demoepos · A comic you steer', description = PITCH, path = '/', type = 'website';
+  if (share?.chapter) {
+    title = `${share.story.title}, chapter ${share.chapter.n}: ${share.chapter.title}`;
+    description = clip(share.chapter.opening || share.story.tagline, 200);
+    path = `/chapter/${share.chapter.n}`; type = 'article';
+  } else if (share) {
+    title = `${share.story.title} · Demoepos`;
+    const now = share.newest ? (share.newest.open ? ` Chapter ${share.newest.n} is out: vote on what happens next.` : ` ${share.newest.n} chapter${share.newest.n === 1 ? '' : 's'} so far.`) : '';
+    description = clip(`${share.story.tagline}${now} A comic steered by its readers' votes and a d20.`, 220);
+  }
+  const url = origin + path;
+  const tags = [
+    `<title>${esc(title)}</title>`,
+    `<meta name="description" content="${esc(description)}">`,
+    `<link rel="canonical" href="${esc(url)}">`,
+    `<meta property="og:site_name" content="Demoepos">`,
+    `<meta property="og:type" content="${type}">`,
+    `<meta property="og:title" content="${esc(title)}">`,
+    `<meta property="og:description" content="${esc(description)}">`,
+    `<meta property="og:url" content="${esc(url)}">`,
+    `<meta property="og:locale" content="en_US">`,
+    `<meta name="twitter:card" content="${share?.image ? 'summary_large_image' : 'summary'}">`,
+    `<meta name="twitter:title" content="${esc(title)}">`,
+    `<meta name="twitter:description" content="${esc(description)}">`,
+  ];
+  if (share?.image) {
+    const alt = `Comic art from ${share.story.title}, chapter ${share.imageOf}`;
+    tags.push(
+      `<meta property="og:image" content="${esc(origin + share.image.src)}">`,
+      `<meta property="og:image:type" content="image/jpeg">`,
+      `<meta property="og:image:width" content="${share.image.w}">`,
+      `<meta property="og:image:height" content="${share.image.h}">`,
+      `<meta property="og:image:alt" content="${esc(alt)}">`,
+      `<meta name="twitter:image" content="${esc(origin + share.image.src)}">`,
+      `<meta name="twitter:image:alt" content="${esc(alt)}">`,
+    );
+  }
+  return tags.join('\n');
+}
+
+function servePage(req, res, n) {
+  const html = readFileSync(join(config.publicDir, 'index.html'), 'utf8');
+  const host = String(req.headers.host || 'localhost').replace(/[^a-zA-Z0-9.:\-\[\]]/g, '');
+  const origin = config.publicUrl || `${/^(localhost|127\.|\[::1\])/.test(host) ? 'http' : 'https'}://${host}`;
+  let share = null;
+  try { share = shareView(n); } catch (error) { console.error('share tags failed', error); }
+  const page = html.replace(/<!-- share:start -->[\s\S]*<!-- share:end -->/, () => shareTags(share, origin, n));
+  res.writeHead(200, { 'content-type': TYPES['.html'], 'cache-control': 'no-cache' });
+  res.end(page);
 }
 
 // The last unexpected error, shown on /api/status: there is no log access on the edge.
@@ -159,6 +217,8 @@ export function createServer() {
       if (mediaFile && req.method === 'GET') return serveMedia(res, mediaFile[1], mediaFile[2]);
       if (pathname.startsWith('/api/admin/')) return await admin(req, res, pathname);
       if (pathname === '/admin') return serveStatic(res, '/admin.html');
+      const chapterPage = pathname.match(/^\/chapter\/([1-9][0-9]{0,4})\/?$/);
+      if ((pathname === '/' || pathname === '/index.html' || chapterPage) && (req.method === 'GET' || req.method === 'HEAD')) return servePage(req, res, chapterPage ? Number(chapterPage[1]) : null);
       if (pathname === '/api/jobs' && req.method === 'GET') return send(res, 200, { jobs: recentJobs() });
       const job = pathname.match(/^\/api\/jobs\/([0-9]{8}-[0-9a-f]{8})$/);
       if (job) return (found => found ? send(res, 200, found) : send(res, 404, { error: 'Unknown job' }))(getJob(job[1]));
