@@ -66,8 +66,8 @@ export function parseJsonLoose(text) {
 
 // Returns { value, cost, model }.
 // image: { bytes, mediaType } makes it a vision call on config.visionModel.
-export async function chatJson({ system, user, maxTokens = 6000, image = null, temperature = 0.9 }) {
-  const models = image ? [config.visionModel] : [config.textModel, ...config.textFallbacks].filter(Boolean);
+export async function chatJson({ system, user, maxTokens = 6000, image = null, temperature = 0.9, reasoning = null }) {
+  const models = (image ? [config.visionModel, config.textModel] : [config.textModel, ...config.textFallbacks]).filter((model, index, all) => model && all.indexOf(model) === index);
   const content = image
     ? [{ type: 'text', text: user }, { type: 'image_url', image_url: { url: `data:${image.mediaType};base64,${image.bytes.toString('base64')}` } }]
     : user;
@@ -78,6 +78,7 @@ export async function chatJson({ system, user, maxTokens = 6000, image = null, t
     response_format: { type: 'json_object' },
     max_tokens: maxTokens,
     temperature,
+    ...(reasoning ? { reasoning: { effort: reasoning } } : {}),
   }, 120_000);
   const answer = json.choices?.[0]?.message?.content;
   const text = Array.isArray(answer) ? answer.map(part => part.text || '').join('') : answer;

@@ -129,7 +129,7 @@ function summary(story, current) {
       h('div', {}, h('dt', {}, 'State'), h('dd', { class: tone }, state, S.jobRunning && h('span', { class: 'dot', title: 'A generation job is running' }))),
       h('div', {}, h('dt', {}, 'Chapter'), h('dd', {}, `${story.current} of ${story.totalChapters}`)),
       h('div', {}, h('dt', {}, 'Votes in this poll'), h('dd', {}, current?.state === 'open' ? String(current.total) : '–')),
-      h('div', {}, h('dt', {}, 'Spent'), h('dd', { class: S.costs.totalUsd >= S.costs.budgetUsd ? 'bad' : '' }, usd(S.costs.totalUsd), h('small', {}, ` of ${usd(S.costs.budgetUsd)}`))),
+      h('div', {}, h('dt', {}, 'Spent this month'), h('dd', { class: S.costs.monthUsd >= S.costs.budgetUsd ? 'bad' : '' }, usd(S.costs.monthUsd), h('small', {}, ` of ${usd(S.costs.budgetUsd)}`))),
     ),
     story.error && h('p', { class: 'alert' }, story.error),
   );
@@ -206,7 +206,7 @@ function pollCard(story, chapter) {
       act('generate', body, `Chapter ${chapter.n + 1} is being generated.`).then(() => { pick = 'leading'; });
     } }, `Close the poll and generate chapter ${chapter.n + 1}`),
     h('div', { class: 'row-actions' },
-      h('button', { type: 'button', onclick: () => act('repaint', {}, 'Repainting this chapter.') }, 'Repaint this chapter\'s art')),
+      h('button', { type: 'button', onclick: () => act('repaint', {}, 'Repainting all three panels.') }, 'Repaint this chapter\'s art')),
   );
 }
 
@@ -223,23 +223,26 @@ function optionForm(index, option) {
 function draftCard(story, chapter) {
   const script = chapter.script;
   const title = h('input', { value: script.title, maxLength: 80, oninput: mark });
-  const scene = h('textarea', { rows: 3, maxLength: 700, oninput: mark }, script.scene);
   const panels = script.panels.map((panel, index) => {
     const caption = h('textarea', { rows: 2, maxLength: 320, oninput: mark }, panel.caption);
+    const picture = h('textarea', { rows: 3, maxLength: 500, oninput: mark }, panel.picture);
     const lines = [0, 1, 2].map(i => ({
       speaker: h('input', { value: panel.lines[i]?.speaker || '', maxLength: 40, placeholder: 'Speaker', 'aria-label': `Panel ${index + 1}, line ${i + 1}, speaker`, oninput: mark }),
       text: h('input', { value: panel.lines[i]?.text || '', maxLength: 220, placeholder: 'Line (leave empty to drop it)', 'aria-label': `Panel ${index + 1}, line ${i + 1}`, oninput: mark }),
     }));
-    return { caption, lines, node: h('fieldset', {}, h('legend', {}, `Panel ${index + 1} · ${['whole picture', 'left half', 'right half'][index] || ''}`),
-      field('Caption', caption), lines.map(line => h('div', { class: 'line' }, line.speaker, line.text))) };
+    return { caption, picture, lines, node: h('fieldset', { class: index === 0 ? 'panel-edit wide' : 'panel-edit' }, h('legend', {}, `Panel ${index + 1} · ${index === 0 ? 'wide establishing shot' : 'closer shot'}`),
+      chapter.images[index] ? h('img', { class: 'art', src: chapter.images[index], alt: `Draft art for panel ${index + 1}`, loading: 'lazy' }) : h('p', { class: 'alert' }, 'No picture was painted for this panel.'),
+      h('div', {}, field('Caption', caption, `Placed: ${{ tl: 'top left', tr: 'top right', bl: 'bottom left', br: 'bottom right', below: 'below the picture' }[chapter.layout[index]] || 'no caption'}`),
+        lines.map(line => h('div', { class: 'line' }, line.speaker, line.text)),
+        field('Picture, for the painter', picture, 'Used when you repaint.'))) };
   });
   const options = script.options.map((option, index) => ({
     label: h('input', { value: option.label, maxLength: 90, 'aria-label': `Option ${index + 1}`, oninput: mark }),
     detail: h('input', { value: option.detail, maxLength: 240, 'aria-label': `Option ${index + 1} detail`, oninput: mark }),
   }));
   const collect = () => ({
-    title: title.value, scene: scene.value,
-    panels: panels.map(panel => ({ caption: panel.caption.value, lines: panel.lines.map(line => ({ speaker: line.speaker.value, text: line.text.value })).filter(line => line.text.trim()) })),
+    title: title.value,
+    panels: panels.map(panel => ({ picture: panel.picture.value, caption: panel.caption.value, lines: panel.lines.map(line => ({ speaker: line.speaker.value, text: line.text.value })).filter(line => line.text.trim()) })),
     options: options.map(option => ({ label: option.label.value, detail: option.detail.value })),
   });
   const note = h('textarea', { rows: 2, maxLength: 1000, placeholder: 'What should change? For example: less talk, end on the creature surfacing.', oninput: mark });
@@ -248,16 +251,14 @@ function draftCard(story, chapter) {
   return h('section', { class: 'card draft' },
     h('div', { class: 'card-head' }, h('h2', {}, `Draft · chapter ${chapter.n}`), h('p', { class: 'chip warn' }, 'Not visible to readers')),
     chapter.chosen && h('p', { class: 'muted' }, `Follows “${chapter.chosen.label}” (${decided(chapter.chosen)}), d20 = ${chapter.chosen.d20}: ${chapter.chosen.outcome}.`),
-    chapter.image ? h('img', { class: 'art', src: chapter.image, alt: `Draft art for chapter ${chapter.n}` }) : h('p', { class: 'alert' }, 'No art was painted for this draft.'),
     chapter.artLate && h('p', { class: 'alert' }, 'The painter failed, so this is the previous chapter\'s art. Repaint before publishing if you can.'),
     field('Title', title),
     panels.map(panel => panel.node),
     options.length ? h('fieldset', {}, h('legend', {}, 'Ballot options'), options.map(option => h('div', { class: 'line opt' }, option.label, option.detail))) : null,
-    field('Scene for the painter', scene, 'Used when you repaint.'),
     h('div', { class: 'row-actions' },
       h('button', { class: 'primary', type: 'button', onclick: async () => { if (dirty) await save(); await act('draft/publish', {}, 'Published. The poll is open.'); } }, 'Approve and publish'),
       h('button', { type: 'button', onclick: save }, 'Save edits'),
-      h('button', { type: 'button', onclick: async () => { if (dirty) await save(); await act('repaint', {}, 'Repainting from the scene text.'); } }, 'Repaint art'),
+      h('button', { type: 'button', onclick: async () => { if (dirty) await save(); await act('repaint', {}, 'Repainting all three panels.'); } }, 'Repaint art'),
     ),
     h('h3', {}, 'Or send it back'),
     note,
@@ -294,12 +295,11 @@ function costs(story) {
   const rows = Object.entries(c.byChapter).sort(([a], [b]) => (a === 'setup' ? -1 : b === 'setup' ? 1 : Number(a) - Number(b)));
   return h('section', { class: 'card' },
     h('h2', {}, 'Costs'),
-    h('p', { class: 'muted' }, 'Each figure is the cost OpenRouter reported for a call, recorded when the call returned.'),
+    h('p', { class: 'muted' }, `Each figure is the cost OpenRouter reported for a call, recorded when the call returned. All time: ${usd(c.byStep.text || 0)} text, ${usd(c.byStep.art || 0)} art, ${usd(c.byStep.vision || 0)} vision.`),
     h('div', { class: 'cost-top' },
-      h('div', {}, h('span', {}, 'Total'), h('strong', {}, usd(c.totalUsd, 4))),
-      h('div', {}, h('span', {}, 'Text'), h('strong', {}, usd(c.byStep.text || 0, 4))),
-      h('div', {}, h('span', {}, 'Art'), h('strong', {}, usd(c.byStep.art || 0, 4))),
-      h('div', {}, h('span', {}, 'Vision'), h('strong', {}, usd(c.byStep.vision || 0, 4))),
+      h('div', {}, h('span', {}, 'This month'), h('strong', {}, usd(c.monthUsd, 2))),
+      h('div', {}, h('span', {}, 'This story'), h('strong', {}, usd(c.storyUsd, 2))),
+      h('div', {}, h('span', {}, 'All time'), h('strong', {}, usd(c.totalUsd, 2))),
     ),
     c.unreportedCalls ? h('p', { class: 'alert' }, `${c.unreportedCalls} successful call${c.unreportedCalls === 1 ? '' : 's'} came back without a cost from OpenRouter, so the total is too low by that much.`) : null,
     c.beforeLedgerUsd ? h('p', { class: 'muted' }, `Includes ${usd(c.beforeLedgerUsd, 4)} from before per-call tracking started.`) : null,
@@ -307,7 +307,7 @@ function costs(story) {
       h('thead', {}, h('tr', {}, ['Chapter', 'Calls', 'Text', 'Art', 'Vision', 'Total'].map(label => h('th', {}, label)))),
       h('tbody', {}, rows.map(([key, row]) => h('tr', {}, h('td', {}, key === 'setup' ? 'Setup' : key), h('td', {}, String(row.calls)),
         h('td', {}, usd(row.text, 3)), h('td', {}, usd(row.art, 3)), h('td', {}, usd(row.vision, 3)), h('td', {}, h('b', {}, usd(row.usd, 3))))))) : null,
-    h('div', { class: 'budget' }, field('Budget in US dollars', budget, 'When the total reaches it, the story pauses before the next call.'),
+    h('div', { class: 'budget' }, field('Monthly budget in US dollars', budget, `When ${c.month}'s spend reaches it, the story pauses before the next call.`),
       h('button', { type: 'button', onclick: () => act('dials', { budgetUsd: Number(budget.value) }, 'Budget saved.') }, 'Save budget')),
     h('details', {}, h('summary', {}, `Last ${c.recent.length} of ${c.calls} calls${c.failedCalls ? ` (${c.failedCalls} failed)` : ''}`),
       h('ul', { class: 'calls' }, c.recent.map(entry => h('li', {},
@@ -329,7 +329,7 @@ function engineRoom(story) {
     h('div', { class: 'row-actions' },
       story.status !== 'ended' && h('button', { type: 'button', onclick: () => act(paused ? 'resume' : 'pause', {}, paused ? 'Resumed.' : 'Paused. Polls stay open but nothing is generated.') }, paused ? 'Resume the story' : 'Pause the story'),
       restart,
-      S.chapters.some(chapter => chapter.visionFailed && chapter.image) && h('button', { type: 'button', onclick: () => act('relayout', {}, 'Looking at the art to move captions off faces.') }, 'Re-place captions')),
+      S.chapters.some(chapter => chapter.visionFailed) && h('button', { type: 'button', onclick: () => act('relayout', {}, 'Looking at the art to move captions off faces.') }, 'Re-place captions')),
     h('dl', { class: 'facts-list' },
       h('div', {}, h('dt', {}, 'Narrator'), h('dd', {}, S.models.text)),
       h('div', {}, h('dt', {}, 'Painter'), h('dd', {}, S.models.image)),
@@ -354,7 +354,7 @@ function chapterList() {
       h('summary', {}, h('strong', {}, `${chapter.n}. ${chapter.script.title}`),
         h('span', { class: 'muted' }, chapter.script.options.length ? ` · ${chapter.total} vote${chapter.total === 1 ? '' : 's'}` : ' · final chapter')),
       h('div', { class: 'past-body' },
-        chapter.image && h('img', { class: 'art', src: chapter.image, alt: '', loading: 'lazy' }),
+        chapter.images[0] && h('img', { class: 'art', src: chapter.images[0], alt: '', loading: 'lazy' }),
         h('div', {},
           chapter.chosen && h('p', {}, `Came from “${chapter.chosen.label}” (${decided(chapter.chosen)}), d20 = ${chapter.chosen.d20}.`),
           chapter.script.options.length ? h('ol', { class: 'tally' }, chapter.script.options.map((option, index) => h('li', { class: chapter.winner === index ? 'won' : '' },

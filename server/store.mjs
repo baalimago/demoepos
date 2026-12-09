@@ -67,15 +67,17 @@ export function claim(file) {
   try { closeSync(openSync(file, 'wx')); return true; } catch { return false; }
 }
 
-// The cost ledger: one line per OpenRouter call, appended and never rewritten.
-const ledgerFile = id => join(storyDir(id), 'costs.ndjson');
-export function appendCost(id, entry) {
-  mkdirSync(storyDir(id), { recursive: true });
-  appendFileSync(ledgerFile(id), JSON.stringify(entry) + '\n');
+// The cost ledger: one line per OpenRouter call, appended and never rewritten. It sits beside
+// the stories, not inside one, so restarting a story does not reset the month's spend.
+const ledgerFile = () => join(config.dataDir, 'costs.ndjson');
+export function appendCost(entry) {
+  mkdirSync(config.dataDir, { recursive: true });
+  appendFileSync(ledgerFile(), JSON.stringify(entry) + '\n');
 }
 export function readCosts(id) {
   let raw = '';
-  try { raw = readFileSync(ledgerFile(id), 'utf8'); } catch { return []; }
+  // The first live story kept its ledger inside the story folder; read that too while it exists.
+  for (const file of [join(storyDir(id), 'costs.ndjson'), ledgerFile()]) { try { raw += readFileSync(file, 'utf8') + '\n'; } catch {} }
   const entries = [];
   for (const line of raw.split('\n')) { if (line) { try { entries.push(JSON.parse(line)); } catch {} } }
   return entries;

@@ -116,27 +116,26 @@ function drawChapter(chapter) {
     parts.push(verdict);
   }
 
-  const crops = ['wide', 'left', 'right'];
   const strip = el('div', 'panels');
   chapter.panels.forEach((panel, index) => {
-    const figure = el('figure', `panel ${crops[index] || 'wide'}`);
+    const figure = el('figure', `panel ${index === 0 ? 'wide' : 'tall'}`);
     const frame = el('div', 'frame');
-    if (chapter.image) {
+    if (panel.image) {
       const img = el('img');
-      img.src = chapter.image;
-      img.alt = index === 0 ? `Art for chapter ${chapter.n}: ${chapter.title}` : '';
+      img.src = panel.image;
+      img.alt = `Chapter ${chapter.n}, panel ${index + 1}`;
       img.loading = index === 0 ? 'eager' : 'lazy';
-      if (index > 0 && panel.layout) img.style.objectPosition = `${panel.layout.focus}% 50%`;
       frame.append(img);
     } else {
       frame.classList.add('blank');
     }
     // The server places each caption in a corner that is clear of faces, or below the picture.
-    const place = panel.layout?.caption || 'below';
-    if (panel.caption && place !== 'below' && chapter.image) frame.append(el('p', `caption ${place}`, panel.caption));
-    if (place === 'bl' || place === 'br') figure.classList.add('cap-bottom');
+    const place = panel.place || 'below';
+    const inside = panel.caption && place !== 'below' && panel.image;
+    if (inside) frame.append(el('p', `caption ${place}`, panel.caption));
+    if (inside && (place === 'bl' || place === 'br')) figure.classList.add('cap-bottom');
     figure.append(frame);
-    if (panel.caption && (place === 'below' || !chapter.image)) figure.append(el('p', 'caption below', panel.caption));
+    if (panel.caption && !inside) figure.append(el('p', 'caption below', panel.caption));
     if (panel.lines.length) {
       const lines = el('div', 'lines');
       panel.lines.forEach((line, i) => {

@@ -175,10 +175,9 @@ export function createServer() {
   });
 }
 
-// Backstop: log, never die, on an error that escaped a handler or a background job.
-process.on('unhandledRejection', error => console.error('unhandled rejection', error));
-process.on('uncaughtException', error => console.error('uncaught exception', error));
-
 if (import.meta.url === `file://${process.argv[1]}` || process.argv[1]?.endsWith('server.mjs')) {
+  // Backstop: log, never die, on an error that escaped a handler or a background job.
+  process.on('unhandledRejection', error => console.error('unhandled rejection', error));
+  process.on('uncaughtException', error => console.error('uncaught exception', error));
   createServer().listen(config.port, () => console.log(`demoepos ${config.version} listening on :${config.port}`));
 }

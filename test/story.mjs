@@ -51,22 +51,29 @@ try {
   assert.equal(view.chapters[0].chosen, null);
   assert.equal(view.ballot.options.length, 3);
   assert.equal(stub.calls[0].auth, 'Bearer test-key');
-  assert.equal(stub.calls.filter(call => call.path.endsWith('/images')).length, 2); // sheet + scene
+  assert.equal(stub.calls.filter(call => call.path.endsWith('/images')).length, 4); // sheet + one picture per panel
   assert.ok(stub.calls.some(call => Array.isArray(call.body.messages?.[1]?.content) && call.body.messages[1].content[1].image_url.url.startsWith('data:image/png;base64,')));
-  const scene = stub.calls.filter(call => call.path.endsWith('/images'))[1].body;
-  assert.equal(scene.input_references.length, 1); // the model sheet rides along
-  // Lettering placement: the stub says Mara's face is top-left, so the big caption must not sit there,
-  // and panel 2 (Mara speaks first) aims its window at her, on the left of the picture.
-  const [wide, second] = view.chapters[0].panels;
-  assert.ok(['tr', 'bl', 'br'].includes(wide.layout.caption), `caption at ${wide.layout.caption}`);
-  assert.ok(second.layout.focus < 20);
+  const [, firstPanel, secondPanel] = stub.calls.filter(call => call.path.endsWith('/images')).map(call => call.body);
+  assert.equal(firstPanel.input_references.length, 1); // panel 1: the model sheet rides along
+  assert.equal(firstPanel.aspect_ratio, '16:9');
+  assert.equal(secondPanel.input_references.length, 2); // panels 2 and 3: the sheet and panel 1
+  assert.equal(secondPanel.aspect_ratio, '4:5');
+  assert.equal(new Set(view.chapters[0].panels.map(panel => panel.image)).size, 3); // three different pictures
+  assert.ok(!JSON.stringify(view).includes('Wide shot')); // the painter's brief is not for readers
+  // Lettering placement: the stub says Mara's face is top-left in every picture, so no caption sits there.
+  const [wide, , third] = view.chapters[0].panels;
+  assert.ok(['tr', 'bl', 'br'].includes(wide.place), `caption at ${wide.place}`);
+  assert.ok(['tr', 'bl', 'br'].includes(third.place), `caption at ${third.place}`);
+  assert.equal(view.chapters[0].panels[1].place, null); // no caption in panel 2
   const script = { panels: [{ caption: 'A caption.', lines: [] }, { caption: '', lines: [{ speaker: 'Odo', text: 'Hm.' }] }] };
+  const face = box => [{ subjects: [{ name: 'Odo', kind: 'face', box }] }];
   assert.equal(computeLayout(script, null)[0].caption, 'below'); // never analysed: cover nothing
-  assert.equal(computeLayout(script, { subjects: [{ name: 'crowd', kind: 'face', box: [0, 0, 1, 1] }] })[0].caption, 'below'); // faces everywhere
-  assert.equal(computeLayout(script, { subjects: [{ name: 'Odo', kind: 'face', box: [0.8, 0.1, 0.95, 0.4] }] })[0].caption, 'tl');
-  assert.equal(computeLayout(script, { subjects: [{ name: 'Odo', kind: 'face', box: [0.8, 0.1, 0.95, 0.4] }] })[1].caption, null);
+  assert.equal(computeLayout(script, face([0, 0, 1, 1]))[0].caption, 'below'); // a face everywhere
+  assert.equal(computeLayout(script, face([0.8, 0.1, 0.95, 0.4]))[0].caption, 'tl');
+  assert.equal(computeLayout(script, face([0.1, 0.05, 0.3, 0.3]))[0].caption, 'tr');
+  assert.equal(computeLayout(script, face([0.8, 0.1, 0.95, 0.4]))[1].caption, null);
   assert.equal(cleanSubjects([{ name: 'x', kind: 'face', box: [100, 200, 300, 400] }, { box: [0, 0, 0, 0] }, null])[0].box[2], 0.3);
-  const image = await fetch(base + view.chapters[0].image);
+  const image = await fetch(base + view.chapters[0].panels[0].image);
   assert.equal(image.status, 200);
   assert.equal(image.headers.get('content-type'), 'image/png');
   assert.equal((await fetch(`${base}/media/salt-lantern/..%2Fstory.json`)).status, 404);
@@ -128,7 +135,7 @@ try {
   await tick();
   view = await until(v => v.chapters.length === 3, 'chapter 3');
   assert.equal(view.chapters[2].artLate, true);
-  assert.equal(view.chapters[2].image, view.chapters[1].image);
+  assert.deepEqual(view.chapters[2].panels.map(panel => panel.image), view.chapters[1].panels.map(panel => panel.image));
   failImages = false;
 
   const status = await (await fetch(`${base}/api/status`)).json();
@@ -137,7 +144,7 @@ try {
   // Failed calls are in the ledger too, with no cost.
   const { costSummary } = await import('../server/engine.mjs');
   const costs = costSummary(100);
-  assert.equal(costs.failedCalls, 2);
+  assert.equal(costs.failedCalls, 6); // three panels, two tries each
   assert.ok(costs.recent.some(entry => !entry.ok && entry.step === 'paint' && entry.costUsd === null && /forced failure/.test(entry.error)));
   console.log('ok: story');
 } finally {

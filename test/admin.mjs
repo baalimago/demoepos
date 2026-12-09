@@ -59,15 +59,18 @@ try {
 
   // Cost telemetry: every OpenRouter call is in the ledger with the cost it reported.
   // The stub charges 0.04 per image, 0.01 per chat call and 0.002 per vision call.
-  assert.equal(state.costs.totalUsd, 0.092); // sheet + write + paint + look
-  assert.equal(state.costs.calls, 4);
+  assert.equal(state.costs.totalUsd, 0.176); // sheet, write, 3 pictures, 3 looks
+  assert.equal(state.costs.monthUsd, 0.176);
+  assert.equal(state.costs.budgetUsd, 35);
+  assert.equal(state.costs.calls, 8);
   assert.equal(state.costs.unreportedCalls, 0);
-  assert.deepEqual(state.costs.byChapter['1'], { usd: 0.052, calls: 3, text: 0.01, art: 0.04, vision: 0.002, other: 0 });
+  assert.deepEqual(state.costs.byChapter['1'], { usd: 0.136, calls: 7, text: 0.01, art: 0.12, vision: 0.006, other: 0 });
   assert.equal(state.costs.byChapter.setup.art, 0.04);
-  assert.deepEqual(state.costs.recent.map(entry => entry.step), ['look', 'paint', 'write', 'sheet']);
-  assert.equal(state.costs.recent[2].promptTokens, 1200);
-  assert.equal(state.costs.recent[2].generationId, 'gen-stub');
-  assert.equal((await (await fetch(`${base}/api/status`)).json()).engine.spendUsd, 0.092);
+  assert.deepEqual(state.costs.recent.map(entry => entry.step), ['look', 'look', 'look', 'paint', 'paint', 'paint', 'write', 'sheet']);
+  assert.equal(state.costs.recent[6].promptTokens, 1200);
+  assert.equal(state.costs.recent[6].generationId, 'gen-stub');
+  assert.equal(currentOf(state).images.length, 3);
+  assert.equal((await (await fetch(`${base}/api/status`)).json()).engine.spendUsd, 0.176);
 
   // Ballot edits: an option with votes is locked, one without can change, a fourth can be added.
   const voter = await fetch(`${base}/api/vote`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ chapter: 1, option: 0 }) });

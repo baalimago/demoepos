@@ -62,11 +62,10 @@ export function startStub({ fail = () => false } = {}) {
         title: `Stub chapter ${n}`,
         recap: `Things happened in chapter ${n}.`,
         panels: [
-          { caption: `Chapter ${n} opens over the drowned rooftops of Verrow, and the lantern burns cold blue.`, lines: [] },
-          { caption: '', lines: [{ speaker: 'Mara', text: 'It lit itself. I did not touch anything!' }, { speaker: 'Odo', text: 'Then put it down. Slowly.' }] },
-          { caption: 'Out in the dark water, something turns.', lines: [{ speaker: 'Mara', text: 'Too late for slowly.' }] },
+          { picture: 'Wide shot: Mara and Odo in a small skiff at dusk beside a drowned bell tower, the Salt Lantern glowing blue.', caption: `Chapter ${n} opens over the drowned rooftops of Verrow, and the lantern burns cold blue.`, lines: [] },
+          { picture: 'Close on Mara holding the glowing lantern at arm\'s length, Odo behind her.', caption: '', lines: [{ speaker: 'Mara', text: 'It lit itself. I did not touch anything!' }, { speaker: 'Odo', text: 'Then put it down. Slowly.' }] },
+          { picture: 'The dark water beside the skiff, a huge shape turning below the surface.', caption: 'Out in the dark water, something turns.', lines: [{ speaker: 'Mara', text: 'Too late for slowly.' }] },
         ],
-        scene: 'Mara and Odo in a small skiff at dusk beside a drowned bell tower, the Salt Lantern glowing blue between them.',
         options: last ? [] : [
           { label: `Row for the bell tower (${n})`, detail: 'Fast and exposed, but it has a door.' },
           { label: 'Douse the lantern in the bilge', detail: 'It may go dark, or it may not like that.' },

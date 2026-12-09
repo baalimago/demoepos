@@ -12,8 +12,9 @@ A proof of concept: one story, "The Salt Lantern" (`server/seed.mjs`), 12 chapte
 
 1. The cron tick (or a reader loading the page) starts the story. Setup paints a character model
    sheet once; every scene is then painted with that sheet as a reference so the cast stays the same.
-2. Each chapter is written by the narrator model as JSON (3 panels, a scene for the painter, 3 options),
-   checked by code, then painted as one wide picture. The page crops it into panels and letters it in HTML.
+2. Each chapter is written by the narrator model as JSON (3 panels, each with a picture brief for the
+   painter, and 3 options) and checked by code. Each panel is then painted as its own picture: panel 1
+   wide (16:9), panels 2 and 3 closer (4:5) with the sheet and panel 1 as references. Lettering is HTML.
 3. Readers vote (anonymous cookie id, one vote per poll, changeable until it closes).
 4. When the poll closes the tick tallies, breaks ties and rolls a d20 from the story's seed, and the
    next chapter is written from the winning action and the roll.
@@ -24,13 +25,14 @@ attempts pauses the story. Every step is saved, and a lease with a heartbeat let
 up a job whose instance died.
 
 After painting, a vision model reports where faces and subjects are in the picture, and code
-(`computeLayout` in `server/engine.mjs`) puts each caption in a corner clear of every face, or
-below the panel when no corner is clear. Panels 2 and 3 aim their crop at whoever speaks in them.
+(`computeLayout` in `server/engine.mjs`) puts each caption in a corner of its picture that is clear
+of every face, or below the panel when no corner is clear.
 
 Every OpenRouter call is appended to a cost ledger (`costs.ndjson` on the volume) with the cost,
 tokens, model and generation id OpenRouter returned; failed calls are recorded too, and a call
-without a reported cost is flagged, never counted as zero. A story has a budget (default $5): when
-the ledger reaches it, the story pauses before the next call.
+without a reported cost is flagged, never counted as zero. There is a monthly budget (default $35,
+set on the director's desk): when the calendar month's spend reaches it, the story pauses before
+the next call. The ledger sits beside the stories, so restarting a story does not reset the month.
 
 `/admin` is the director's desk: live votes, ballot edits, closing a poll with your own storyline,
 standing direction and one-off notes for the narrator, holding chapters for review (edit, repaint,
