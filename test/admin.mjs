@@ -125,6 +125,15 @@ try {
   assert.equal((await call('/api/admin/state')).body.story.status, 'paused');
   assert.equal((await call('/api/admin/resume', {})).status, 200);
   assert.equal((await call('/api/admin/state')).body.story.status, 'running');
+  // Turning approval off releases the waiting draft.
+  assert.equal((await call('/api/admin/dials', { review: false })).status, 200);
+  assert.equal((await story()).ballot.chapter, 3);
+  assert.equal((await call('/api/admin/generate', { option: null })).status, 400);
+  // A stranger's wrong keys lock out the stranger, not the director.
+  for (let i = 0; i < 12; i += 1) await call('/api/admin/login', { key: 'x' }, { 'x-forwarded-for': '203.0.113.9' });
+  assert.equal((await call('/api/admin/login', { key: KEY }, { 'x-forwarded-for': '203.0.113.9' })).status, 429);
+  assert.equal((await call('/api/admin/login', { key: KEY }, { 'x-forwarded-for': '198.51.100.7' })).status, 200);
+  assert.equal((await call('/api/admin/dials', {}, { origin: 'null' })).status, 403);
   assert.equal((await call('/api/admin/logout', {})).status, 200);
   assert.equal((await call('/api/admin/state')).status, 401);
   console.log('ok: admin');

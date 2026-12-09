@@ -1,7 +1,7 @@
 // JSON files on the volume. The architecture's Postgres schema (db/schema.sql) replaces this
 // after the proof of concept; the shapes here follow it loosely (story, turn, ballot, vote).
 // Each vote is its own file, so two instances can never overwrite each other's votes.
-import { mkdirSync, readFileSync, readdirSync, renameSync, writeFileSync } from 'node:fs';
+import { closeSync, mkdirSync, openSync, readFileSync, readdirSync, renameSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { randomBytes } from 'node:crypto';
 import { config } from './config.mjs';
@@ -58,4 +58,11 @@ export function tally(id, n, size) {
     if (vote && Number.isInteger(vote.option) && vote.option >= 0 && vote.option < size) counts[vote.option] += 1;
   }
   return counts;
+}
+
+// An exclusive claim: creating the file fails if it exists, so of two instances racing for
+// the same key exactly one wins. Used to take the story's lease.
+export function claim(file) {
+  mkdirSync(dirname(file), { recursive: true });
+  try { closeSync(openSync(file, 'wx')); return true; } catch { return false; }
 }

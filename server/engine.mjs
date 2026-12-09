@@ -13,7 +13,7 @@ import { seed } from './seed.mjs';
 import { startJob } from './jobs.mjs';
 import { chatJson, paint } from './openrouter.mjs';
 import {
-  castVote, loadChapter, loadStory, readJson, readVote, saveChapter, saveStory, storyDir, tally, writeBytes, writeJson,
+  castVote, claim, loadChapter, loadStory, readJson, readVote, saveChapter, saveStory, storyDir, tally, writeBytes, writeJson,
 } from './store.mjs';
 
 const STORY_ID = seed.id;
@@ -27,8 +27,21 @@ const iso = (ms = now()) => new Date(ms).toISOString();
 const leaseFile = () => join(storyDir(STORY_ID), 'lease.json');
 const readLease = () => readJson(leaseFile());
 const leaseAlive = () => { const lease = readLease(); return Boolean(lease?.owner) && now() - lease.at < config.leaseSeconds * 1000; };
-const holdLease = owner => writeJson(leaseFile(), { owner, at: now() });
-const dropLease = owner => { if (readLease()?.owner === owner) writeJson(leaseFile(), { owner: null, at: now() }); };
+const holdLease = (owner, epoch) => writeJson(leaseFile(), { owner, epoch, at: now() });
+const dropLease = owner => { const lease = readLease(); if (lease?.owner === owner) writeJson(leaseFile(), { owner: null, epoch: lease.epoch, at: now() }); };
+// Taking the lease is an exclusive file create on the next epoch number, so two instances that
+// both see a free lease cannot both start the job. Returns the owner id, or null if we lost.
+function takeLease() {
+  // One read decides both "is it free" and "which epoch is next"; two reads would let a second
+  // instance see the first one's fresh lease and claim the epoch after it.
+  const lease = readLease();
+  if (lease?.owner && now() - lease.at < config.leaseSeconds * 1000) return null;
+  const epoch = (lease?.epoch || 0) + 1;
+  if (!claim(join(storyDir(STORY_ID), 'claims', `lease-${epoch}`))) return null;
+  const owner = `${instance}-${randomBytes(4).toString('hex')}`;
+  holdLease(owner, epoch);
+  return owner;
+}
 class LeaseLost extends Error {}
 const fence = owner => { if (readLease()?.owner !== owner) throw new LeaseLost('lease lost, another job took over'); };
 
@@ -62,6 +75,14 @@ function createStory() {
   return story;
 }
 
+// A job must not undo a pause the director set while it ran: if the story is paused, the new
+// status is remembered for the resume instead.
+function withStatus(story, status) {
+  if (story.status === 'paused') return { ...story, resumeTo: status };
+  const { resumeTo, ...rest } = story;
+  return { ...rest, status };
+}
+
 function addSpend(amount) {
   if (!amount) return;
   const story = loadStory(STORY_ID);
@@ -72,26 +93,38 @@ function addSpend(amount) {
 // Called by the tick. Returns the ids of the jobs it started.
 export function advance() {
   if (!config.openrouterKey) return [];
-  const story = loadStory(STORY_ID) || createStory();
+  let story = loadStory(STORY_ID);
+  if (!story) {
+    // Two instances may both see "no story": only the one that wins the claim creates it.
+    if (!claim(join(storyDir(STORY_ID), 'claims', 'create'))) return [];
+    story = createStory();
+  }
   if (story.status === 'paused' || story.status === 'ended') return [];
   if (leaseAlive()) return [];
-  if (story.status === 'setup') return [dispatch('setup', {}, runSetup)];
+  const started = id => (id ? [id] : []);
+  if (story.status === 'setup') return started(dispatch('setup', {}, runSetup));
 
-  const chapter = loadChapter(STORY_ID, story.current);
+  let chapter = loadChapter(STORY_ID, story.current);
   if (!chapter) return [];
-  if (chapter.state === 'generating') return [dispatch('chapter', { chapter: chapter.n }, runChapter)];
+  // Recover from a crash between closing a poll and moving on: the next chapter is already queued.
+  if (chapter.state === 'closed' && chapter.n < story.totalChapters && loadChapter(STORY_ID, chapter.n + 1)) {
+    story = { ...story, current: chapter.n + 1 };
+    saveStory(story);
+    chapter = loadChapter(STORY_ID, story.current);
+  }
+  if (chapter.state === 'generating') return started(dispatch('chapter', { chapter: chapter.n }, runChapter));
   if (chapter.state === 'open' && now() >= Date.parse(chapter.closesAt)) {
     const next = closePoll(story, chapter);
-    if (next) return [dispatch('chapter', { chapter: next.n }, runChapter)];
+    if (next) return started(dispatch('chapter', { chapter: next.n }, runChapter));
   }
   return [];
 }
 
 function dispatch(kind, input, work) {
-  const owner = `${instance}-${randomBytes(4).toString('hex')}`;
-  holdLease(owner);
+  const owner = takeLease();
+  if (!owner) return null; // another instance took it a moment ago
   return startJob(kind, input, async ({ log }) => {
-    const timer = setInterval(() => { try { if (readLease()?.owner === owner) holdLease(owner); } catch {} }, 10_000);
+    const timer = setInterval(() => { try { const lease = readLease(); if (lease?.owner === owner) holdLease(owner, lease.epoch); } catch {} }, 10_000);
     try {
       return await work({ owner, log });
     } catch (error) {
@@ -131,9 +164,12 @@ function closePoll(story, chapter, forced = null) {
     n: chapter.n + 1, state: 'generating', attempts: 0, errors: [], createdAt: iso(),
     chosen: { ...action, by, votes: winner == null ? 0 : counts[winner], total, d20, outcome: outcomeOf(d20) },
   };
+  // Order matters for a crash in between: queue the next chapter, close this one, then move on.
+  // advance() finishes the last step if it is missing.
   saveChapter(STORY_ID, next);
-  saveStory({ ...story, current: next.n });
   saveChapter(STORY_ID, { ...chapter, state: 'closed', closedAt: iso(), result: { counts, winner, by, tieBroken: by === 'readers' && tied.length > 1 } });
+  saveStory({ ...loadStory(STORY_ID), current: next.n });
+  tallyCache.delete(chapter.n);
   return next;
 }
 
@@ -141,6 +177,10 @@ function closePoll(story, chapter, forced = null) {
 
 async function runSetup({ owner, log }) {
   let story = loadStory(STORY_ID);
+  if (story.current >= 1) { // setup already happened; never roll the story back to chapter 1
+    saveStory(withStatus(story, 'running'));
+    return runChapter({ owner, log });
+  }
   story.setupAttempts += 1;
   saveStory(story);
   // The character model sheet: painted once, then passed as a reference to every scene so the
@@ -165,7 +205,7 @@ async function runSetup({ owner, log }) {
   }
   fence(owner);
   if (!loadChapter(STORY_ID, 1)) saveChapter(STORY_ID, { n: 1, state: 'generating', attempts: 0, errors: [], createdAt: iso(), chosen: null });
-  saveStory({ ...loadStory(STORY_ID), status: 'running', current: 1 });
+  saveStory({ ...withStatus(loadStory(STORY_ID), 'running'), current: 1 });
   return runChapter({ owner, log });
 }
 
@@ -175,6 +215,12 @@ async function runChapter({ owner, log }) {
   if (!chapter || chapter.state !== 'generating') return { skipped: true };
   chapter.attempts += 1;
   saveChapter(STORY_ID, chapter);
+  const pauseStory = reason => { const fresh = loadStory(STORY_ID); saveStory({ ...fresh, status: 'paused', resumeTo: fresh.status === 'paused' ? fresh.resumeTo : fresh.status, error: reason }); };
+  // Checked before any model call: a job that keeps dying with its instance must not retry (and pay) forever.
+  if (!chapter.script && chapter.attempts > MAX_ATTEMPTS) {
+    pauseStory(`Chapter ${chapter.n} could not be written in ${MAX_ATTEMPTS} attempts.`);
+    return { chapter: chapter.n, paused: true };
+  }
   const fail = (step, error) => {
     chapter.errors = [...(chapter.errors || []), { step, at: iso(), error: String(error.message || error).slice(0, 400) }].slice(-10);
     saveChapter(STORY_ID, chapter);
@@ -197,7 +243,7 @@ async function runChapter({ owner, log }) {
       fail('write', error);
       if (chapter.attempts >= MAX_ATTEMPTS) {
         // No usable text after every attempt: pause the story (architecture: "story paused, you get an alert").
-        saveStory({ ...loadStory(STORY_ID), status: 'paused', error: `Chapter ${chapter.n} could not be written: ${String(error.message || error).slice(0, 300)}` });
+        pauseStory(`Chapter ${chapter.n} could not be written: ${String(error.message || error).slice(0, 300)}`);
       }
       throw error;
     }
@@ -254,8 +300,7 @@ function publish(story, chapter) {
   if (!last) chapter.closesAt = iso(now() + story.pollMinutes * 60_000);
   saveChapter(STORY_ID, chapter);
   saveStory({
-    ...story,
-    status: last ? 'ended' : 'running',
+    ...(last ? { ...story, status: 'ended', resumeTo: undefined } : withStatus(story, 'running')),
     nextNote: chapter.usedNote && chapter.usedNote === story.nextNote ? '' : story.nextNote,
     facts: [...story.facts, ...(chapter.script.facts || [])].slice(-40),
   });
@@ -406,11 +451,16 @@ async function writeScript(story, chapter) {
 
 // ---- reader API --------------------------------------------------------------------------
 
-export function vote(reader, n, option) {
+export function vote(reader, n, option, label) {
   const story = loadStory(STORY_ID);
   const chapter = story && loadChapter(STORY_ID, story.current);
   const refuse = message => Object.assign(new Error(message), { status: 409 });
+  if (typeof n !== 'number' || typeof option !== 'number') throw Object.assign(new Error('Send the chapter and option as numbers.'), { status: 400 });
   if (!chapter || chapter.n !== n || chapter.state !== 'open') throw refuse('This poll is closed.');
+  if (!Number.isInteger(option) || option < 0 || option >= chapter.script.options.length) throw Object.assign(new Error('Unknown option.'), { status: 400 });
+  // The page sends the wording it showed. If the director changed that option meanwhile (or the
+  // story restarted), the vote is refused rather than counted for words the reader never saw.
+  if (label !== undefined && label !== chapter.script.options[option].label) throw refuse('The options changed. Have another look and vote again.');
   if (now() >= Date.parse(chapter.closesAt)) {
     // Past the deadline with votes in: the tick is about to tally, so no vote may land now.
     // Past it with no votes at all: the poll would only be extended, so extend it here and let this vote in.
@@ -419,8 +469,19 @@ export function vote(reader, n, option) {
     chapter.extended = (chapter.extended || 0) + 1;
     saveChapter(STORY_ID, chapter);
   }
-  if (!Number.isInteger(option) || option < 0 || option >= chapter.script.options.length) throw Object.assign(new Error('Unknown option.'), { status: 400 });
   castVote(STORY_ID, n, reader, option);
+  tallyCache.delete(n);
+}
+
+// The reader page asks for the tally on every refresh; counting means reading every vote file.
+// Cache it for two seconds per chapter. Closing a poll always counts afresh.
+const tallyCache = new Map();
+function quickTally(n, size) {
+  const hit = tallyCache.get(n);
+  if (hit && hit.size === size && now() - hit.at < 2000) return hit.counts;
+  const counts = tally(STORY_ID, n, size);
+  tallyCache.set(n, { counts, size, at: now() });
+  return counts;
 }
 
 const media = image => (image ? `/media/${STORY_ID}/${image.file}` : null);
@@ -440,7 +501,7 @@ export function publicView(reader) {
       chosen: chapter.chosen ? { label: chapter.chosen.label, by: chapter.chosen.by || 'readers', votes: chapter.chosen.votes, total: chapter.chosen.total, d20: chapter.chosen.d20, outcome: chapter.chosen.outcome } : null,
     });
     if (chapter.state === 'open') {
-      const counts = tally(STORY_ID, n, chapter.script.options.length);
+      const counts = quickTally(n, chapter.script.options.length);
       ballot = {
         chapter: n, closesAt: chapter.closesAt, extended: chapter.extended || 0,
         options: chapter.script.options.map((option, index) => ({ label: option.label, detail: option.detail, votes: counts[index] })),
@@ -516,6 +577,9 @@ export function setDials({ review, direction, nextNote, pollMinutes }) {
     story.pollMinutes = minutes; // applies from the next poll that opens
   }
   saveStory(story);
+  // Turning approval off releases a draft that was waiting, or it would wait forever.
+  const chapter = currentOf(story);
+  if (!story.review && chapter?.state === 'review' && !leaseAlive()) publish(loadStory(STORY_ID), chapter);
 }
 
 // Manual generation: close the open poll now and write the next chapter. `choice` is
@@ -532,13 +596,13 @@ export function generateNow(choice = {}) {
     if (!label) throw bad('Write the action the heroes take.', 400);
     forced = { custom: { label, detail: text(choice.custom.detail, 240) } };
   } else if (choice.option !== undefined) {
-    const option = Number(choice.option);
-    if (!Number.isInteger(option) || option < 0 || option >= chapter.script.options.length) throw bad('Unknown option.', 400);
+    const option = choice.option;
+    if (typeof option !== 'number' || !Number.isInteger(option) || option < 0 || option >= chapter.script.options.length) throw bad('Unknown option.', 400);
     forced = { option };
   }
   const next = closePoll(story, chapter, forced);
   if (typeof choice.note === 'string' && choice.note.trim()) saveChapter(STORY_ID, { ...next, directorNote: text(choice.note, 1000) });
-  return dispatch('chapter', { chapter: next.n, by: 'director' }, runChapter);
+  return dispatch('chapter', { chapter: next.n, by: 'director' }, runChapter); // null: the next tick starts it
 }
 
 function draftOf() {
@@ -586,6 +650,7 @@ export function editOption(index, { label, detail }) {
   const options = chapter.script.options;
   const clean = { label: text(label, 90), detail: text(detail, 240) };
   if (!clean.label) throw bad('An option needs a label.', 400);
+  if (typeof index !== 'number') throw bad('Unknown option.', 400);
   if (index === options.length) {
     if (options.length >= 4) throw bad('A poll holds at most 4 options.');
     options.push(clean);
@@ -595,6 +660,7 @@ export function editOption(index, { label, detail }) {
     options[index] = clean;
   }
   saveChapter(STORY_ID, chapter);
+  tallyCache.delete(chapter.n);
 }
 
 export function setPaused(paused) {
@@ -608,7 +674,7 @@ export function setPaused(paused) {
   if (chapter?.state === 'generating') saveChapter(STORY_ID, { ...chapter, attempts: 0 });
   // A poll that ran out while paused restarts its clock, so readers get a full round.
   if (chapter?.state === 'open' && now() >= Date.parse(chapter.closesAt)) saveChapter(STORY_ID, { ...chapter, closesAt: iso(now() + story.pollMinutes * 60_000) });
-  saveStory({ ...story, status: story.resumeTo || (story.current ? 'running' : 'setup'), resumeTo: undefined, error: null });
+  saveStory({ ...story, status: story.current ? (story.resumeTo === 'ended' ? 'ended' : 'running') : 'setup', resumeTo: undefined, error: null });
 }
 
 // Archive the story and start a new one from the seed on the next tick.

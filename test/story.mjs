@@ -4,6 +4,7 @@ import assert from 'node:assert/strict';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import net from 'node:net';
 import { startStub } from './stub-openrouter.mjs';
 
 let failImages = false;
@@ -78,6 +79,19 @@ try {
   assert.deepEqual(view.ballot.options.map(option => option.votes), [1, 2, 0]);
   assert.equal(view.ballot.myVote, 0);
   assert.equal((await vote(1, 9, a.cookie)).status, 400);
+  // Junk must not count as a vote for option A, and a vote for wording the reader did not see is refused.
+  for (const junk of [null, '', [], '0']) assert.equal((await vote(1, junk, a.cookie)).status, 400);
+  const post = body => fetch(`${base}/api/vote`, { method: 'POST', headers: { 'content-type': 'application/json', cookie: a.cookie }, body });
+  assert.equal((await post('null')).status, 400);
+  assert.equal((await post(JSON.stringify({ chapter: 1, option: 0, label: 'Not what the page showed' }))).status, 409);
+  assert.equal((await post(JSON.stringify({ chapter: 1, option: 0, label: view.ballot.options[0].label }))).status, 200);
+  // A malformed request target answers 400 and the server stays up.
+  const raw = await new Promise(resolve => {
+    const socket = net.connect(server.address().port, '127.0.0.1', () => socket.write('GET //[ HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n'));
+    let data = ''; socket.on('data', chunk => { data += chunk; }); socket.on('close', () => resolve(data));
+  });
+  assert.match(raw, /^HTTP\/1\.1 400/);
+  assert.deepEqual((await story(a.cookie)).ballot.options.map(option => option.votes), [1, 2, 0]);
   assert.equal((await vote(7, 0, a.cookie)).status, 409);
 
   // Poll closes on the next tick: tally, roll, chapter 2.

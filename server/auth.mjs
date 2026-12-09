@@ -31,27 +31,36 @@ export function loadUsers() {
   return [];
 }
 
-// Guessing is slowed twice: bcrypt itself, and at most 10 wrong keys per 10 minutes per instance.
-const failures = [];
+// Guessing is slowed three ways: bcrypt itself, at most 10 wrong keys per 10 minutes per client
+// address, and a short queue so a burst cannot tie up the server. The limit is per client, so a
+// stranger hammering the form cannot lock the director out.
+const failures = new Map(); // client -> [timestamps]
 let queue = Promise.resolve();
+let waiting = 0;
 
-export async function signIn(key) {
-  const recent = failures.filter(at => Date.now() - at < 600_000);
-  failures.length = 0; failures.push(...recent);
+export async function signIn(key, client = 'unknown') {
+  const recent = (failures.get(client) || []).filter(at => Date.now() - at < 600_000);
   if (recent.length >= 10) throw Object.assign(new Error('Too many wrong keys. Wait ten minutes.'), { status: 429 });
-  if (typeof key !== 'string' || key.length < 8 || key.length > 200) { failures.push(Date.now()); return null; }
+  if (waiting >= 8) throw Object.assign(new Error('Sign-in is busy. Try again in a moment.'), { status: 429 });
+  // Counted as a failure before the slow comparison, and taken back on success, so parallel
+  // attempts cannot all slip under the limit.
+  recent.push(Date.now());
+  failures.set(client, recent);
+  if (failures.size > 5000) failures.clear();
+  if (typeof key !== 'string' || key.length < 8 || key.length > 200) return null;
   const users = loadUsers();
   if (!users.length) throw Object.assign(new Error('No admin keys are configured (auth.json is missing or empty).'), { status: 503 });
   const { default: bcrypt } = await import('bcryptjs');
-  // One comparison at a time, so a burst of sign-in attempts cannot tie up the server.
+  waiting += 1;
   const run = queue.then(async () => {
     let match = null;
     for (const user of users) if (await bcrypt.compare(key, user.hash) && !match) match = user;
     return match;
-  });
+  }).finally(() => { waiting -= 1; });
   queue = run.catch(() => {});
   const user = await run;
-  if (!user) { failures.push(Date.now()); return null; }
+  if (!user) return null;
+  failures.delete(client);
   const token = randomBytes(32).toString('hex');
   writeJson(sessionFile(token), { name: user.name, expires: Date.now() + SESSION_HOURS * 3600_000 });
   return { token, name: user.name, maxAge: SESSION_HOURS * 3600 };

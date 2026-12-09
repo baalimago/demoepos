@@ -82,13 +82,23 @@ export async function paint({ prompt, references = [], aspectRatio = '16:9' }) {
   if (item.b64_json) {
     bytes = Buffer.from(item.b64_json, 'base64');
   } else if (item.url) {
-    const response = await fetch(item.url);
-    if (!response.ok) throw new Error(`could not download the image: ${response.status}`);
-    bytes = Buffer.from(await response.arrayBuffer());
-    mediaType = mediaType || response.headers.get('content-type');
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 60_000);
+    try {
+      const response = await fetch(item.url, { signal: controller.signal });
+      if (!response.ok) throw new Error(`could not download the image: ${response.status}`);
+      if (Number(response.headers.get('content-length')) > 25_000_000) throw new Error('the image is too large');
+      bytes = Buffer.from(await response.arrayBuffer());
+      mediaType = mediaType || response.headers.get('content-type');
+    } catch (error) {
+      throw new Error(error?.name === 'AbortError' ? 'downloading the image timed out' : String(error.message || error));
+    } finally {
+      clearTimeout(timer);
+    }
   } else {
     throw new Error('OpenRouter /images: neither url nor b64_json in the response');
   }
+  if (bytes.length > 25_000_000) throw new Error('OpenRouter /images: image is too large');
   if (bytes.length < 1000) throw new Error('OpenRouter /images: image is suspiciously small');
   return { bytes, ext: EXT[mediaType] || sniff(bytes), mediaType: mediaType || 'image/png', cost: Number(json.usage?.cost) || 0 };
 }

@@ -180,7 +180,7 @@ function drawBallot(box, ballot) {
       bar.style.setProperty('--share', `${share}%`);
       button.append(bar, el('span', 'count', `${share}% · ${option.votes}`));
     }
-    button.onclick = () => castVote(ballot.chapter, index);
+    button.onclick = () => castVote(ballot.chapter, index, option.label);
     list.append(button);
   });
 
@@ -192,12 +192,12 @@ function drawBallot(box, ballot) {
   box.replaceChildren(head, list, hint);
 }
 
-async function castVote(chapter, option) {
+async function castVote(chapter, option, label) {
   if (busy) return;
   busy = true;
   try {
     const response = await fetch('/api/vote', {
-      method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ chapter, option }),
+      method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ chapter, option, label }),
     });
     if (response.ok) apply(await response.json()); else await load();
   } catch { /* the next poll shows the truth */ }

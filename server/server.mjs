@@ -65,8 +65,11 @@ function readBody(req, limit = 2048) {
       chunks.push(chunk);
     });
     req.on('end', () => {
-      try { resolve(JSON.parse(Buffer.concat(chunks).toString('utf8') || '{}')); }
-      catch { reject(Object.assign(new Error('Body must be JSON'), { status: 400 })); }
+      let body;
+      try { body = JSON.parse(Buffer.concat(chunks).toString('utf8') || '{}'); }
+      catch { return reject(Object.assign(new Error('Body must be JSON'), { status: 400 })); }
+      if (!body || typeof body !== 'object' || Array.isArray(body)) return reject(Object.assign(new Error('Body must be a JSON object'), { status: 400 }));
+      resolve(body);
     });
     req.on('error', reject);
   });
@@ -79,6 +82,9 @@ function serveMedia(res, story, name) {
   createReadStream(file).pipe(res);
 }
 
+// Who is asking, for the sign-in throttle: the first hop the edge proxy reports, else the socket.
+const clientOf = req => String(req.headers['x-forwarded-for'] || '').split(',')[0].trim() || req.socket.remoteAddress || 'unknown';
+
 // The director's API. Everything but sign-in needs a session; writes must also come from our
 // own pages (same origin), on top of the SameSite=Strict cookie.
 async function admin(req, res, pathname) {
@@ -86,11 +92,13 @@ async function admin(req, res, pathname) {
   const post = req.method === 'POST';
   if (post) {
     const origin = req.headers.origin;
-    if (origin && new URL(origin).host !== req.headers.host) return send(res, 403, { error: 'Cross-site request refused' });
+    let host = null;
+    try { host = origin ? new URL(origin).host : req.headers.host; } catch {}
+    if (host !== req.headers.host) return send(res, 403, { error: 'Cross-site request refused' });
   }
   if (action === 'login' && post) {
     const body = await readBody(req);
-    const session = await signIn(body.key);
+    const session = await signIn(body.key, clientOf(req));
     if (!session) return send(res, 401, { error: 'That key is not valid.' });
     res.setHeader('set-cookie', `admin=${session.token}; Path=/; Max-Age=${session.maxAge}; HttpOnly; SameSite=Strict; Secure`);
     return send(res, 200, { name: session.name });
@@ -109,7 +117,7 @@ async function admin(req, res, pathname) {
     case 'draft/publish': engine.publishDraft(); break;
     case 'draft/rewrite': job = engine.rewriteDraft(body.note); break;
     case 'repaint': job = engine.repaint(); break;
-    case 'option': engine.editOption(Number(body.index), body); break;
+    case 'option': engine.editOption(body.index, body); break;
     case 'pause': engine.setPaused(true); break;
     case 'resume': engine.setPaused(false); nudge(true); break;
     case 'restart': engine.restartStory(); nudge(true); break;
@@ -121,8 +129,10 @@ async function admin(req, res, pathname) {
 
 export function createServer() {
   return http.createServer(async (req, res) => {
-    const { pathname } = new URL(req.url, 'http://localhost');
     try {
+      // Parsed inside the try: a malformed request target must answer 400, not take the process down.
+      let pathname;
+      try { ({ pathname } = new URL(req.url, 'http://localhost')); } catch { return send(res, 400, { error: 'Bad request' }); }
       if (pathname === '/healthz') return send(res, 200, 'ok');
       if (pathname === '/api/status' && req.method === 'GET') return send(res, 200, status());
       if (pathname === '/api/tick') {
@@ -137,7 +147,7 @@ export function createServer() {
         if (req.method !== 'POST') return send(res, 405, { error: 'POST only' }, { allow: 'POST' });
         const body = await readBody(req);
         const reader = readerOf(req, res, true);
-        vote(reader, Number(body.chapter), Number(body.option));
+        vote(reader, body.chapter, body.option, body.label);
         return send(res, 200, publicView(reader));
       }
       const mediaFile = pathname.match(/^\/media\/([a-z0-9-]{1,40})\/([a-z0-9-]{1,40}\.(?:png|jpg|webp))$/);
@@ -156,6 +166,10 @@ export function createServer() {
     }
   });
 }
+
+// Backstop: log, never die, on an error that escaped a handler or a background job.
+process.on('unhandledRejection', error => console.error('unhandled rejection', error));
+process.on('uncaughtException', error => console.error('uncaught exception', error));
 
 if (import.meta.url === `file://${process.argv[1]}` || process.argv[1]?.endsWith('server.mjs')) {
   createServer().listen(config.port, () => console.log(`demoepos ${config.version} listening on :${config.port}`));
