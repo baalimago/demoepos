@@ -15,7 +15,7 @@ import { startJob } from './jobs.mjs';
 import { chatJson, paint, setMeter } from './openrouter.mjs';
 import { makeCopy, makeVariants } from './images.mjs';
 import {
-  appendCost, castVote, claim, loadChapter, readCosts, loadStory, readJson, readVote, saveChapter, saveStory, storyDir, tally, writeBytes, writeJson,
+  admitVoter, appendCost, castVote, claim, loadChapter, readCosts, loadStory, readJson, readVote, saveChapter, saveStory, storyDir, tally, writeBytes, writeJson,
 } from './store.mjs';
 
 const STORY_ID = seed.id;
@@ -305,7 +305,7 @@ async function runGenesis({ owner, log }) {
 }
 
 // One answer per reader per question, changeable until the vote closes.
-export function genesisVote(reader, questionId, option, label) {
+export function genesisVote(reader, questionId, option, label, address = null) {
   const story = loadStory(STORY_ID);
   const refuse = message => Object.assign(new Error(message), { status: 409 });
   if (typeof questionId !== 'string' || typeof option !== 'number') throw Object.assign(new Error('Send the question as text and the option as a number.'), { status: 400 });
@@ -318,6 +318,7 @@ export function genesisVote(reader, questionId, option, label) {
     if (story.genesis.questions.some(item => tally(STORY_ID, genesisKey(item.id), item.options.length).some(count => count > 0))) throw refuse('The founding vote has just closed.');
     saveStory({ ...story, genesis: { ...story.genesis, closesAt: iso(now() + story.genesis.minutes * 60_000), extended: story.genesis.extended + 1 } });
   }
+  admit(story, genesisKey(questionId), reader, address);
   castVote(STORY_ID, genesisKey(questionId), reader, option);
   genesisCache.at = 0;
 }
@@ -788,7 +789,28 @@ async function writeScript(story, chapter) {
 
 // ---- reader API --------------------------------------------------------------------------
 
-export function vote(reader, n, option, label) {
+// A reader is a cookie, and cookies are free: without a second check, clearing them buys another
+// vote. So each poll also counts the readers per network address and stops at a few
+// (config.votesPerAddress). The address is hashed with the story's secret seed, with IPv6
+// cut to its /64 (one home network), and only the hash is kept.
+function addressMark(story, address) {
+  let key = String(address || 'unknown').trim().toLowerCase().replace(/^::ffff:(?=\d+\.)/, '');
+  if (key.includes(':')) {
+    const [head, tail = ''] = key.split('::');
+    const left = head ? head.split(':') : [], right = tail ? tail.split(':') : [];
+    const groups = key.includes('::') ? [...left, ...Array(Math.max(0, 8 - left.length - right.length)).fill('0'), ...right] : left;
+    key = groups.slice(0, 4).map(group => group.replace(/^0+(?=.)/, '')).join(':');
+  }
+  return createHash('sha256').update(`${story.seed}:address:${key}`).digest('hex').slice(0, 32);
+}
+function admit(story, key, reader, address) {
+  if (address == null) return; // callers inside the server (tests, tools) pass no address
+  if (!admitVoter(STORY_ID, key, addressMark(story, address), reader, config.votesPerAddress)) {
+    throw Object.assign(new Error('Too many votes have come from your network for this poll. Yours may already be among them.'), { status: 429 });
+  }
+}
+
+export function vote(reader, n, option, label, address = null) {
   const story = loadStory(STORY_ID);
   const chapter = story && loadChapter(STORY_ID, story.current);
   const refuse = message => Object.assign(new Error(message), { status: 409 });
@@ -806,6 +828,7 @@ export function vote(reader, n, option, label) {
     chapter.extended = (chapter.extended || 0) + 1;
     saveChapter(STORY_ID, chapter);
   }
+  admit(story, n, reader, address);
   castVote(STORY_ID, n, reader, option);
   tallyCache.delete(n);
 }

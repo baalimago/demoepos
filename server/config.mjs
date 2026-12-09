@@ -29,6 +29,14 @@ export const config = {
   imageCompression: Number(env.IMAGE_COMPRESSION ?? 90),
   // How long each poll stays open. The proof of concept runs fast; a real story sets 1440 (daily).
   pollMinutes: Number(env.POLL_MINUTES || 30),
+  // Voting abuse: how many different readers (cookies) one network address may vote as in one
+  // poll, and how many vote requests it may send a minute. One address is often a household,
+  // an office or a phone carrier, so the first is not 1.
+  votesPerAddress: Math.max(1, Number(env.VOTES_PER_ADDRESS || 3)),
+  voteRequestsPerMinute: Math.max(1, Number(env.VOTE_REQUESTS_PER_MINUTE || 30)),
+  // Which entry of X-Forwarded-For is the client, counted from the right (1 = the last, the one
+  // our own edge proxy added). Entries further left are whatever the client chose to send.
+  forwardedHop: Math.max(1, Number(env.FORWARDED_HOP || 1)),
   // How long a background job may go without a heartbeat before the next tick treats it as dead.
   leaseSeconds: Number(env.LEASE_SECONDS || 120),
 };

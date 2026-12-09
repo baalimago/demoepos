@@ -196,6 +196,23 @@ try {
   assert.equal((await ballot({ genesis: 'nope', option: 0 }, one.cookie)).status, 400);
   assert.equal((await ballot({ genesis: 'era', option: 9 }, one.cookie)).status, 400);
   assert.equal((await ballot({ chapter: 1, option: 0 }, one.cookie)).status, 409); // no chapter poll during the founding vote
+  // Clearing cookies does not buy more votes: three readers per network address per question.
+  const from = async (body, address) => {
+    const response = await fetch(`${base}/api/vote`, { method: 'POST', headers: { 'content-type': 'application/json', ...(address ? { 'x-forwarded-for': address } : {}) }, body: JSON.stringify(body) });
+    return response.status;
+  };
+  assert.deepEqual([await from({ genesis: 'place', option: 0 }), await from({ genesis: 'place', option: 0 }), await from({ genesis: 'place', option: 0 })], [200, 200, 200]);
+  assert.equal(await from({ genesis: 'place', option: 0 }), 429);
+  assert.equal(await from({ genesis: 'place', option: 0 }, '203.0.113.50, 127.0.0.1'), 429); // a forged first hop changes nothing
+  assert.equal(await from({ genesis: 'place', option: 1 }, '198.51.100.20'), 200); // another network may
+  assert.equal(await from({ genesis: 'physics', option: 0 }), 200); // the cap is per question
+  assert.equal((await ballot({ genesis: 'era', option: 2 }, one.cookie)).status, 200); // a reader already counted can still change their answer
+  assert.deepEqual((await story()).genesis.questions[1].options.map(option => option.votes), [3, 1, 0, 0]);
+  // And a script hammering the endpoint is cut off for the minute.
+  const hammer = [];
+  for (let i = 0; i < 33; i += 1) hammer.push(await from({ genesis: 'nope', option: 0 }, '192.0.2.77'));
+  assert.deepEqual([hammer[0], hammer[29], hammer[30], hammer[32]], [400, 400, 429, 429]);
+
   // The clock has not run out, so a tick changes nothing; the director closes the vote.
   await fetch(`${base}/api/tick`, { method: 'POST' });
   assert.equal((await call('/api/admin/state')).body.genesis.closed, false);

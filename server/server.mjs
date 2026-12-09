@@ -148,7 +148,25 @@ function serveMedia(res, story, name) {
 }
 
 // Who is asking, for the sign-in throttle: the first hop the edge proxy reports, else the socket.
-const clientOf = req => String(req.headers['x-forwarded-for'] || '').split(',')[0].trim() || req.socket.remoteAddress || 'unknown';
+// Counted from the right of X-Forwarded-For: the edge proxy appends the address it saw, so the
+// last entry (config.forwardedHop = 1) is the one a client cannot forge. Anything further left
+// is whatever the client sent.
+function clientOf(req) {
+  const hops = String(req.headers['x-forwarded-for'] || '').split(',').map(hop => hop.trim()).filter(Boolean);
+  return hops.at(-config.forwardedHop) || hops[0] || req.socket.remoteAddress || 'unknown';
+}
+
+// A plain per-address budget for the vote endpoint, kept in this instance's memory: enough to
+// stop a script hammering it. The per-poll cap in the engine is what limits repeat voting.
+const voteHits = new Map();
+function voteBudget(address) {
+  const minute = Math.floor(Date.now() / 60_000);
+  if (voteHits.size > 20_000) voteHits.clear();
+  const entry = voteHits.get(address);
+  if (!entry || entry.minute !== minute) { voteHits.set(address, { minute, count: 1 }); return true; }
+  entry.count += 1;
+  return entry.count <= config.voteRequestsPerMinute;
+}
 
 // The director's API. Everything but sign-in needs a session; writes must also come from our
 // own pages (same origin), on top of the SameSite=Strict cookie.
@@ -170,6 +188,8 @@ async function admin(req, res, pathname) {
   }
   const name = sessionOf(req);
   if (!name) return send(res, 401, { error: 'Sign in first.' });
+  // How this request reached us, for checking which address the limits see (admin only).
+  if (action === 'whoami' && req.method === 'GET') return send(res, 200, { client: clientOf(req), forwardedFor: req.headers['x-forwarded-for'] || null, realIp: req.headers['x-real-ip'] || null, socket: req.socket.remoteAddress || null, headers: Object.keys(req.headers).filter(name => /forward|real-ip|client|via|cf-|fly-|true-/.test(name)) });
   if (action === 'state' && req.method === 'GET') return send(res, 200, { admin: name, ...engine.directorView(), jobs: recentJobs(8), lastTick: lastTick() });
   if (!post) return send(res, 405, { error: 'POST only' }, { allow: 'POST' });
   const body = await readBody(req, 32_768);
@@ -212,10 +232,12 @@ export function createServer() {
       }
       if (pathname === '/api/vote') {
         if (req.method !== 'POST') return send(res, 405, { error: 'POST only' }, { allow: 'POST' });
+        const address = clientOf(req);
+        if (!voteBudget(address)) return send(res, 429, { error: 'Too many requests. Try again in a minute.' }, { 'retry-after': '60' });
         const body = await readBody(req);
         const reader = readerOf(req, res, true);
-        if (body.genesis !== undefined) genesisVote(reader, body.genesis, body.option, body.label);
-        else vote(reader, body.chapter, body.option, body.label);
+        if (body.genesis !== undefined) genesisVote(reader, body.genesis, body.option, body.label, address);
+        else vote(reader, body.chapter, body.option, body.label, address);
         return send(res, 200, publicView(reader));
       }
       if (pathname === '/api/archive' && req.method === 'GET') return send(res, 200, { stories: listArchive() });

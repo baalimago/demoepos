@@ -48,6 +48,18 @@ export function readVote(id, n, reader) {
   return vote ? vote.option : null;
 }
 
+// Which readers have voted from one network address in one poll. The address is never stored:
+// `mark` is a salted hash of it. Returns false when this reader would be one too many.
+export function admitVoter(id, n, mark, reader, limit) {
+  if (!/^[0-9a-f]{16,64}$/.test(mark)) throw new Error('bad address mark');
+  const file = join(storyDir(id), 'voters', String(n), `${mark}.json`);
+  const seen = readJson(file)?.readers || [];
+  if (seen.includes(reader)) return true;
+  if (seen.length >= limit) return false;
+  writeJson(file, { readers: [...seen, reader] });
+  return true;
+}
+
 // Votes per option index, for a ballot with `size` options.
 export function tally(id, n, size) {
   const counts = Array(size).fill(0);
