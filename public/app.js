@@ -45,6 +45,8 @@ function render() {
     document.title = titled && location.pathname !== '/' ? `${story.title}, chapter ${titled.n}: ${titled.title}` : `${story.title} · Demoepos`;
     $('title').textContent = story.title;
     $('tagline').textContent = story.tagline;
+    $('backstory').hidden = !story.backstory || shown > 1;
+    $('backstory').textContent = story.backstory || '';
     $('goal').hidden = !story.objective;
     if (story.objective) $('goal').replaceChildren(el('b', '', 'The goal'), el('span', '', story.objective));
     $('premise').hidden = !story.premise?.length || chapters.length > 1 && shown > 1;

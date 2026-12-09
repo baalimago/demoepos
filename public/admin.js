@@ -145,6 +145,7 @@ function bible(story) {
   if (!story.objective && !story.rules?.length) return null;
   return h('section', { class: 'card' },
     h('h2', {}, 'The story'),
+    story.backstory && h('p', {}, h('b', {}, 'Backstory: '), story.backstory),
     story.objective && h('p', {}, h('b', {}, 'Objective: '), story.objective),
     story.stakes && h('p', {}, h('b', {}, 'If they fail: '), story.stakes),
     story.opposition && h('p', {}, h('b', {}, 'In their way: '), story.opposition),

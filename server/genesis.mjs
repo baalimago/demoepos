@@ -82,6 +82,7 @@ export function builderPrompt(choices, note = '') {
     '  "rules": [ 4 to 6 short rules of this world that every chapter must obey: the technology of the age, how hard the physics are, exactly what magic can and cannot do and what it costs (or that there is none), what cannot be done ],',
     '  "cast": [ the heroes, as many as the readers chose (2 or 3): { "name": "full name", "role": "lead" or "companion", "look": "what the painter needs: age, build, skin, hair, clothes, one unmistakable item, at most 45 words", "nature": "who they are and what they want, at most 30 words" } ],',
     '  "opposition": "who or what stands in the way, one sentence",',
+    '  "backstory": "the prologue a reader sees before chapter one: 2 or 3 plain sentences on how the world came to be this way, who the heroes are to each other, and why the objective is theirs. No spoilers of what is to come.",',
     '  "opening": "the situation the first chapter opens on, 2 or 3 sentences, already in motion, with the objective in sight"',
     '}',
     'A creature or machine companion is a cast member too, with a look the painter can repeat. Give every cast member a distinct silhouette and colour so they can be told apart at a glance.',
@@ -102,7 +103,7 @@ export function validateBible(raw) {
   const bible = {
     title: text(raw?.title, 60), tagline: text(raw?.tagline, 200), objective: text(raw?.objective, 240), stakes: text(raw?.stakes, 220),
     look: text(raw?.look, 400), world: lines(raw?.world, 5, 400), rules: lines(raw?.rules, 6, 240),
-    opposition: text(raw?.opposition, 300), opening: text(raw?.opening, 700), cast: [],
+    opposition: text(raw?.opposition, 300), backstory: text(raw?.backstory, 600), opening: text(raw?.opening, 700), cast: [],
   };
   for (const key of ['title', 'tagline', 'objective', 'look', 'opening']) if (!bible[key]) problems.push(`"${key}" is missing`);
   if (bible.world.length < 2) problems.push('"world" needs at least 3 sentences');

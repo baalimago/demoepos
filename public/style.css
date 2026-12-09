@@ -111,6 +111,7 @@ h1 { margin: 0; font-family: var(--display); font-weight: 400; text-transform: u
 .engine dl { margin: 10px 0 0; display: grid; gap: 6px; min-width: min(360px, 80vw); }
 .engine dl div { display: flex; justify-content: space-between; gap: 16px; border-bottom: 1px dashed #2d4963; padding-bottom: 4px; }
 .engine dt { font-weight: 600; } .engine dd { margin: 0; text-align: right; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+.backstory { margin: 14px 0 0; max-width: 62ch; font-size: 16.5px; line-height: 1.5; color: var(--paper); font-style: italic; }
 /* The story's goal and what the founding vote decided, under the title. */
 .goal { margin: 14px 0 0; max-width: 62ch; padding: 10px 14px; border-left: 5px solid var(--lamp); background: rgba(255, 200, 87, .08); font-size: 16.5px; line-height: 1.4; }
 .goal b { display: block; font-size: 11px; letter-spacing: .14em; text-transform: uppercase; color: var(--lamp); }

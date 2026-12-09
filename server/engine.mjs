@@ -726,7 +726,7 @@ function narratorPrompt(story, chapter) {
     previous ? `PREVIOUS CHAPTER IN FULL:\n${JSON.stringify({ title: previous.script.title, panels: previous.script.panels.map(({ caption, lines }) => ({ caption, lines })) })}` : '',
     chapter.chosen
       ? `THE READERS VOTED: "${chapter.chosen.label}" (${chapter.chosen.detail})\nTHE DICE: d20 = ${chapter.chosen.d20}, which means ${chapter.chosen.outcome}.`
-      : `OPENING SITUATION: ${story.opening}`,
+      : `${story.backstory ? `BACKSTORY (readers have seen this): ${story.backstory}\n\n` : ''}OPENING SITUATION: ${story.opening}\n\nThis is the first chapter, and the reader knows nothing yet. Panel 1 establishes the world. Introduce each hero by name, show who they are to each other, and make what they are after and what it will cost unmistakable in a caption or a line. Then end on the first decision.`,
     story.direction ? `DIRECTOR'S STANDING DIRECTION (follow it, never mention it):\n${story.direction}` : '',
     note ? `DIRECTOR'S NOTE FOR THIS CHAPTER (work it in, never mention it):\n${note}` : '',
     story.totalChapters
@@ -911,7 +911,7 @@ export function shareView(n = null) {
 // What readers may know about the story itself: its goal and what the founding vote decided.
 const storyCard = story => ({
   id: story.id, title: story.title, tagline: story.tagline, status: story.status, totalChapters: story.totalChapters, pollMinutes: story.pollMinutes,
-  objective: story.objective || null, stakes: story.stakes || null, premise: story.premise || null,
+  objective: story.objective || null, stakes: story.stakes || null, premise: story.premise || null, backstory: story.backstory || null,
   cast: (story.cast || []).map(member => ({ name: member.name, nature: member.nature })),
 });
 
@@ -1022,7 +1022,7 @@ export function directorView() {
     genesis: story.genesis ? { ...genesisView(story, null), minutes: story.genesis.minutes, attempts: story.genesis.attempts, closedBy: story.genesis.closedBy || null } : null,
     archive: listArchive(),
     story: {
-      objective: story.objective || null, stakes: story.stakes || null, opposition: story.opposition || null, rules: story.rules || [], world: story.world || [], premise: story.premise || null,
+      backstory: story.backstory || null, objective: story.objective || null, stakes: story.stakes || null, opposition: story.opposition || null, rules: story.rules || [], world: story.world || [], premise: story.premise || null,
       cast: story.cast || [], resumeTo: story.resumeTo || null,
       id: story.id, title: story.title, status: story.status, error: story.error || story.setupError || null, current: story.current,
       totalChapters: story.totalChapters, pollMinutes: story.pollMinutes, review: Boolean(story.review), direction: story.direction || '',

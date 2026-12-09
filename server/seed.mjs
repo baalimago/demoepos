@@ -25,6 +25,7 @@ export const seed = {
       nature: 'A former Tidewarden archivist turned map-maker. Careful, dry-humoured, knows more about the Lantern than he admits.',
     },
   ],
+  backstory: 'Three generations ago the sea took the old coast and the city of Verrow with it. Mara dives its drowned streets for salvage; Odo, who once kept the Tidewardens\' archive, draws her the maps. The Tidewardens claim everything the water holds.',
   objective: 'Find out what the Salt Lantern is for, and keep it out of the Tidewardens\' hands until they do.',
   opening: 'Mara surfaces at dusk beside their small skiff with the Salt Lantern in her net, pulled from the flooded vault of the Verrow customs house. '
     + 'It lights itself in her hands. Out in the dark water something large turns toward the glow, and a Tidewarden patrol cutter rounds the bell tower.',

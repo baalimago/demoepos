@@ -235,6 +235,8 @@ try {
   assert.equal(page.genesis, null);
   assert.equal(page.story.objective, state.story.objective);
   assert.equal(page.story.premise.length, 9);
+  assert.match(page.story.backstory, /sold the city its hours/);
+  assert.match(narrator.body.messages[1].content, /BACKSTORY \(readers have seen this\)[^]*This is the first chapter/);
   assert.equal((await ballot({ genesis: 'era', option: 0 }, one.cookie)).status, 409); // the founding vote is over
   assert.ok(state.costs.recent.some(entry => entry.step === 'genesis' && entry.costUsd === 0.02));
   assert.ok(!JSON.stringify(page).includes('"look"')); // the painter's notes stay behind
