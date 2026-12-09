@@ -116,3 +116,12 @@ legend { padding: 0 8px; font-size: 12px; letter-spacing: .1em; text-transform: 
 @media (max-width: 640px) { .panel-edit { grid-template-columns: minmax(0, 1fr); } }
 
 .looks { margin: 12px 0 0; padding-left: 18px; font-size: 14px; color: var(--muted); } .looks li { margin: 4px 0; } .looks b { color: var(--paper); }
+
+.founding-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(230px, 1fr)); gap: 14px; margin: 14px 0; }
+.founding-q h3 { margin: 0 0 6px; font-size: 15px; } .founding-q h3 small { display: block; font-size: 10.5px; letter-spacing: .14em; text-transform: uppercase; color: var(--muted); }
+.founding-q ul { margin: 0; padding: 0; list-style: none; font-size: 14px; }
+.founding-q li { display: flex; justify-content: space-between; gap: 10px; padding: 3px 0; border-bottom: 1px dashed #2d4963; color: var(--muted); }
+.founding-q li.lead { color: var(--paper); font-weight: 700; }
+.reset { margin: 18px 0 6px; padding: 14px; border: 1px dashed #3b526a; display: grid; gap: 10px; } .reset h3 { margin: 0; font-size: 15px; }
+.card details { margin: 8px 0; } .card details summary { cursor: pointer; }
+.reset a { color: var(--lamp); }

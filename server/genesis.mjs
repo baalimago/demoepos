@@ -1,0 +1,121 @@
+// The founding vote. Before a story exists, readers vote on what kind of story it will be:
+// when and where it happens, how its world works, who we follow and what they are after. The
+// winners go to a world-builder (one model call) that turns them into the story's bible: a
+// world, its rules, a cast and an objective the reader can see. The questions are fixed and
+// written here, so opening a founding vote costs nothing.
+
+export const QUESTIONS = [
+  { id: 'era', title: 'The age', prompt: 'When does it happen?', options: [
+    { label: 'An age of myth', detail: 'Bronze blades, city-states, the map still has edges.' },
+    { label: 'The age of sail', detail: 'Tall ships, black powder, empires and smugglers.' },
+    { label: 'The age of steam', detail: 'Rail, telegraph, soot and brass, around 1890.' },
+    { label: 'A few decades from now', detail: 'Our world, bent: drones, networks, rising seas.' },
+    { label: 'The far future', detail: 'Centuries on, among other worlds.' },
+  ] },
+  { id: 'place', title: 'The place', prompt: 'Where are we?', options: [
+    { label: 'Open sea and islands', detail: 'Harbours, reefs, weather and distance.' },
+    { label: 'One vast city', detail: 'Layers, districts, crowds, secrets behind doors.' },
+    { label: 'A wild frontier', detail: 'Mountains, forest or desert; help is days away.' },
+    { label: 'Underground or enclosed', detail: 'Mines, vaults, a ship, a station: no easy way out.' },
+  ] },
+  { id: 'physics', title: 'The physics', prompt: 'How hard are the rules of the world?', options: [
+    { label: 'Hard and real', detail: 'Falls break bones. Supplies run out. Cleverness beats luck.' },
+    { label: 'Pulp adventure', detail: 'Heroes survive what they should not, with style.' },
+    { label: 'Strange', detail: 'One law of nature is different here, and everyone lives with it.' },
+  ] },
+  { id: 'magic', title: 'Magic', prompt: 'Is there magic?', options: [
+    { label: 'None at all', detail: 'Everything has an explanation, even if nobody knows it yet.' },
+    { label: 'Rare and costly', detail: 'It exists, few can touch it, and it always takes something.' },
+    { label: 'An everyday craft', detail: 'Magic is a trade, with guilds, prices and rules.' },
+    { label: 'Old powers stir', detail: 'Gods or things like them are real and have plans.' },
+  ] },
+  { id: 'tone', title: 'The tone', prompt: 'How should it feel?', options: [
+    { label: 'Swashbuckling fun', detail: 'Quick wits, narrow escapes, banter.' },
+    { label: 'Tense and dark', detail: 'Hard choices, real losses, no one is safe.' },
+    { label: 'Wonder and discovery', detail: 'Awe first; danger comes with the territory.' },
+    { label: 'Wry and cunning', detail: 'Schemes, cons and double-crosses.' },
+  ] },
+  { id: 'heroes', title: 'The company', prompt: 'Who do we follow?', options: [
+    { label: 'Two unlikely partners', detail: 'They need each other and disagree about almost everything.' },
+    { label: 'A crew of three misfits', detail: 'Each good at one thing, each hiding one thing.' },
+    { label: 'A mentor and an apprentice', detail: 'One knows the world, the other will change it.' },
+    { label: 'An outsider and a creature', detail: 'One person, one animal or machine, one bond.' },
+  ] },
+  { id: 'lead', title: 'The lead', prompt: 'What kind of person leads?', options: [
+    { label: 'A thief with a conscience', detail: 'Fast hands, faster mouth, a line they will not cross.' },
+    { label: 'A scholar out of their depth', detail: 'Knows everything about the past, little about fights.' },
+    { label: 'A soldier who walked away', detail: 'Capable, tired, owed a debt by dangerous people.' },
+    { label: 'A healer who breaks rules', detail: 'Will help anyone, which makes enemies.' },
+    { label: 'A young nobody', detail: 'No name, no training, nothing to lose.' },
+  ] },
+  { id: 'objective', title: 'The objective', prompt: 'What are they after?', options: [
+    { label: 'Find what was lost', detail: 'A place, a thing or a person the world has given up on.' },
+    { label: 'Get home', detail: 'A long road back, and home may have changed.' },
+    { label: 'Bring down a tyrant', detail: 'Someone powerful must fall, and they know it.' },
+    { label: 'Solve the mystery', detail: 'Something impossible happened. Find out how, and who.' },
+    { label: 'Pull off the impossible job', detail: 'One prize, one plan, everything that can go wrong.' },
+  ] },
+  { id: 'against', title: 'The opposition', prompt: 'What stands in the way?', options: [
+    { label: 'A ruthless institution', detail: 'A crown, church, guild or company with long arms.' },
+    { label: 'A brilliant rival', detail: 'After the same thing, one step ahead.' },
+    { label: 'The world itself', detail: 'Weather, distance, hunger, a thing that hunts.' },
+    { label: 'A traitor close by', detail: 'Someone in the company is not what they seem.' },
+  ] },
+];
+
+const text = (value, max) => String(value ?? '').replace(/\s+/g, ' ').trim().slice(0, max);
+
+// choices: [{ title, prompt, label, detail }] in question order.
+export function builderPrompt(choices, note = '') {
+  const system = [
+    'You are the world-builder of a community-voted adventure comic. Readers have voted on what kind of story they want. Turn their choices into a story bible that a narrator and a painter will work from for many chapters.',
+    'Honour every choice exactly: none may be dropped, softened or contradicted. Make the choices work together into one specific, original setting with its own names. Do not reuse existing franchises, characters or places.',
+    'The objective is the heart of it: one concrete goal a reader can repeat in a sentence and can tell whether the heroes are closer to or further from. Suitable for a general audience (adventure peril is fine, nothing graphic).',
+    'Reply with one JSON object only, no markdown, in this shape:',
+    '{',
+    '  "title": "the story\'s title, at most 5 words",',
+    '  "tagline": "one sentence that sells it, at most 22 words",',
+    '  "objective": "what the heroes are trying to do, one sentence of at most 28 words, starting with a verb",',
+    '  "stakes": "what happens if they fail, one sentence of at most 24 words",',
+    '  "look": "the art style for the painter: line, colour palette, lighting, mood, at most 45 words; a comic style that suits the age and tone",',
+    '  "world": [ 3 to 5 sentences; the first describes the setting as a painter would see it, the others what a narrator must know: who holds power, how people live, what is dangerous ],',
+    '  "rules": [ 4 to 6 short rules of this world that every chapter must obey: the technology of the age, how hard the physics are, exactly what magic can and cannot do and what it costs (or that there is none), what cannot be done ],',
+    '  "cast": [ the heroes, as many as the readers chose (2 or 3): { "name": "full name", "role": "lead" or "companion", "look": "what the painter needs: age, build, skin, hair, clothes, one unmistakable item, at most 45 words", "nature": "who they are and what they want, at most 30 words" } ],',
+    '  "opposition": "who or what stands in the way, one sentence",',
+    '  "opening": "the situation the first chapter opens on, 2 or 3 sentences, already in motion, with the objective in sight"',
+    '}',
+    'A creature or machine companion is a cast member too, with a look the painter can repeat. Give every cast member a distinct silhouette and colour so they can be told apart at a glance.',
+  ].join('\n');
+  const user = [
+    'THE READERS CHOSE:',
+    ...choices.map(choice => `- ${choice.title} (${choice.prompt}) ${choice.label}. ${choice.detail}`),
+    note ? `\nTHE DIRECTOR ADDS (work it in, never mention it):\n${note}` : '',
+    '\nWrite the story bible.',
+  ].filter(Boolean).join('\n');
+  return { system, user };
+}
+
+// Returns a cleaned bible or throws with a message the world-builder can act on.
+export function validateBible(raw) {
+  const problems = [];
+  const lines = (value, max, size) => (Array.isArray(value) ? value : []).map(line => text(line, size)).filter(Boolean).slice(0, max);
+  const bible = {
+    title: text(raw?.title, 60), tagline: text(raw?.tagline, 200), objective: text(raw?.objective, 240), stakes: text(raw?.stakes, 220),
+    look: text(raw?.look, 400), world: lines(raw?.world, 5, 400), rules: lines(raw?.rules, 6, 240),
+    opposition: text(raw?.opposition, 300), opening: text(raw?.opening, 700), cast: [],
+  };
+  for (const key of ['title', 'tagline', 'objective', 'look', 'opening']) if (!bible[key]) problems.push(`"${key}" is missing`);
+  if (bible.world.length < 2) problems.push('"world" needs at least 3 sentences');
+  if (bible.rules.length < 3) problems.push('"rules" needs at least 4 rules');
+  const names = new Set();
+  for (const member of (Array.isArray(raw?.cast) ? raw.cast : []).slice(0, 4)) {
+    const name = text(member?.name, 50), look = text(member?.look, 400);
+    const first = name.split(' ')[0].toLowerCase();
+    if (!name || look.length < 20 || names.has(first)) continue;
+    names.add(first);
+    bible.cast.push({ name, role: member?.role === 'companion' ? 'companion' : 'lead', look, nature: text(member?.nature, 260) });
+  }
+  if (bible.cast.length < 2) problems.push('"cast" needs at least 2 members with different first names, each with a "look"');
+  if (problems.length) throw new Error(`bible rejected: ${problems.join('; ')}`);
+  return bible;
+}

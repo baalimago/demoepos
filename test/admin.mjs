@@ -155,6 +155,73 @@ try {
   assert.equal((await call('/api/admin/dials', { budgetUsd: 50 })).status, 200);
   assert.equal((await call('/api/admin/resume', {})).status, 200);
   assert.equal((await call('/api/admin/state')).body.story.status, 'running');
+  // Reset with a founding vote: the old story goes to the archive and stays readable, readers
+  // vote on what the new one will be, the director closes the vote, and the world is built.
+  await until(s => !s.jobRunning, 'idle before the reset');
+  const oldTitle = (await story()).story.title, oldChapters = (await story()).chapters.length;
+  const pollBefore = (await call('/api/admin/state')).body.story.pollMinutes;
+  assert.equal((await call('/api/admin/restart', { mode: 'genesis', minutes: 0 })).status, 400);
+  assert.equal((await call('/api/admin/restart', { mode: 'genesis', minutes: 77 })).status, 200);
+  state = (await call('/api/admin/state')).body;
+  assert.equal(state.story.status, 'genesis');
+  assert.equal(state.genesis.questions.length, 9);
+  assert.equal(state.genesis.minutes, 77);
+  assert.equal(state.story.pollMinutes, pollBefore); // the dials carry over
+  assert.equal(state.archive.length, 1);
+  assert.equal(state.archive[0].title, oldTitle);
+  const shelf = await (await fetch(`${base}/api/archive`)).json();
+  const kept = await (await fetch(`${base}/api/archive/${shelf.stories[0].id}`)).json();
+  assert.equal(kept.chapters.length, oldChapters);
+  assert.equal(kept.story.status, 'archived');
+  assert.equal(kept.ballot, null);
+  assert.match(kept.chapters[0].panels[0].image.src, new RegExp(`^/media/${shelf.stories[0].id}/`));
+  assert.equal((await fetch(base + kept.chapters[0].panels[0].image.src)).status, 200);
+  assert.equal((await fetch(`${base}/api/archive/archive-00000000000000`)).status, 404);
+  assert.equal((await fetch(`${base}/archive/${shelf.stories[0].id}`)).status, 200);
+  // The reader page shows the ballot; a reader answers two questions and changes one answer.
+  let page = await story();
+  assert.equal(page.genesis.questions[0].id, 'era');
+  assert.equal(page.chapters.length, 0);
+  assert.match(await (await fetch(`${base}/`)).text(), /<title>Vote on the next story · Demoepos<\/title>/);
+  const ballot = async (body, readerCookie) => {
+    const response = await fetch(`${base}/api/vote`, { method: 'POST', headers: { 'content-type': 'application/json', ...(readerCookie ? { cookie: readerCookie } : {}) }, body: JSON.stringify(body) });
+    return { status: response.status, body: await response.json(), cookie: (response.headers.get('set-cookie') || '').split(';')[0] };
+  };
+  const one = await ballot({ genesis: 'era', option: 2, label: 'The age of steam' });
+  assert.equal(one.status, 200);
+  assert.equal(one.body.genesis.questions[0].myVote, 2);
+  assert.equal((await ballot({ genesis: 'magic', option: 0 }, one.cookie)).status, 200);
+  assert.equal((await ballot({ genesis: 'magic', option: 1 }, one.cookie)).body.genesis.questions[3].options[1].votes, 1);
+  assert.equal((await ballot({ genesis: 'era', option: 2, label: 'Something else' }, one.cookie)).status, 409);
+  assert.equal((await ballot({ genesis: 'nope', option: 0 }, one.cookie)).status, 400);
+  assert.equal((await ballot({ genesis: 'era', option: 9 }, one.cookie)).status, 400);
+  assert.equal((await ballot({ chapter: 1, option: 0 }, one.cookie)).status, 409); // no chapter poll during the founding vote
+  // The clock has not run out, so a tick changes nothing; the director closes the vote.
+  await fetch(`${base}/api/tick`, { method: 'POST' });
+  assert.equal((await call('/api/admin/state')).body.genesis.closed, false);
+  const chatsBefore = stub.calls.length;
+  assert.equal((await call('/api/admin/genesis/close', {})).status, 200);
+  state = await until(s => s.story.status === 'running' && currentOf(s)?.state === 'open', 'the founded story');
+  assert.equal(state.story.title, 'The Brass Meridian');
+  assert.equal(state.story.objective, 'Steal back the Meridian Clock before the Guild winds the city to a stop.');
+  assert.equal(state.story.premise.find(item => item.title === 'The age').label, 'The age of steam');
+  assert.equal(state.story.premise.find(item => item.title === 'Magic').label, 'Rare and costly');
+  assert.equal(state.story.premise.find(item => item.title === 'The tone').by, 'chance'); // nobody answered it
+  const made = stub.calls.slice(chatsBefore);
+  const builder = made.find(call => /world-builder/.test(call.body.messages?.[0]?.content || ''));
+  assert.match(builder.body.messages[1].content, /The age \(When does it happen\?\) The age of steam\./);
+  const narrator = made.find(call => /narrator of a community-voted/.test(call.body.messages?.[0]?.content || ''));
+  assert.match(narrator.body.messages[1].content, /THE HEROES' OBJECTIVE: Steal back the Meridian Clock/);
+  assert.match(narrator.body.messages[1].content, /RULES OF THIS WORLD[^]*Magic is rare and always costs the user a memory\./);
+  assert.match(made.find(call => /Character model sheet/.test(call.body.prompt || '')).body.prompt, /clockwork heron/);
+  page = await story();
+  assert.equal(page.genesis, null);
+  assert.equal(page.story.objective, state.story.objective);
+  assert.equal(page.story.premise.length, 9);
+  assert.equal((await ballot({ genesis: 'era', option: 0 }, one.cookie)).status, 409); // the founding vote is over
+  assert.ok(state.costs.recent.some(entry => entry.step === 'genesis' && entry.costUsd === 0.02));
+  assert.ok(!JSON.stringify(page).includes('"look"')); // the painter's notes stay behind
+
   // A stranger's wrong keys lock out the stranger, not the director.
   for (let i = 0; i < 12; i += 1) await call('/api/admin/login', { key: 'x' }, { 'x-forwarded-for': '203.0.113.9' });
   assert.equal((await call('/api/admin/login', { key: KEY }, { 'x-forwarded-for': '203.0.113.9' })).status, 429);

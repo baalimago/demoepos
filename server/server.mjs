@@ -6,7 +6,7 @@ import { tick, lastTick, nudge } from './tick.mjs';
 import { randomBytes } from 'node:crypto';
 import * as engine from './engine.mjs';
 import { sessionOf, signIn, signOut } from './auth.mjs';
-const { engineStatus, publicView, shareView, vote } = engine;
+const { archiveView, engineStatus, genesisVote, listArchive, publicView, shareView, vote } = engine;
 import { storyDir } from './store.mjs';
 import { activeJobs, getJob, recentJobs } from './jobs.mjs';
 
@@ -44,6 +44,9 @@ export function shareTags(share, origin, n) {
     title = `${share.story.title}, chapter ${share.chapter.n}: ${share.chapter.title}`;
     description = clip(share.chapter.opening || share.story.tagline, 200);
     path = `/chapter/${share.chapter.n}`; type = 'article';
+  } else if (share?.founding) {
+    title = 'Vote on the next story · Demoepos';
+    description = 'A new comic is about to begin and it does not exist yet. Vote on its age, its world, its magic, its heroes and what they are after.';
   } else if (share) {
     title = `${share.story.title} · Demoepos`;
     const now = share.newest ? (share.newest.open ? ` Chapter ${share.newest.n} is out: vote on what happens next.` : ` ${share.newest.n} chapter${share.newest.n === 1 ? '' : 's'} so far.`) : '';
@@ -79,12 +82,12 @@ export function shareTags(share, origin, n) {
   return tags.join('\n');
 }
 
-function servePage(req, res, n) {
+function servePage(req, res, n, plain = false) {
   const html = readFileSync(join(config.publicDir, 'index.html'), 'utf8');
   const host = String(req.headers.host || 'localhost').replace(/[^a-zA-Z0-9.:\-\[\]]/g, '');
   const origin = config.publicUrl || `${/^(localhost|127\.|\[::1\])/.test(host) ? 'http' : 'https'}://${host}`;
   let share = null;
-  try { share = shareView(n); } catch (error) { console.error('share tags failed', error); }
+  try { share = plain ? null : shareView(n); } catch (error) { console.error('share tags failed', error); }
   const page = html.replace(/<!-- share:start -->[\s\S]*<!-- share:end -->/, () => shareTags(share, origin, n));
   res.writeHead(200, { 'content-type': TYPES['.html'], 'cache-control': 'no-cache' });
   res.end(page);
@@ -183,7 +186,8 @@ async function admin(req, res, pathname) {
     case 'option': engine.editOption(body.index, body); break;
     case 'pause': engine.setPaused(true); break;
     case 'resume': engine.setPaused(false); nudge(true); break;
-    case 'restart': engine.restartStory(); nudge(true); break;
+    case 'restart': engine.restartStory(body); nudge(true); break;
+    case 'genesis/close': job = engine.closeGenesisNow(); break;
     default: return send(res, 404, { error: 'Not found' });
   }
   console.log(`admin ${name}: ${action}`);
@@ -210,14 +214,20 @@ export function createServer() {
         if (req.method !== 'POST') return send(res, 405, { error: 'POST only' }, { allow: 'POST' });
         const body = await readBody(req);
         const reader = readerOf(req, res, true);
-        vote(reader, body.chapter, body.option, body.label);
+        if (body.genesis !== undefined) genesisVote(reader, body.genesis, body.option, body.label);
+        else vote(reader, body.chapter, body.option, body.label);
         return send(res, 200, publicView(reader));
       }
+      if (pathname === '/api/archive' && req.method === 'GET') return send(res, 200, { stories: listArchive() });
+      const old = pathname.match(/^\/api\/archive\/(archive-[0-9]{14})$/);
+      if (old && req.method === 'GET') return (found => found ? send(res, 200, found) : send(res, 404, { error: 'Unknown story' }))(archiveView(old[1]));
       const mediaFile = pathname.match(/^\/media\/([a-z0-9-]{1,40})\/([a-z0-9-]{1,60}\.(?:png|jpg|webp))$/);
       if (mediaFile && req.method === 'GET') return serveMedia(res, mediaFile[1], mediaFile[2]);
       if (pathname.startsWith('/api/admin/')) return await admin(req, res, pathname);
       if (pathname === '/admin') return serveStatic(res, '/admin.html');
       const chapterPage = pathname.match(/^\/chapter\/([1-9][0-9]{0,4})\/?$/);
+      const archivePage = /^\/archive\/archive-[0-9]{14}\/?$/.test(pathname);
+      if (archivePage && req.method === 'GET') return servePage(req, res, null, true);
       if ((pathname === '/' || pathname === '/index.html' || chapterPage) && (req.method === 'GET' || req.method === 'HEAD')) return servePage(req, res, chapterPage ? Number(chapterPage[1]) : null);
       if (pathname === '/api/jobs' && req.method === 'GET') return send(res, 200, { jobs: recentJobs() });
       const job = pathname.match(/^\/api\/jobs\/([0-9]{8}-[0-9a-f]{8})$/);

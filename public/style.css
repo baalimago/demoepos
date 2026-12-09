@@ -111,6 +111,32 @@ h1 { margin: 0; font-family: var(--display); font-weight: 400; text-transform: u
 .engine dl { margin: 10px 0 0; display: grid; gap: 6px; min-width: min(360px, 80vw); }
 .engine dl div { display: flex; justify-content: space-between; gap: 16px; border-bottom: 1px dashed #2d4963; padding-bottom: 4px; }
 .engine dt { font-weight: 600; } .engine dd { margin: 0; text-align: right; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+/* The story's goal and what the founding vote decided, under the title. */
+.goal { margin: 14px 0 0; max-width: 62ch; padding: 10px 14px; border-left: 5px solid var(--lamp); background: rgba(255, 200, 87, .08); font-size: 16.5px; line-height: 1.4; }
+.goal b { display: block; font-size: 11px; letter-spacing: .14em; text-transform: uppercase; color: var(--lamp); }
+.premise { display: flex; flex-wrap: wrap; gap: 6px 8px; margin: 12px 0 0; padding: 0; list-style: none; }
+.premise li { padding: 4px 10px; border: 1px solid #3b526a; border-radius: 999px; font-size: 13px; }
+.premise small { color: var(--muted); letter-spacing: .08em; text-transform: uppercase; font-size: 10.5px; margin-right: 6px; }
+.from-archive { margin: 14px 0 0; } .from-archive a, .shelf a { color: var(--lamp); }
+a.jump { display: inline-block; color: inherit; font-weight: 800; }
+
+.founding { margin-top: 8px; }
+.hint.lead { margin: 0 0 18px; font-size: 16px; color: var(--ink); max-width: 70ch; }
+.questions { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 330px), 1fr)); gap: 18px; }
+.question { padding: 14px; background: #fffaf0; border: 3px solid var(--ink); }
+.question h3 { margin: 0 0 12px; font-size: 19px; line-height: 1.2; }
+.question h3 small { display: block; font-size: 11px; letter-spacing: .14em; text-transform: uppercase; color: var(--accent); margin-bottom: 2px; }
+.option.slim { grid-template-columns: 1fr auto; min-height: 0; padding: 9px 12px; }
+.option.slim .label { grid-column: 1; font-size: 16px; } .option.slim .detail { grid-column: 1; }
+.option.slim .count { grid-column: 2; font-size: 13.5px; }
+.option.won { border-color: var(--accent); background: #fff3cf; box-shadow: 4px 4px 0 var(--accent); }
+.option:disabled { cursor: default; opacity: 1; color: var(--ink); }
+.questions .options { gap: 8px; }
+
+.shelf { max-width: 980px; margin: 48px auto 0; padding: 0 clamp(12px, 3vw, 24px); font-size: 14.5px; color: var(--muted); }
+.shelf h2 { margin: 0 0 8px; font-size: 12px; letter-spacing: .14em; text-transform: uppercase; color: var(--muted); }
+.shelf ul { margin: 0; padding: 0; list-style: none; display: grid; gap: 4px; }
+
 .ok { color: #6fdc8c; } .warn { color: #ffb454; } .bad { color: #ff7b72; }
 .powered { display: inline-flex; align-items: baseline; gap: 6px; padding: 8px 14px; border: 1px solid #3b526a; border-radius: 999px; color: var(--paper); text-decoration: none; font-size: 13px; }
 .powered span { color: var(--muted); letter-spacing: .08em; text-transform: uppercase; font-size: 11px; }

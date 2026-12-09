@@ -26,6 +26,13 @@ simpler prompt, then to the previous art marked "late"; a chapter that cannot be
 attempts pauses the story. Every step is saved, and a lease with a heartbeat lets a later tick pick
 up a job whose instance died.
 
+A new story can begin with a founding vote (`server/genesis.mjs`): readers answer nine questions
+(the age, the place, how hard the physics are, magic, tone, the company, the lead, the objective,
+the opposition), and one model call turns the winners into the story's bible: world, rules, cast
+and an objective that is shown to readers under the title and given to the narrator for every
+chapter. The director starts it from the desk ("Start a new story") and can close it early. The
+story it replaces moves to the archive and stays readable at `/archive/<id>`.
+
 After each picture is painted, a vision model looks at it once, for two things. It reports
 where the faces and subjects are, and the page (`public/layout.js`) puts the caption in a corner
 and the speech bubbles inside the picture, in reading order (top-left to bottom-right), off every

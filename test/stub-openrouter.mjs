@@ -66,6 +66,21 @@ export function startStub({ fail = () => false, anatomy = () => false } = {}) {
           { name: 'junk', kind: 'face', box: ['a', 0, 1, 1] },
         ], people: [{ name: 'Mara Venn', arms: flawed ? 3 : 2, hands: 2, legs: 2, heads: 1 }], problems: [] }) } }], usage: { cost: 0.002 } });
       }
+      if (/You are the world-builder/.test(body.messages[0].content)) {
+        const bible = {
+          title: 'The Brass Meridian', tagline: 'A thief and a clockwork heron chase a stolen hour across a city of steam.',
+          objective: 'Steal back the Meridian Clock before the Guild winds the city to a stop.', stakes: 'The city freezes at midnight, for good.',
+          look: 'Ink and watercolour, brass and soot palette, gaslight.',
+          world: ['Orrery City rises in tiers of iron and glass under a permanent haze.', 'The Chronometers Guild sells time by the hour.', 'The undercity floods at every bell.'],
+          rules: ['Steam and clockwork only; no electricity.', 'Falls and burns are real.', 'Magic is rare and always costs the user a memory.', 'Nobody can stop the bells.'],
+          cast: [
+            { name: 'Ines Varga', role: 'lead', look: 'wiry woman in her thirties, olive skin, cropped silver hair, long plum coat, one brass glove', nature: 'A thief with a conscience who wants one last job.' },
+            { name: 'Pilot', role: 'companion', look: 'a clockwork heron of tarnished copper, as tall as a child, with one glass eye that glows amber', nature: 'Loyal, literal, afraid of rain.' },
+          ],
+          opposition: 'The Chronometers Guild and its Warden.', opening: 'Ines hangs from the Guild tower as the noon bell starts. Pilot has the wrong key.',
+        };
+        return reply(200, { id: 'gen-bible', model: body.model, choices: [{ message: { content: JSON.stringify(bible) } }], usage: { prompt_tokens: 900, completion_tokens: 600, total_tokens: 1500, cost: 0.02 } });
+      }
       const user = body.messages.at(-1).content;
       const n = Number(/Write chapter (\d+) of (\d+)/.exec(user)?.[1] || 1);
       const last = /final chapter/.test(body.messages[0].content);

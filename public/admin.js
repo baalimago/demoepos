@@ -113,15 +113,51 @@ function draw() {
     summary(story, current),
     h('div', { class: 'columns' },
       h('div', { class: 'col' }, stage(story, current), chapterList()),
-      h('div', { class: 'col side' }, direction(story), costs(story), engineRoom(story)),
+      h('div', { class: 'col side' }, bible(story), direction(story), costs(story), engineRoom(story)),
     ),
+  );
+}
+
+// The founding vote: every question with its counts, and the button that ends it.
+function genesisCard(story, genesis) {
+  const left = Math.max(0, Math.round((Date.parse(genesis.closesAt) - (Date.now() + skew)) / 60000));
+  return h('section', { class: 'card' },
+    h('h2', {}, genesis.closed ? 'The founding vote is closed' : 'Founding vote'),
+    h('p', { class: 'muted' }, genesis.closed
+      ? (S.jobRunning ? 'The world is being built from the winners; chapter 1 follows.' : story.status === 'paused' ? 'Building the world failed and the story is paused. Resume it in the engine room to try again.' : 'Waiting for the next tick to build the world.')
+      : `${genesis.voters} reader${genesis.voters === 1 ? ' has' : 's have'} voted. ${genesis.voters ? `It closes in about ${left} min` : 'With no votes it stays open'}${genesis.extended ? ` (extended ${genesis.extended} time${genesis.extended === 1 ? '' : 's'})` : ''}. Ties and unanswered questions are settled by chance.`),
+    story.error && h('p', { class: 'alert' }, story.error),
+    h('div', { class: 'founding-grid' }, genesis.questions.map(question => {
+      const best = Math.max(...question.options.map(option => option.votes));
+      return h('div', { class: 'founding-q' },
+        h('h3', {}, h('small', {}, question.title), question.prompt),
+        h('ul', {}, question.options.map((option, index) => h('li', { class: (genesis.closed ? question.winner === index : best > 0 && option.votes === best) ? 'lead' : '' },
+          h('span', {}, option.label), h('b', {}, genesis.closed && question.winner === index && question.by === 'chance' ? 'by chance' : String(option.votes))))));
+    })),
+    !genesis.closed && h('div', { class: 'row-actions' },
+      h('button', { class: 'primary', type: 'button', onclick: () => act('genesis/close', {}, 'Vote closed. The world is being built.') }, 'Close the vote and build the world now')),
+    !genesis.closed && h('p', { class: 'muted' }, 'Anything you write under "Standing direction" before it closes goes to the world-builder as your note.'),
+  );
+}
+
+// What the founding vote produced: the story's goal, rules and cast.
+function bible(story) {
+  if (!story.objective && !story.rules?.length) return null;
+  return h('section', { class: 'card' },
+    h('h2', {}, 'The story'),
+    story.objective && h('p', {}, h('b', {}, 'Objective: '), story.objective),
+    story.stakes && h('p', {}, h('b', {}, 'If they fail: '), story.stakes),
+    story.opposition && h('p', {}, h('b', {}, 'In their way: '), story.opposition),
+    story.rules?.length ? h('details', {}, h('summary', {}, `Rules of the world (${story.rules.length})`), h('ul', { class: 'looks' }, story.rules.map(rule => h('li', {}, rule)))) : null,
+    story.cast?.length ? h('details', {}, h('summary', {}, `Cast (${story.cast.length})`), h('ul', { class: 'looks' }, story.cast.map(member => h('li', {}, h('b', {}, `${member.name}: `), `${member.nature} ${member.look}`)))) : null,
+    story.premise?.length ? h('details', {}, h('summary', {}, 'What the readers chose'), h('ul', { class: 'looks' }, story.premise.map(item => h('li', {}, h('b', {}, `${item.title}: `), item.label, item.by === 'chance' ? ' (by chance)' : '')))) : null,
   );
 }
 
 function summary(story, current) {
   const state = story.status === 'running' && current
     ? { open: 'Poll open', generating: 'Generating', review: 'Draft waiting for you', closed: 'Closed' }[current.state]
-    : { setup: 'Setting up', paused: 'Paused', ended: 'Ended', running: 'Running' }[story.status];
+    : { genesis: S.genesis?.closed ? 'Building the world' : 'Founding vote', setup: 'Setting up', paused: 'Paused', ended: 'Ended', running: 'Running' }[story.status];
   const tone = story.status === 'paused' ? 'bad' : current?.state === 'review' ? 'warn' : 'ok';
   return h('section', { class: 'summary' },
     h('div', {}, h('p', { class: 'kicker' }, 'Now directing'), h('h1', {}, story.title)),
@@ -138,6 +174,7 @@ function summary(story, current) {
 // ---- the stage: whatever the current chapter needs from the director ----------------------
 
 function stage(story, current) {
+  if (S.genesis && !story.current && (story.status === 'genesis' || story.resumeTo === 'genesis')) return genesisCard(story, S.genesis);
   if (story.status === 'setup') return h('section', { class: 'card' }, h('h2', {}, 'Setting up'), h('p', {}, 'Painting the character model sheet and writing chapter 1.'));
   if (!current) return null;
   if (current.state === 'open') return pollCard(story, current);
@@ -330,21 +367,30 @@ function costs(story) {
 
 function engineRoom(story) {
   const paused = story.status === 'paused';
+  const mode = h('select', { 'aria-label': 'How the new story starts', onchange: mark }, h('option', { value: 'genesis' }, 'A founding vote by the readers'), h('option', { value: 'seed' }, 'The built-in story, The Salt Lantern'));
+  const minutes = h('input', { type: 'number', min: 1, max: 10080, step: 1, value: Math.max(60, story.pollMinutes), 'aria-label': 'Founding vote length in minutes', oninput: mark });
   const restart = h('button', { class: confirmRestart ? 'danger' : '', type: 'button', onclick: () => {
-    if (!confirmRestart) { confirmRestart = true; draw(); setTimeout(() => { if (confirmRestart) { confirmRestart = false; draw(); } }, 6000); return; }
+    if (!confirmRestart) { confirmRestart = { mode: mode.value, minutes: Number(minutes.value) }; draw(); setTimeout(() => { if (confirmRestart) { confirmRestart = false; draw(); } }, 6000); return; }
+    const chosen = confirmRestart;
     confirmRestart = false;
-    act('restart', {}, 'Story archived. A new one starts now.');
-  } }, confirmRestart ? 'Click again to archive this story and start over' : 'Restart the story');
+    act('restart', chosen, chosen.mode === 'seed' ? 'Story archived. The Salt Lantern starts again.' : 'Story archived. The founding vote is open.');
+  } }, confirmRestart ? 'Click again to archive this story and start the new one' : 'Reset: archive this story and start a new one');
+  const reset = h('div', { class: 'reset' },
+    h('h3', {}, 'Start a new story'),
+    field('It starts with', mode),
+    field('Founding vote length in minutes', minutes, 'With no votes the vote stays open. You can close it from here at any time.'),
+    restart,
+    S.archive?.length ? h('p', { class: 'muted' }, 'Archive: ', S.archive.flatMap((old, index) => [index ? ', ' : '', h('a', { href: `/archive/${old.id}`, target: '_blank' }, `${old.title} (${old.chapters})`)])) : null);
   return h('section', { class: 'card' },
     h('h2', {}, 'Engine room'),
     h('div', { class: 'row-actions' },
       story.status !== 'ended' && h('button', { type: 'button', onclick: () => act(paused ? 'resume' : 'pause', {}, paused ? 'Resumed.' : 'Paused. Polls stay open but nothing is generated.') }, paused ? 'Resume the story' : 'Pause the story'),
-      restart,
       h('button', { type: 'button', onclick: () => act('relayout', {}, 'Checking the newest chapter\'s pictures again: faces for the bubbles, and anatomy.') }, 'Check the art again')),
     (() => {
       const newest = S.chapters.at(-1);
       return newest?.looks?.length ? h('ul', { class: 'looks' }, newest.looks.map((look, index) => h('li', {}, h('b', {}, `Panel ${index + 1}: `), lookNote(look)))) : null;
     })(),
+    reset,
     h('dl', { class: 'facts-list' },
       h('div', {}, h('dt', {}, 'Narrator'), h('dd', {}, S.models.text)),
       h('div', {}, h('dt', {}, 'Painter'), h('dd', {}, S.models.image)),

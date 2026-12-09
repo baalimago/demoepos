@@ -19,9 +19,12 @@ let busy = false;
 
 const OUTCOME = d20 => d20 === 1 ? 'Disaster' : d20 <= 7 ? 'Failure' : d20 <= 14 ? 'Success, at a cost' : d20 <= 19 ? 'Clean success' : 'Triumph';
 
+// /archive/<id> shows a story that was reset: read-only, no ballot.
+const archive = /^\/archive\/(archive-\d{14})\/?$/.exec(location.pathname)?.[1] || null;
+
 async function load() {
   try {
-    const response = await fetch('/api/story', { cache: 'no-store' });
+    const response = await fetch(archive ? `/api/archive/${archive}` : '/api/story', { cache: 'no-store' });
     apply(await response.json());
   } catch { /* keep what is on screen; the next poll tries again */ }
 }
@@ -36,13 +39,18 @@ function apply(next) {
 }
 
 function render() {
-  const { story, chapters, ballot, generating } = view;
+  const { story, chapters, ballot, generating, genesis } = view;
   if (story) {
     const titled = chapters.find(item => item.n === shown);
     document.title = titled && location.pathname !== '/' ? `${story.title}, chapter ${titled.n}: ${titled.title}` : `${story.title} · Demoepos`;
     $('title').textContent = story.title;
     $('tagline').textContent = story.tagline;
-    $('issue').textContent = chapters.length
+    $('goal').hidden = !story.objective;
+    if (story.objective) $('goal').replaceChildren(el('b', '', 'The goal'), el('span', '', story.objective));
+    $('premise').hidden = !story.premise?.length || chapters.length > 1 && shown > 1;
+    if (story.premise?.length) $('premise').replaceChildren(...story.premise.map(item => { const li = el('li'); li.append(el('small', '', item.title), el('span', '', item.label)); return li; }));
+    $('from-archive').hidden = !archive;
+    $('issue').textContent = genesis ? 'A new story is being founded' : archive ? `From the archive · ${chapters.length} chapter${chapters.length === 1 ? '' : 's'}` : chapters.length
       ? `Chapter ${chapters.length}${story.totalChapters ? ` of ${story.totalChapters}` : ''}${story.status === 'ended' ? ' · complete' : ''}`
       : 'Issue #1 is on the press';
   }
@@ -77,14 +85,18 @@ function render() {
   }
 
   const newest = shown === chapters.length;
+  const founding = $('genesis');
+  founding.hidden = !genesis;
+  if (genesis) drawGenesis(founding, genesis);
   const press = $('press');
   press.hidden = !(generating && newest);
-  $('press-text').textContent = chapters.length
+  $('press-text').textContent = genesis ? 'The votes are counted. The world is being built from them; then chapter one is written and painted. It takes a few minutes.' : chapters.length
     ? 'The votes are in. The next chapter is being written and painted, usually within a few minutes.'
     : 'The first chapter is being written and painted. It usually takes a few minutes.';
 
   const box = $('ballot');
-  if (ballot && newest) { box.hidden = false; drawBallot(box, ballot); }
+  if (archive && newest) { box.hidden = false; const back = el('a', 'jump', 'This story is in the archive. Go to the one running now'); back.href = '/'; box.replaceChildren(back); }
+  else if (ballot && newest) { box.hidden = false; drawBallot(box, ballot); }
   else if (story?.status === 'ended' && newest) { box.hidden = false; box.replaceChildren(el('h2', 'end', 'The End'), el('p', 'hint', 'Thank you for steering.')); }
   else if (story?.status === 'paused' && newest) { box.hidden = false; box.replaceChildren(el('p', 'hint', 'The story is paused while the engine is looked at.')); }
   else if (!newest && chapters.length) {
@@ -99,7 +111,7 @@ function render() {
 function go(n, push = true) {
   shown = n;
   follow = n === view.chapters.length;
-  if (push && linked() !== n) history.pushState(null, '', `/chapter/${n}`);
+  if (push && !archive && linked() !== n) history.pushState(null, '', `/chapter/${n}`);
   render();
   $('chapter').scrollIntoView({ behavior: 'smooth', block: 'start' });
 }
@@ -289,7 +301,7 @@ function remaining(closesAt) {
   const h = Math.floor(s / 3600), m = Math.floor((s % 3600) / 60), sec = s % 60;
   return h ? `${h} h ${String(m).padStart(2, '0')} min` : `${m}:${String(sec).padStart(2, '0')}`;
 }
-const timerText = closesAt => { const left = remaining(closesAt); return left ? `Poll closes in ${left}` : 'Counting the votes'; };
+const timerText = (closesAt, what = 'Poll') => { const left = remaining(closesAt); return left ? `${what} closes in ${left}` : 'Counting the votes'; };
 
 function drawBallot(box, ballot) {
   const voted = ballot.myVote != null;
@@ -326,17 +338,83 @@ function drawBallot(box, ballot) {
   box.replaceChildren(head, list, hint);
 }
 
-async function castVote(chapter, option, label) {
+async function castVote(chapter, option, label, genesis) {
   if (busy) return;
   busy = true;
   try {
     const response = await fetch('/api/vote', {
-      method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ chapter, option, label }),
+      method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(genesis ? { genesis, option, label } : { chapter, option, label }),
     });
     if (response.ok) apply(await response.json()); else await load();
   } catch { /* the next poll shows the truth */ }
   busy = false;
   render();
+}
+
+// ---- the founding vote -------------------------------------------------------------------
+// Before a story exists, readers vote on what it will be. One card per question; an answer
+// can be changed until the vote closes.
+function drawGenesis(box, genesis) {
+  const head = el('div', 'ballot-head');
+  head.append(el('h2', '', genesis.closed ? 'The readers have spoken' : 'Found the next story'));
+  if (!genesis.closed) {
+    const timer = el('p', 'timer');
+    timer.id = 'timer';
+    timer.dataset.closes = genesis.closesAt;
+    timer.dataset.what = 'Vote';
+    timer.textContent = timerText(genesis.closesAt, 'Vote');
+    head.append(timer);
+  }
+  const answered = genesis.questions.filter(question => question.myVote != null).length;
+  const intro = el('p', 'hint lead', genesis.closed
+    ? 'These choices are now the law of the new story: its age, its world, its heroes and what they are after.'
+    : `The next story does not exist yet. Answer as many of the ${genesis.questions.length} questions as you like; the winners decide its age, its world, its rules, its heroes and their goal.${answered ? ` You have answered ${answered} of ${genesis.questions.length}.` : ''}`);
+  const cards = el('div', 'questions');
+  for (const question of genesis.questions) {
+    const card = el('section', 'question');
+    const title = el('h3');
+    title.append(el('small', '', question.title), el('span', '', question.prompt));
+    card.append(title);
+    const voted = question.myVote != null || genesis.closed;
+    const list = el('div', 'options');
+    question.options.forEach((option, index) => {
+      const won = genesis.closed && question.winner === index;
+      const button = el('button', `option slim${question.myVote === index ? ' mine' : ''}${won ? ' won' : ''}`);
+      button.type = 'button';
+      button.disabled = busy || genesis.closed;
+      button.setAttribute('aria-pressed', String(question.myVote === index));
+      const share = question.total ? Math.round((option.votes / question.total) * 100) : 0;
+      button.append(el('span', 'label', option.label), el('span', 'detail', option.detail));
+      if (voted) {
+        const bar = el('span', 'bar');
+        bar.style.setProperty('--share', `${share}%`);
+        button.append(bar, el('span', 'count', won && question.by === 'chance' ? 'chosen by chance' : `${share}% · ${option.votes}`));
+      }
+      button.onclick = () => castVote(null, index, option.label, question.id);
+      list.append(button);
+    });
+    card.append(list);
+    cards.append(card);
+  }
+  const foot = el('p', 'hint', genesis.closed ? '' : genesis.extended && !genesis.voters
+    ? 'No votes yet, so the vote stays open. The story is built as soon as someone has voted and the timer runs out.'
+    : 'Ties, and questions nobody answers, are settled by chance. When the timer runs out the world is built and chapter one follows.');
+  box.replaceChildren(head, intro, cards, foot);
+}
+
+// Stories that were reset stay readable; list them under the page.
+async function loadShelf() {
+  try {
+    const { stories } = await (await fetch('/api/archive', { cache: 'no-store' })).json();
+    const shown = stories.filter(story => story.id !== archive);
+    $('shelf').hidden = !shown.length;
+    $('shelf-list').replaceChildren(...shown.map(story => {
+      const li = el('li'), link = el('a', '', story.title);
+      link.href = `/archive/${story.id}`;
+      li.append(link, el('span', '', ` · ${story.chapters} chapter${story.chapters === 1 ? '' : 's'}${story.archivedAt ? ` · archived ${new Date(story.archivedAt).toLocaleDateString()}` : ''}`));
+      return li;
+    }));
+  } catch { /* the shelf is optional */ }
 }
 
 // ---- engine room -------------------------------------------------------------------------
@@ -379,7 +457,7 @@ document.addEventListener('keydown', event => {
 
 setInterval(() => {
   const timer = $('timer');
-  if (timer) timer.textContent = timerText(timer.dataset.closes);
+  if (timer) timer.textContent = timerText(timer.dataset.closes, timer.dataset.what);
 }, 1000);
 
 async function loop() {
@@ -388,5 +466,6 @@ async function loop() {
   setTimeout(loop, view?.generating || due ? 5000 : 15_000);
 }
 loop();
+loadShelf();
 refreshStatus();
 setInterval(refreshStatus, 30_000);

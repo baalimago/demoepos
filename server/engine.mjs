@@ -6,10 +6,11 @@
 // with its instance is picked up by a later tick where it stopped. A lease file with a
 // heartbeat tells a dead job from a slow one, and every save checks the lease is still ours.
 import { createHash, randomBytes } from 'node:crypto';
-import { existsSync, mkdirSync, readFileSync, renameSync, rmSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { config } from './config.mjs';
 import { seed } from './seed.mjs';
+import { QUESTIONS, builderPrompt, validateBible } from './genesis.mjs';
 import { startJob } from './jobs.mjs';
 import { chatJson, paint, setMeter } from './openrouter.mjs';
 import { makeCopy, makeVariants } from './images.mjs';
@@ -66,15 +67,25 @@ const isLast = (story, n) => Boolean(story.totalChapters) && n >= story.totalCha
 
 // ---- story -------------------------------------------------------------------------------
 
-function createStory() {
-  const story = {
-    id: seed.id, title: seed.title, tagline: seed.tagline, look: seed.look, world: seed.world, cast: seed.cast,
-    opening: seed.opening, totalChapters: seed.chapters || null, pollMinutes: config.pollMinutes,
-    seed: randomBytes(16).toString('hex'), status: 'setup', current: 0, sheet: null, setupAttempts: 0,
-    facts: [], spend: 0, error: null, createdAt: iso(),
+// mode 'seed': the built-in story, straight to chapter 1. mode 'genesis': a founding vote
+// first; the story's world, rules, cast and objective are built from what readers choose.
+function createStory(mode = 'seed', carry = {}) {
+  const dials = {
     // Director's dials (admin view): hold each chapter for approval, standing direction, a note for the next chapter only.
-    review: false, direction: '', nextNote: '', monthlyBudgetUsd: DEFAULT_BUDGET,
+    review: Boolean(carry.review), direction: '', nextNote: '', monthlyBudgetUsd: carry.monthlyBudgetUsd ?? DEFAULT_BUDGET,
+    pollMinutes: carry.pollMinutes || config.pollMinutes, totalChapters: null,
   };
+  const base = { id: STORY_ID, seed: randomBytes(16).toString('hex'), current: 0, sheet: null, setupAttempts: 0, facts: [], spend: 0, error: null, createdAt: iso() };
+  const story = mode === 'genesis'
+    ? {
+      ...base, ...dials, status: 'genesis', title: 'The next story', tagline: 'It does not exist yet. Vote on what it will be.',
+      look: '', world: [], rules: [], cast: [], objective: '', opening: '',
+      genesis: { questions: QUESTIONS, openedAt: iso(), closesAt: iso(now() + (carry.genesisMinutes || dials.pollMinutes) * 60_000), minutes: carry.genesisMinutes || dials.pollMinutes, extended: 0, result: null, attempts: 0 },
+    }
+    : {
+      ...base, ...dials, status: 'setup', title: seed.title, tagline: seed.tagline, look: seed.look, world: seed.world, rules: seed.rules || [], cast: seed.cast,
+      objective: seed.objective || '', opening: seed.opening, totalChapters: seed.chapters || null,
+    };
   saveStory(story);
   return story;
 }
@@ -109,7 +120,7 @@ export function costSummary(recent = 0) {
     const cost = entry.costUsd || 0;
     sum.totalUsd += cost;
     if (String(entry.at).startsWith(month)) sum.monthUsd += cost;
-    const kind = { write: 'text', sheet: 'art', paint: 'art', repaint: 'art', look: 'vision' }[entry.step] || 'other';
+    const kind = { write: 'text', genesis: 'text', sheet: 'art', paint: 'art', repaint: 'art', look: 'vision' }[entry.step] || 'other';
     sum.byStep[kind] = round((sum.byStep[kind] || 0) + cost);
     sum.byModel[entry.model || 'unknown'] = round((sum.byModel[entry.model || 'unknown'] || 0) + cost);
     // The per-chapter table covers the story that is running now, not archived ones.
@@ -148,6 +159,10 @@ export function advance() {
   if (costs.monthUsd >= costs.budgetUsd) {
     saveStory({ ...story, status: 'paused', resumeTo: story.status, error: `This month's budget of $${costs.budgetUsd.toFixed(2)} is used up ($${costs.monthUsd.toFixed(2)} spent in ${costs.month}). Raise it on the director's desk and resume, or resume next month.` });
     return [];
+  }
+  if (story.status === 'genesis') {
+    if (!story.genesis.result && now() >= Date.parse(story.genesis.closesAt)) story = closeGenesis(story);
+    return story.genesis.result ? started(dispatch('genesis', {}, runGenesis)) : [];
   }
   if (story.status === 'setup') return started(dispatch('setup', {}, runSetup));
 
@@ -221,6 +236,115 @@ function closePoll(story, chapter, forced = null) {
 }
 
 // ---- jobs --------------------------------------------------------------------------------
+
+// ---- the founding vote -----------------------------------------------------------------------
+
+const genesisKey = id => `genesis-${id}`;
+
+// Counts every question. With no votes at all the vote stays open for another round (unless
+// the director closes it). A question nobody answered, and any tie, is settled by the story's seed.
+function closeGenesis(story, forced = false) {
+  const { questions } = story.genesis;
+  const counts = questions.map(question => tally(STORY_ID, genesisKey(question.id), question.options.length));
+  const voters = Math.max(...counts.map(row => row.reduce((a, b) => a + b, 0)));
+  if (!voters && !forced) {
+    story = { ...story, genesis: { ...story.genesis, closesAt: iso(now() + story.genesis.minutes * 60_000), extended: story.genesis.extended + 1 } };
+    saveStory(story);
+    return story;
+  }
+  const result = questions.map((question, index) => {
+    const row = counts[index], best = Math.max(...row), total = row.reduce((a, b) => a + b, 0);
+    const tied = row.map((count, option) => (count === best ? option : -1)).filter(option => option >= 0);
+    return { id: question.id, winner: tied[seeded(story, 'genesis', question.id) % tied.length], counts: row, total, by: total ? 'readers' : 'chance', tieBroken: total > 0 && tied.length > 1 };
+  });
+  story = { ...loadStory(STORY_ID), genesis: { ...story.genesis, result, closedAt: iso(), closedBy: forced ? 'director' : 'clock' } };
+  saveStory(story);
+  genesisCache.at = 0;
+  return story;
+}
+
+const chosenOf = story => story.genesis.result.map(row => {
+  const question = story.genesis.questions.find(item => item.id === row.id);
+  return { id: row.id, title: question.title, prompt: question.prompt, ...question.options[row.winner], by: row.by };
+});
+
+// Builds the story bible from the winning choices, then goes straight on to setup and chapter 1.
+async function runGenesis({ owner, log }) {
+  let story = loadStory(STORY_ID);
+  if (story.status !== 'genesis' || !story.genesis?.result) return { skipped: true };
+  const pause = reason => { const fresh = loadStory(STORY_ID); saveStory({ ...fresh, status: 'paused', resumeTo: fresh.status === 'paused' ? fresh.resumeTo : fresh.status, error: reason }); };
+  if (story.genesis.attempts >= MAX_ATTEMPTS) { pause(`The world could not be built in ${MAX_ATTEMPTS} attempts.`); return { paused: true }; }
+  story.genesis.attempts += 1;
+  saveStory(story);
+  const choices = chosenOf(story);
+  const { system, user } = builderPrompt(choices, story.direction);
+  mark(null, 'genesis');
+  let bible = null, complaint = '', model = null;
+  try {
+    for (let round = 0; round < 2 && !bible; round += 1) {
+      const reply = await chatJson({ system, user: complaint ? `${user}\n\nYour previous reply was rejected: ${complaint}. Send the full corrected JSON.` : user, maxTokens: 6000 });
+      try { bible = validateBible(reply.value); model = reply.model; } catch (error) { complaint = error.message; }
+    }
+    if (!bible) throw new Error(complaint);
+  } catch (error) {
+    if (error instanceof LeaseLost) throw error;
+    log({ step: 'genesis', ok: false, error: String(error.message || error) });
+    saveStory({ ...loadStory(STORY_ID), error: `Building the world failed: ${String(error.message || error).slice(0, 300)}` });
+    throw error;
+  }
+  fence(owner);
+  story = loadStory(STORY_ID);
+  saveStory({
+    ...withStatus(story, 'setup'), ...bible, error: null, builtAt: iso(), builderModel: model,
+    premise: choices.map(choice => ({ title: choice.title, label: choice.label, by: choice.by })),
+    // The founding note was for the world-builder; the narrator starts with a clean slate.
+    foundingNote: story.direction || '', direction: '',
+  });
+  log({ step: 'genesis', ok: true, title: bible.title });
+  return runSetup({ owner, log });
+}
+
+// One answer per reader per question, changeable until the vote closes.
+export function genesisVote(reader, questionId, option, label) {
+  const story = loadStory(STORY_ID);
+  const refuse = message => Object.assign(new Error(message), { status: 409 });
+  if (typeof questionId !== 'string' || typeof option !== 'number') throw Object.assign(new Error('Send the question as text and the option as a number.'), { status: 400 });
+  if (story?.status !== 'genesis' || story.genesis.result) throw refuse('The founding vote is closed.');
+  const question = story.genesis.questions.find(item => item.id === questionId);
+  if (!question || !Number.isInteger(option) || option < 0 || option >= question.options.length) throw Object.assign(new Error('Unknown question or option.'), { status: 400 });
+  if (label !== undefined && label !== question.options[option].label) throw refuse('The options changed. Have another look and vote again.');
+  if (now() >= Date.parse(story.genesis.closesAt)) {
+    // Same rule as a chapter poll: past the deadline with votes in, the count is about to happen.
+    if (story.genesis.questions.some(item => tally(STORY_ID, genesisKey(item.id), item.options.length).some(count => count > 0))) throw refuse('The founding vote has just closed.');
+    saveStory({ ...story, genesis: { ...story.genesis, closesAt: iso(now() + story.genesis.minutes * 60_000), extended: story.genesis.extended + 1 } });
+  }
+  castVote(STORY_ID, genesisKey(questionId), reader, option);
+  genesisCache.at = 0;
+}
+
+// The founding ballot for the page (and, with every count, for the director).
+const genesisCache = { at: 0, counts: null };
+function genesisView(story, reader) {
+  const { questions, result } = story.genesis;
+  if (!genesisCache.counts || now() - genesisCache.at > 2000 || genesisCache.for !== story.createdAt) {
+    genesisCache.counts = questions.map(question => tally(STORY_ID, genesisKey(question.id), question.options.length));
+    genesisCache.at = now(); genesisCache.for = story.createdAt;
+  }
+  return {
+    closesAt: story.genesis.closesAt, extended: story.genesis.extended, closed: Boolean(result),
+    voters: Math.max(0, ...genesisCache.counts.map(row => row.reduce((a, b) => a + b, 0))),
+    questions: questions.map((question, index) => {
+      const counts = result ? result[index].counts : genesisCache.counts[index];
+      return {
+        id: question.id, title: question.title, prompt: question.prompt,
+        options: question.options.map((option, i) => ({ label: option.label, detail: option.detail, votes: counts[i] })),
+        total: counts.reduce((a, b) => a + b, 0),
+        myVote: reader ? readVote(STORY_ID, genesisKey(question.id), reader) : null,
+        winner: result ? result[index].winner : null, by: result ? result[index].by : null,
+      };
+    }),
+  };
+}
 
 async function runSetup({ owner, log }) {
   let story = loadStory(STORY_ID);
@@ -594,6 +718,8 @@ function narratorPrompt(story, chapter) {
     `STORY: ${story.title}. ${story.tagline}`,
     `WORLD:\n${story.world.map(line => `- ${line}`).join('\n')}`,
     `CAST:\n${castLines(story)}`,
+    story.rules?.length ? `RULES OF THIS WORLD (never break them):\n${story.rules.map(line => `- ${line}`).join('\n')}` : '',
+    story.objective ? `THE HEROES' OBJECTIVE: ${story.objective}${story.stakes ? `\nIF THEY FAIL: ${story.stakes}` : ''}${story.opposition ? `\nIN THEIR WAY: ${story.opposition}` : ''}\nEvery chapter must visibly move them toward the objective, set them back from it, or raise its price; a reader should always know what they are after.` : '',
     story.facts.length ? `FACTS SO FAR:\n${story.facts.map(fact => `- ${fact}`).join('\n')}` : '',
     recaps.length ? `STORY SO FAR:\n${recaps.join('\n')}` : '',
     previous ? `PREVIOUS CHAPTER IN FULL:\n${JSON.stringify({ title: previous.script.title, panels: previous.script.panels.map(({ caption, lines }) => ({ caption, lines })) })}` : '',
@@ -698,21 +824,21 @@ function quickTally(n, size) {
 // What the reader gets per panel: its words, its picture and where the caption sits. The
 // painter's description stays behind. (chapter.image is the single-picture format of the first live story.)
 // For the page: the largest copy as src, every copy in srcset, and the size for layout.
-function imageOf(chapter, index) {
+function imageOf(chapter, index, id = STORY_ID) {
   const image = chapter.images?.[index] || chapter.images?.[0] || chapter.image;
   if (!image) return null;
   const variants = image.variants || [];
-  if (!variants.length) return { src: media(image), srcset: null, w: null, h: null };
+  if (!variants.length) return { src: media(image, id), srcset: null, w: null, h: null };
   const largest = variants.at(-1);
-  return { src: media(largest), srcset: variants.map(variant => `${media(variant)} ${variant.w}w`).join(', '), w: largest.w, h: largest.h };
+  return { src: media(largest, id), srcset: variants.map(variant => `${media(variant, id)} ${variant.w}w`).join(', '), w: largest.w, h: largest.h };
 }
 // `keep` is what the page must not cover (faces) or should spare (figures, objects), as
 // fractions of the picture; the page places the bubbles itself, at the size it shows them.
-const withLayout = chapter => chapter.script.panels.map((panel, index) => ({
-  caption: panel.caption, lines: panel.lines, image: imageOf(chapter, index),
+const withLayout = (chapter, id = STORY_ID) => chapter.script.panels.map((panel, index) => ({
+  caption: panel.caption, lines: panel.lines, image: imageOf(chapter, index, id),
   keep: chapter.images?.[index] && !chapter.visions?.[index]?.failed ? chapter.visions?.[index]?.subjects || null : null,
 }));
-const media = image => (image ? `/media/${STORY_ID}/${image.file}` : null);
+const media = (image, id = STORY_ID) => (image ? `/media/${id}/${image.file}` : null);
 
 // ---- link previews -------------------------------------------------------------------------
 // What a shared link shows: the story, or one chapter of it, with a 1200 x 630 picture cut
@@ -751,28 +877,38 @@ export function shareView(n = null) {
   for (const candidate of order) { image = shareImage(candidate); if (image) { imageOf = candidate.n; break; } }
   const first = chapter?.script.panels[0];
   return {
-    story: { title: story.title, tagline: story.tagline, status: story.status },
+    story: { title: story.title, tagline: story.tagline, status: story.status, objective: story.objective || null },
+    founding: story.status === 'genesis' && !story.genesis.result,
     newest: newest ? { n: newest.n, title: newest.script.title, open: newest.state === 'open' } : null,
     chapter: chapter ? { n: chapter.n, title: chapter.script.title, opening: first.caption || first.lines.map(line => line.text).join(' ') } : null,
     image, imageOf,
   };
 }
 
+// What readers may know about the story itself: its goal and what the founding vote decided.
+const storyCard = story => ({
+  id: story.id, title: story.title, tagline: story.tagline, status: story.status, totalChapters: story.totalChapters, pollMinutes: story.pollMinutes,
+  objective: story.objective || null, stakes: story.stakes || null, premise: story.premise || null,
+  cast: (story.cast || []).map(member => ({ name: member.name, nature: member.nature })),
+});
+
 // Everything the reader page needs, with nothing internal in it (no prompts, errors or seed).
-export function publicView(reader) {
-  const story = loadStory(STORY_ID);
-  if (!story) return { story: null, chapters: [], ballot: null, generating: Boolean(config.openrouterKey), time: iso() };
+// `id` is the story's folder: the running story, or an archived one (read-only, no ballot).
+export function publicView(reader, id = STORY_ID) {
+  const story = loadStory(id);
+  const archived = id !== STORY_ID;
+  if (!story) return { story: null, chapters: [], ballot: null, generating: !archived && Boolean(config.openrouterKey), time: iso() };
   const chapters = [];
   let ballot = null;
   for (let n = 1; n <= story.current; n += 1) {
-    const chapter = loadChapter(STORY_ID, n);
-    if (!chapter || chapter.state === 'generating' || chapter.state === 'review') continue;
+    const chapter = loadChapter(id, n);
+    if (!chapter?.script || chapter.state === 'generating' || chapter.state === 'review') continue;
     chapters.push({
-      n, title: chapter.script.title, panels: withLayout(chapter), artLate: Boolean(chapter.artLate),
+      n, title: chapter.script.title, panels: withLayout(chapter, id), artLate: Boolean(chapter.artLate),
       publishedAt: chapter.publishedAt,
       chosen: chapter.chosen ? { label: chapter.chosen.label, by: chapter.chosen.by || 'readers', votes: chapter.chosen.votes, total: chapter.chosen.total, d20: chapter.chosen.d20, outcome: chapter.chosen.outcome } : null,
     });
-    if (chapter.state === 'open') {
+    if (chapter.state === 'open' && !archived) {
       const counts = quickTally(n, chapter.script.options.length);
       ballot = {
         chapter: n, closesAt: chapter.closesAt, extended: chapter.extended || 0,
@@ -782,13 +918,42 @@ export function publicView(reader) {
       };
     }
   }
+  if (archived) return { story: { ...storyCard(story), status: 'archived', archivedAt: story.archivedAt || null }, archive: id, chapters, ballot: null, generating: false, time: iso() };
   const current = loadChapter(STORY_ID, story.current);
+  const founding = story.status === 'genesis' || (story.status === 'paused' && story.resumeTo === 'genesis');
   return {
-    story: { id: story.id, title: story.title, tagline: story.tagline, status: story.status, totalChapters: story.totalChapters, pollMinutes: story.pollMinutes },
+    story: storyCard(story),
     chapters, ballot,
-    generating: story.status === 'setup' || current?.state === 'generating' || current?.state === 'review',
+    genesis: founding ? genesisView(story, reader) : null,
+    generating: story.status === 'setup' || (story.status === 'genesis' && Boolean(story.genesis.result)) || current?.state === 'generating' || current?.state === 'review',
     time: iso(),
   };
+}
+
+// ---- the archive ---------------------------------------------------------------------------
+// A story that was reset lives on, read-only, in its own folder beside the running one.
+const ARCHIVE = /^archive-[0-9]{14}$/;
+
+export function listArchive() {
+  // Stories archived before the archive was readable sat outside the stories folder: bring them in.
+  try {
+    for (const name of readdirSync(join(config.dataDir, 'archive'))) {
+      const stamp = (name.match(/\d/g) || []).join('').slice(0, 14).padEnd(14, '0');
+      if (!existsSync(storyDir(`archive-${stamp}`))) renameSync(join(config.dataDir, 'archive', name), storyDir(`archive-${stamp}`));
+    }
+  } catch {}
+  let names = [];
+  try { names = readdirSync(join(config.dataDir, 'stories')).filter(name => ARCHIVE.test(name)); } catch {}
+  return names.sort().reverse().map(name => {
+    const story = loadStory(name);
+    if (!story || !story.current) return null;
+    return { id: name, title: story.title, tagline: story.tagline, chapters: story.current, startedAt: story.createdAt, archivedAt: story.archivedAt || null };
+  }).filter(Boolean);
+}
+
+export function archiveView(id) {
+  if (!ARCHIVE.test(String(id)) || !loadStory(id)) return null;
+  return publicView(null, id);
 }
 
 // For the engine room on the page and /api/status.
@@ -831,7 +996,11 @@ export function directorView() {
     });
   }
   return {
+    genesis: story.genesis ? { ...genesisView(story, null), minutes: story.genesis.minutes, attempts: story.genesis.attempts, closedBy: story.genesis.closedBy || null } : null,
+    archive: listArchive(),
     story: {
+      objective: story.objective || null, stakes: story.stakes || null, opposition: story.opposition || null, rules: story.rules || [], world: story.world || [], premise: story.premise || null,
+      cast: story.cast || [], resumeTo: story.resumeTo || null,
       id: story.id, title: story.title, status: story.status, error: story.error || story.setupError || null, current: story.current,
       totalChapters: story.totalChapters, pollMinutes: story.pollMinutes, review: Boolean(story.review), direction: story.direction || '',
       nextNote: story.nextNote || '', facts: story.facts, spendUsd: costSummary().totalUsd, sheet: story.sheet ? media(story.sheet) : null, createdAt: story.createdAt,
@@ -982,13 +1151,35 @@ export function setPaused(paused) {
   if (chapter?.state === 'generating') saveChapter(STORY_ID, { ...chapter, attempts: 0 });
   // A poll that ran out while paused restarts its clock, so readers get a full round.
   if (chapter?.state === 'open' && now() >= Date.parse(chapter.closesAt)) saveChapter(STORY_ID, { ...chapter, closesAt: iso(now() + story.pollMinutes * 60_000) });
-  saveStory({ ...story, status: story.current ? (story.resumeTo === 'ended' ? 'ended' : 'running') : 'setup', resumeTo: undefined, error: null });
+  saveStory({ ...story, status: story.current ? (story.resumeTo === 'ended' ? 'ended' : 'running') : (story.resumeTo === 'genesis' ? 'genesis' : 'setup'), resumeTo: undefined, error: null,
+    // A world that could not be built gets a fresh set of attempts.
+    ...(story.genesis ? { genesis: { ...story.genesis, attempts: 0 } } : {}) });
 }
 
-// Archive the story and start a new one from the seed on the next tick.
-export function restartStory() {
+// Reset: the running story moves to the archive (still readable at /archive/...), and a new
+// one begins, with a founding vote (mode 'genesis', the default) or from the built-in seed.
+export function restartStory({ mode = 'genesis', minutes } = {}) {
   idle();
-  if (!loadStory(STORY_ID)) return;
-  mkdirSync(join(config.dataDir, 'archive'), { recursive: true });
-  renameSync(storyDir(STORY_ID), join(config.dataDir, 'archive', `${STORY_ID}-${iso().replace(/[:.]/g, '-')}`));
+  const old = loadStory(STORY_ID);
+  const length = minutes === undefined ? undefined : Number(minutes);
+  if (length !== undefined && !(length >= 1 && length <= 10080)) throw bad('The founding vote must last between 1 minute and 7 days.', 400);
+  if (old) {
+    saveStory({ ...old, archivedAt: iso() });
+    let name = `archive-${iso().replace(/\D/g, '').slice(0, 14)}`;
+    while (existsSync(storyDir(name))) name = `archive-${String(Number(name.slice(8)) + 1).padStart(14, '0')}`;
+    renameSync(storyDir(STORY_ID), storyDir(name));
+  }
+  tallyCache.clear();
+  genesisCache.at = 0;
+  createStory(mode === 'seed' ? 'seed' : 'genesis', { review: old?.review, monthlyBudgetUsd: old?.monthlyBudgetUsd, pollMinutes: old?.pollMinutes, genesisMinutes: length });
+}
+
+// Director: stop the founding vote now and build the world from what is in (chance decides
+// what nobody voted on).
+export function closeGenesisNow() {
+  idle();
+  const story = loadStory(STORY_ID);
+  if (story?.status !== 'genesis') throw bad('There is no founding vote running.');
+  if (!story.genesis.result) closeGenesis(story, true);
+  return dispatch('genesis', {}, runGenesis);
 }
