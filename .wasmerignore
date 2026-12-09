@@ -1,0 +1,7 @@
+# Wasmer package filter (Git-style).
+.git/
+/test/
+/data/
+/README.md
+*.webc
+node_modules/

@@ -1,0 +1,22 @@
+# How Wasmer's Git deploys build and serve Tidebound (https://github.com/wasmerio/anybuild).
+# Without this file Anybuild sees public/index.html and serves it as a static site, so the
+# Node server (API and the cron tick) never runs. Same setup as baalimago/auto-story.
+
+load("//anybuild/tools:node.bzl", "node_build", "node_config", "node_serve")
+
+config = node_config(
+    schema = 1,
+    commands = {
+        "start": "node server/server.mjs",
+    },
+    node_package_manager = "npm",
+    node_server = "node",
+    node_version = "24",
+    npm_version = "11",
+    # Pi's bash tool will run the validators once the pipeline lands.
+    extra_dependencies = ["bash"],
+)
+
+build = node_build(config)
+
+node_serve(config, build, name = "tidebound")

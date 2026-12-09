@@ -1,0 +1,26 @@
+kind: wasmer.io/App.v0
+name: tidebound
+owner: baalimago
+package: .
+locality:
+  regions:
+    - fr-roub1
+capabilities:
+  memory:
+    limit: 953.7 MiB
+volumes:
+  - name: tidebound-data
+    mount: /data
+jobs:
+  # The scheduler. It only claims due work and starts it in the background, then answers
+  # at once with the job ids (async, like auto-story's builds), so the timeout stays short.
+  - name: tick
+    trigger: '*/5 * * * *'
+    timeout: 1m
+    max_schedule_drift: 5m
+    action:
+      fetch:
+        path: /api/tick
+        method: POST
+        expect:
+          status_codes: [202]
