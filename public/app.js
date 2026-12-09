@@ -126,12 +126,16 @@ function drawChapter(chapter) {
       img.src = chapter.image;
       img.alt = index === 0 ? `Art for chapter ${chapter.n}: ${chapter.title}` : '';
       img.loading = index === 0 ? 'eager' : 'lazy';
+      if (index > 0 && panel.layout) img.style.objectPosition = `${panel.layout.focus}% 50%`;
       frame.append(img);
     } else {
       frame.classList.add('blank');
     }
-    if (panel.caption) frame.append(el('p', 'caption', panel.caption));
+    // The server places each caption in a corner that is clear of faces, or below the picture.
+    const place = panel.layout?.caption || 'below';
+    if (panel.caption && place !== 'below' && chapter.image) frame.append(el('p', `caption ${place}`, panel.caption));
     figure.append(frame);
+    if (panel.caption && (place === 'below' || !chapter.image)) figure.append(el('p', 'caption below', panel.caption));
     if (panel.lines.length) {
       const lines = el('div', 'lines');
       panel.lines.forEach((line, i) => {

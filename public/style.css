@@ -57,7 +57,11 @@ h1 { margin: 0; font-family: var(--display); font-weight: 400; text-transform: u
 .panel.right img { object-position: 92% 50%; }
 .frame.blank { background: repeating-linear-gradient(135deg, #16283a 0 14px, #1b3046 14px 28px); min-height: 140px; }
 .caption { position: absolute; top: 14px; left: 14px; max-width: min(78%, 44ch); margin: 0; padding: 8px 12px; background: var(--lamp); color: var(--ink); border: 2px solid var(--ink); box-shadow: 3px 3px 0 var(--ink); font-size: clamp(13px, 1.7vw, 16px); font-weight: 650; line-height: 1.35; }
-.panel.right .caption { left: auto; right: 14px; }
+.caption.tr, .caption.br { left: auto; right: 14px; }
+.caption.bl, .caption.br { top: auto; bottom: 14px; }
+.panel.wide .caption { max-width: min(50%, 44ch); }
+.caption.below { position: static; max-width: none; margin: 10px 4px 0; box-shadow: 4px 4px 0 rgba(0, 0, 0, .4); }
+.caption.below + .lines { margin-top: 10px; }
 .lines { display: grid; gap: 10px; margin: -18px 10px 0; position: relative; }
 .bubble { margin: 0; max-width: 88%; padding: 10px 16px 11px; background: #fff; color: var(--ink); border: 3px solid var(--ink); border-radius: 22px; box-shadow: 4px 4px 0 rgba(0, 0, 0, .4); line-height: 1.35; position: relative; }
 .bubble.l { justify-self: start; border-top-left-radius: 4px; }
@@ -104,8 +108,7 @@ h1 { margin: 0; font-family: var(--display); font-weight: 400; text-transform: u
 
 @media (max-width: 620px) {
   .panels { grid-template-columns: 1fr; }
-  .panel.left .frame, .panel.right .frame { aspect-ratio: 1 / 1; }
-  .panel.wide .frame { aspect-ratio: 4 / 3; }
+  .panel.wide .caption { max-width: 50%; font-size: 11px; padding: 5px 8px; line-height: 1.25; }
   .option { grid-template-columns: 38px 1fr; }
   .letter { width: 38px; height: 38px; font-size: 20px; }
   .count { grid-column: 2; grid-row: auto; }

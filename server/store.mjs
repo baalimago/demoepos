@@ -1,7 +1,7 @@
 // JSON files on the volume. The architecture's Postgres schema (db/schema.sql) replaces this
 // after the proof of concept; the shapes here follow it loosely (story, turn, ballot, vote).
 // Each vote is its own file, so two instances can never overwrite each other's votes.
-import { closeSync, mkdirSync, openSync, readFileSync, readdirSync, renameSync, writeFileSync } from 'node:fs';
+import { appendFileSync, closeSync, mkdirSync, openSync, readFileSync, readdirSync, renameSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { randomBytes } from 'node:crypto';
 import { config } from './config.mjs';
@@ -65,4 +65,18 @@ export function tally(id, n, size) {
 export function claim(file) {
   mkdirSync(dirname(file), { recursive: true });
   try { closeSync(openSync(file, 'wx')); return true; } catch { return false; }
+}
+
+// The cost ledger: one line per OpenRouter call, appended and never rewritten.
+const ledgerFile = id => join(storyDir(id), 'costs.ndjson');
+export function appendCost(id, entry) {
+  mkdirSync(storyDir(id), { recursive: true });
+  appendFileSync(ledgerFile(id), JSON.stringify(entry) + '\n');
+}
+export function readCosts(id) {
+  let raw = '';
+  try { raw = readFileSync(ledgerFile(id), 'utf8'); } catch { return []; }
+  const entries = [];
+  for (const line of raw.split('\n')) { if (line) { try { entries.push(JSON.parse(line)); } catch {} } }
+  return entries;
 }

@@ -14,7 +14,7 @@ Object.assign(process.env, {
   DATA_DIR: dataDir, OPENROUTER_API_KEY: 'test-key', OPENROUTER_BASE_URL: stub.url, POLL_MINUTES: '0.01', // 0.6 s polls
 });
 const { createServer } = await import('../server/server.mjs');
-const { validateScript, outcomeOf } = await import('../server/engine.mjs');
+const { validateScript, outcomeOf, computeLayout, cleanSubjects } = await import('../server/engine.mjs');
 
 const server = createServer().listen(0);
 await new Promise(resolve => server.once('listening', resolve));
@@ -52,8 +52,20 @@ try {
   assert.equal(view.ballot.options.length, 3);
   assert.equal(stub.calls[0].auth, 'Bearer test-key');
   assert.equal(stub.calls.filter(call => call.path.endsWith('/images')).length, 2); // sheet + scene
+  assert.ok(stub.calls.some(call => Array.isArray(call.body.messages?.[1]?.content) && call.body.messages[1].content[1].image_url.url.startsWith('data:image/png;base64,')));
   const scene = stub.calls.filter(call => call.path.endsWith('/images'))[1].body;
   assert.equal(scene.input_references.length, 1); // the model sheet rides along
+  // Lettering placement: the stub says Mara's face is top-left, so the big caption must not sit there,
+  // and panel 2 (Mara speaks first) aims its window at her, on the left of the picture.
+  const [wide, second] = view.chapters[0].panels;
+  assert.ok(['tr', 'bl', 'br'].includes(wide.layout.caption), `caption at ${wide.layout.caption}`);
+  assert.ok(second.layout.focus < 20);
+  const script = { panels: [{ caption: 'A caption.', lines: [] }, { caption: '', lines: [{ speaker: 'Odo', text: 'Hm.' }] }] };
+  assert.equal(computeLayout(script, null)[0].caption, 'below'); // never analysed: cover nothing
+  assert.equal(computeLayout(script, { subjects: [{ name: 'crowd', kind: 'face', box: [0, 0, 1, 1] }] })[0].caption, 'below'); // faces everywhere
+  assert.equal(computeLayout(script, { subjects: [{ name: 'Odo', kind: 'face', box: [0.8, 0.1, 0.95, 0.4] }] })[0].caption, 'tl');
+  assert.equal(computeLayout(script, { subjects: [{ name: 'Odo', kind: 'face', box: [0.8, 0.1, 0.95, 0.4] }] })[1].caption, null);
+  assert.equal(cleanSubjects([{ name: 'x', kind: 'face', box: [100, 200, 300, 400] }, { box: [0, 0, 0, 0] }, null])[0].box[2], 0.3);
   const image = await fetch(base + view.chapters[0].image);
   assert.equal(image.status, 200);
   assert.equal(image.headers.get('content-type'), 'image/png');
@@ -122,6 +134,11 @@ try {
   const status = await (await fetch(`${base}/api/status`)).json();
   assert.equal(status.engine.chapter, 3);
   assert.ok(status.engine.spendUsd > 0);
+  // Failed calls are in the ledger too, with no cost.
+  const { costSummary } = await import('../server/engine.mjs');
+  const costs = costSummary(100);
+  assert.equal(costs.failedCalls, 2);
+  assert.ok(costs.recent.some(entry => !entry.ok && entry.step === 'paint' && entry.costUsd === null && /forced failure/.test(entry.error)));
   console.log('ok: story');
 } finally {
   server.close();

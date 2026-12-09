@@ -113,7 +113,7 @@ function draw() {
     summary(story, current),
     h('div', { class: 'columns' },
       h('div', { class: 'col' }, stage(story, current), chapterList()),
-      h('div', { class: 'col side' }, direction(story), engineRoom(story)),
+      h('div', { class: 'col side' }, direction(story), costs(story), engineRoom(story)),
     ),
   );
 }
@@ -129,7 +129,7 @@ function summary(story, current) {
       h('div', {}, h('dt', {}, 'State'), h('dd', { class: tone }, state, S.jobRunning && h('span', { class: 'dot', title: 'A generation job is running' }))),
       h('div', {}, h('dt', {}, 'Chapter'), h('dd', {}, `${story.current} of ${story.totalChapters}`)),
       h('div', {}, h('dt', {}, 'Votes in this poll'), h('dd', {}, current?.state === 'open' ? String(current.total) : '–')),
-      h('div', {}, h('dt', {}, 'Spent'), h('dd', {}, `$${Number(story.spendUsd || 0).toFixed(2)}`)),
+      h('div', {}, h('dt', {}, 'Spent'), h('dd', { class: S.costs.totalUsd >= S.costs.budgetUsd ? 'bad' : '' }, usd(S.costs.totalUsd), h('small', {}, ` of ${usd(S.costs.budgetUsd)}`))),
     ),
     story.error && h('p', { class: 'alert' }, story.error),
   );
@@ -285,6 +285,38 @@ function direction(story) {
   );
 }
 
+const usd = (value, digits = 2) => (value == null ? 'not reported' : `$${Number(value).toFixed(digits)}`);
+
+// Spend, straight from the ledger of OpenRouter calls. Nothing here is estimated.
+function costs(story) {
+  const c = S.costs;
+  const budget = h('input', { type: 'number', min: 0, max: 1000, step: 0.5, value: c.budgetUsd, oninput: mark });
+  const rows = Object.entries(c.byChapter).sort(([a], [b]) => (a === 'setup' ? -1 : b === 'setup' ? 1 : Number(a) - Number(b)));
+  return h('section', { class: 'card' },
+    h('h2', {}, 'Costs'),
+    h('p', { class: 'muted' }, 'Each figure is the cost OpenRouter reported for a call, recorded when the call returned.'),
+    h('div', { class: 'cost-top' },
+      h('div', {}, h('span', {}, 'Total'), h('strong', {}, usd(c.totalUsd, 4))),
+      h('div', {}, h('span', {}, 'Text'), h('strong', {}, usd(c.byStep.text || 0, 4))),
+      h('div', {}, h('span', {}, 'Art'), h('strong', {}, usd(c.byStep.art || 0, 4))),
+      h('div', {}, h('span', {}, 'Vision'), h('strong', {}, usd(c.byStep.vision || 0, 4))),
+    ),
+    c.unreportedCalls ? h('p', { class: 'alert' }, `${c.unreportedCalls} successful call${c.unreportedCalls === 1 ? '' : 's'} came back without a cost from OpenRouter, so the total is too low by that much.`) : null,
+    c.beforeLedgerUsd ? h('p', { class: 'muted' }, `Includes ${usd(c.beforeLedgerUsd, 4)} from before per-call tracking started.`) : null,
+    rows.length ? h('table', { class: 'cost-table' },
+      h('thead', {}, h('tr', {}, ['Chapter', 'Calls', 'Text', 'Art', 'Vision', 'Total'].map(label => h('th', {}, label)))),
+      h('tbody', {}, rows.map(([key, row]) => h('tr', {}, h('td', {}, key === 'setup' ? 'Setup' : key), h('td', {}, String(row.calls)),
+        h('td', {}, usd(row.text, 3)), h('td', {}, usd(row.art, 3)), h('td', {}, usd(row.vision, 3)), h('td', {}, h('b', {}, usd(row.usd, 3))))))) : null,
+    h('div', { class: 'budget' }, field('Budget in US dollars', budget, 'When the total reaches it, the story pauses before the next call.'),
+      h('button', { type: 'button', onclick: () => act('dials', { budgetUsd: Number(budget.value) }, 'Budget saved.') }, 'Save budget')),
+    h('details', {}, h('summary', {}, `Last ${c.recent.length} of ${c.calls} calls${c.failedCalls ? ` (${c.failedCalls} failed)` : ''}`),
+      h('ul', { class: 'calls' }, c.recent.map(entry => h('li', {},
+        h('span', { class: `chip ${entry.ok ? 'ok' : 'bad'}` }, entry.ok ? usd(entry.costUsd, 4) : 'failed'),
+        h('span', {}, ` ${entry.step}${entry.chapter ? ` · ch ${entry.chapter}` : ''} · ${entry.model || ''}`),
+        h('small', {}, `${when(entry.at)} · ${(entry.ms / 1000).toFixed(1)} s${entry.totalTokens ? ` · ${entry.promptTokens} in, ${entry.completionTokens} out` : ''}${entry.generationId ? ` · ${entry.generationId}` : ''}${entry.error ? ` · ${entry.error}` : ''}`))))),
+  );
+}
+
 function engineRoom(story) {
   const paused = story.status === 'paused';
   const restart = h('button', { class: confirmRestart ? 'danger' : '', type: 'button', onclick: () => {
@@ -296,7 +328,8 @@ function engineRoom(story) {
     h('h2', {}, 'Engine room'),
     h('div', { class: 'row-actions' },
       story.status !== 'ended' && h('button', { type: 'button', onclick: () => act(paused ? 'resume' : 'pause', {}, paused ? 'Resumed.' : 'Paused. Polls stay open but nothing is generated.') }, paused ? 'Resume the story' : 'Pause the story'),
-      restart),
+      restart,
+      S.chapters.some(chapter => chapter.visionFailed && chapter.image) && h('button', { type: 'button', onclick: () => act('relayout', {}, 'Looking at the art to move captions off faces.') }, 'Re-place captions')),
     h('dl', { class: 'facts-list' },
       h('div', {}, h('dt', {}, 'Narrator'), h('dd', {}, S.models.text)),
       h('div', {}, h('dt', {}, 'Painter'), h('dd', {}, S.models.image)),

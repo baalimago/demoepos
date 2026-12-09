@@ -2,10 +2,29 @@
 // https://openrouter.ai/docs/guides/overview/multimodal/image-generation
 import { config } from './config.mjs';
 
+// Every call, paid or failed, is reported to the meter (the engine's cost ledger) with the
+// usage and cost exactly as OpenRouter returned them. A missing cost is recorded as unknown,
+// never as zero.
+let meter = () => {};
+export function setMeter(fn) { meter = fn; }
+
 async function post(path, body, timeoutMs) {
   if (!config.openrouterKey) throw new Error('OPENROUTER_API_KEY is not set');
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
+  const started = Date.now();
+  const report = (ok, json, error) => {
+    const usage = json?.usage || {};
+    const cost = Number(usage.cost);
+    try {
+      meter({
+        api: path, ok, model: json?.model || body.model, requestedModel: body.model, generationId: json?.id || null,
+        costUsd: usage.cost != null && Number.isFinite(cost) ? cost : null,
+        promptTokens: usage.prompt_tokens ?? null, completionTokens: usage.completion_tokens ?? null, totalTokens: usage.total_tokens ?? null,
+        ms: Date.now() - started, error: error ? String(error).slice(0, 300) : null,
+      });
+    } catch (failure) { console.error('cost meter failed', failure); }
+  };
   try {
     const response = await fetch(config.openrouterBase + path, {
       method: 'POST',
@@ -22,13 +41,15 @@ async function post(path, body, timeoutMs) {
     try { json = JSON.parse(text); } catch {}
     if (!response.ok || json?.error) {
       const message = json?.error?.message || text.slice(0, 300) || response.statusText;
-      throw new Error(`OpenRouter ${path} ${response.status}: ${message}`);
+      throw Object.assign(new Error(`OpenRouter ${path} ${response.status}: ${message}`), { reported: json });
     }
     if (!json) throw new Error(`OpenRouter ${path}: response was not JSON`);
+    report(true, json, null);
     return json;
   } catch (error) {
-    if (error?.name === 'AbortError') throw new Error(`OpenRouter ${path}: timed out after ${Math.round(timeoutMs / 1000)} s`);
-    throw error;
+    const message = error?.name === 'AbortError' ? `OpenRouter ${path}: timed out after ${Math.round(timeoutMs / 1000)} s` : error.message;
+    report(false, error?.reported || null, message);
+    throw new Error(message);
   } finally {
     clearTimeout(timer);
   }
@@ -44,18 +65,22 @@ export function parseJsonLoose(text) {
 }
 
 // Returns { value, cost, model }.
-export async function chatJson({ system, user, maxTokens = 6000 }) {
-  const models = [config.textModel, ...config.textFallbacks].filter(Boolean);
+// image: { bytes, mediaType } makes it a vision call on config.visionModel.
+export async function chatJson({ system, user, maxTokens = 6000, image = null, temperature = 0.9 }) {
+  const models = image ? [config.visionModel] : [config.textModel, ...config.textFallbacks].filter(Boolean);
+  const content = image
+    ? [{ type: 'text', text: user }, { type: 'image_url', image_url: { url: `data:${image.mediaType};base64,${image.bytes.toString('base64')}` } }]
+    : user;
   const json = await post('/chat/completions', {
     model: models[0],
     ...(models.length > 1 ? { models } : {}),
-    messages: [{ role: 'system', content: system }, { role: 'user', content: user }],
+    messages: [{ role: 'system', content: system }, { role: 'user', content }],
     response_format: { type: 'json_object' },
     max_tokens: maxTokens,
-    temperature: 0.9,
+    temperature,
   }, 120_000);
-  const content = json.choices?.[0]?.message?.content;
-  const text = Array.isArray(content) ? content.map(part => part.text || '').join('') : content;
+  const answer = json.choices?.[0]?.message?.content;
+  const text = Array.isArray(answer) ? answer.map(part => part.text || '').join('') : answer;
   return { value: parseJsonLoose(text), cost: Number(json.usage?.cost) || 0, model: json.model || models[0] };
 }
 

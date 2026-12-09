@@ -121,6 +121,7 @@ async function admin(req, res, pathname) {
     case 'draft/publish': engine.publishDraft(); break;
     case 'draft/rewrite': job = engine.rewriteDraft(body.note); break;
     case 'repaint': job = engine.repaint(); break;
+    case 'relayout': job = engine.relayout(); break;
     case 'option': engine.editOption(body.index, body); break;
     case 'pause': engine.setPaused(true); break;
     case 'resume': engine.setPaused(false); nudge(true); break;

@@ -23,8 +23,23 @@ simpler prompt, then to the previous art marked "late"; a chapter that cannot be
 attempts pauses the story. Every step is saved, and a lease with a heartbeat lets a later tick pick
 up a job whose instance died.
 
-Not yet (see the architecture doc): Postgres, Pi as the harness, the continuity check, the vision
-paneler, crews and proposals, the admin view, verified voters.
+After painting, a vision model reports where faces and subjects are in the picture, and code
+(`computeLayout` in `server/engine.mjs`) puts each caption in a corner clear of every face, or
+below the panel when no corner is clear. Panels 2 and 3 aim their crop at whoever speaks in them.
+
+Every OpenRouter call is appended to a cost ledger (`costs.ndjson` on the volume) with the cost,
+tokens, model and generation id OpenRouter returned; failed calls are recorded too, and a call
+without a reported cost is flagged, never counted as zero. A story has a budget (default $5): when
+the ledger reaches it, the story pauses before the next call.
+
+`/admin` is the director's desk: live votes, ballot edits, closing a poll with your own storyline,
+standing direction and one-off notes for the narrator, holding chapters for review (edit, repaint,
+rewrite, publish), costs and budget, pause, resume, restart. Sign-in checks a key against bcrypt
+hashes in `auth.json` (`{ "users": [{ "name", "hash" }] }`), read from the `AUTH_JSON` secret,
+`AUTH_FILE`, `/data/auth.json`, or the file in this repo, in that order.
+
+Not yet (see the architecture doc): Postgres, Pi as the harness, the continuity check, speech
+bubbles inside the art, crews and proposals, verified voters.
 
 | Route | What it does |
 |---|---|
@@ -33,6 +48,7 @@ paneler, crews and proposals, the admin view, verified voters.
 | `POST /api/vote` | `{ "chapter": 3, "option": 1 }` |
 | `GET /media/<story>/<file>` | Chapter art from the volume |
 | `GET /healthz` | `ok` |
+| `GET /admin`, `/api/admin/*` | The director's desk and its API (session cookie) |
 | `GET /api/status` | Version, last cron tick, engine state, spend so far |
 | `POST /api/tick` | The scheduler, called by the Edge cron job in `app.yaml` every 5 minutes. Closes due polls, starts due work as background jobs and answers `202` at once with their ids |
 | `GET /api/jobs`, `GET /api/jobs/<id>` | Recent background jobs and their heartbeat |
@@ -55,6 +71,7 @@ test/           npm test (runs the whole loop against a stand-in for OpenRouter)
 |---|---|
 | `OPENROUTER_API_KEY` | One key for the story model and the painter (`POST /api/v1/images` with character sheets as `input_references`) |
 | `TEXT_MODEL`, `TEXT_FALLBACKS`, `IMAGE_MODEL` | OpenRouter model ids. Defaults: `google/gemini-4-neon`, then `anthropic/claude-fable-5.2`, `openai/gpt-6.2-astra`; `openai/gpt-image-2` |
+| `VISION_MODEL` | Looks at the art for caption placement. Default: the text model |
 | `IMAGE_QUALITY`, `IMAGE_FORMAT` | Default `medium`, `webp` |
 | `POLL_MINUTES` | How long a poll stays open. Default 30 for the proof of concept; applies to a story when it is created |
 | `DATA_DIR` | Volume mount, default `/data` |

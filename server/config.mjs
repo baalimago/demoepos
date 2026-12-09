@@ -19,6 +19,8 @@ export const config = {
   openrouterBase: env.OPENROUTER_BASE_URL || 'https://openrouter.ai/api/v1',
   textModel: env.TEXT_MODEL || 'google/gemini-4-neon',
   textFallbacks: (env.TEXT_FALLBACKS ?? 'anthropic/claude-fable-5.2,openai/gpt-6.2-astra').split(',').map(s => s.trim()).filter(Boolean),
+  // Looks at the finished picture and reports where faces and subjects are (must accept images).
+  visionModel: env.VISION_MODEL || env.TEXT_MODEL || 'google/gemini-4-neon',
   imageModel: env.IMAGE_MODEL || 'openai/gpt-image-2',
   imageQuality: env.IMAGE_QUALITY ?? 'medium',
   imageFormat: env.IMAGE_FORMAT ?? 'webp',

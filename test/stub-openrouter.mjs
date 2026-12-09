@@ -46,6 +46,15 @@ export function startStub({ fail = () => false } = {}) {
     const reply = (status, json) => { res.writeHead(status, { 'content-type': 'application/json' }); res.end(JSON.stringify(json)); };
     if (fail(call, calls)) return reply(502, { error: { message: 'stub: forced failure' } });
     if (req.url.endsWith('/chat/completions')) {
+      if (/locate things in a comic illustration/.test(body.messages[0].content)) {
+        // The stub picture: a sun top-left-ish, a tower on the right. Pretend Mara's face is top-left.
+        return reply(200, { model: body.model, choices: [{ message: { content: JSON.stringify({ subjects: [
+          { name: 'Mara Venn', kind: 'face', box: [0.05, 0.08, 0.2, 0.34] },
+          { name: 'Mara Venn', kind: 'figure', box: [0.03, 0.08, 0.25, 0.9] },
+          { name: 'Odo Pell', kind: 'face', box: [650, 300, 740, 480] },
+          { name: 'junk', kind: 'face', box: ['a', 0, 1, 1] },
+        ] }) } }], usage: { cost: 0.002 } });
+      }
       const user = body.messages.at(-1).content;
       const n = Number(/Write chapter (\d+) of (\d+)/.exec(user)?.[1] || 1);
       const last = /final chapter/.test(body.messages[0].content);
@@ -65,7 +74,7 @@ export function startStub({ fail = () => false } = {}) {
         ],
         facts: [`Fact from chapter ${n}.`],
       };
-      return reply(200, { model: body.model, choices: [{ message: { content: '```json\n' + JSON.stringify(script) + '\n```' } }], usage: { cost: 0.01 } });
+      return reply(200, { id: 'gen-stub', model: body.model, choices: [{ message: { content: '```json\n' + JSON.stringify(script) + '\n```' } }], usage: { prompt_tokens: 1200, completion_tokens: 400, total_tokens: 1600, cost: 0.01 } });
     }
     if (req.url.endsWith('/images')) {
       return reply(200, { created: 1, data: [{ b64_json: png(calls.length).toString('base64'), media_type: 'image/png' }], usage: { cost: 0.04 } });

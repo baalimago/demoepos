@@ -57,6 +57,18 @@ try {
   let state = await until(s => s.story && currentOf(s)?.state === 'open', 'chapter 1 poll');
   assert.equal(state.admin, 'tester');
 
+  // Cost telemetry: every OpenRouter call is in the ledger with the cost it reported.
+  // The stub charges 0.04 per image, 0.01 per chat call and 0.002 per vision call.
+  assert.equal(state.costs.totalUsd, 0.092); // sheet + write + paint + look
+  assert.equal(state.costs.calls, 4);
+  assert.equal(state.costs.unreportedCalls, 0);
+  assert.deepEqual(state.costs.byChapter['1'], { usd: 0.052, calls: 3, text: 0.01, art: 0.04, vision: 0.002, other: 0 });
+  assert.equal(state.costs.byChapter.setup.art, 0.04);
+  assert.deepEqual(state.costs.recent.map(entry => entry.step), ['look', 'paint', 'write', 'sheet']);
+  assert.equal(state.costs.recent[2].promptTokens, 1200);
+  assert.equal(state.costs.recent[2].generationId, 'gen-stub');
+  assert.equal((await (await fetch(`${base}/api/status`)).json()).engine.spendUsd, 0.092);
+
   // Ballot edits: an option with votes is locked, one without can change, a fourth can be added.
   const voter = await fetch(`${base}/api/vote`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ chapter: 1, option: 0 }) });
   assert.equal(voter.status, 200);
@@ -129,6 +141,15 @@ try {
   assert.equal((await call('/api/admin/dials', { review: false })).status, 200);
   assert.equal((await story()).ballot.chapter, 3);
   assert.equal((await call('/api/admin/generate', { option: null })).status, 400);
+  // The budget: once the ledger reaches it, the next tick pauses the story instead of spending.
+  assert.equal((await call('/api/admin/dials', { budgetUsd: 0.01 })).status, 200);
+  await fetch(`${base}/api/tick`, { method: 'POST' });
+  state = (await call('/api/admin/state')).body;
+  assert.equal(state.story.status, 'paused');
+  assert.match(state.story.error, /budget/i);
+  assert.equal((await call('/api/admin/dials', { budgetUsd: 50 })).status, 200);
+  assert.equal((await call('/api/admin/resume', {})).status, 200);
+  assert.equal((await call('/api/admin/state')).body.story.status, 'running');
   // A stranger's wrong keys lock out the stranger, not the director.
   for (let i = 0; i < 12; i += 1) await call('/api/admin/login', { key: 'x' }, { 'x-forwarded-for': '203.0.113.9' });
   assert.equal((await call('/api/admin/login', { key: KEY }, { 'x-forwarded-for': '203.0.113.9' })).status, 429);
