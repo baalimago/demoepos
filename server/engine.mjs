@@ -423,15 +423,19 @@ const WEIGHT = { face: 6, figure: 1, object: 2 };
 export function computeLayout(script, vision) {
   const subjects = vision?.subjects || [];
   const known = subjects.length > 0;
+  let usedCentre = -1;
   return script.panels.map((panel, index) => {
     let left = 0, width = 1;
     if (index > 0) {
       width = WINDOW;
       // Aim the window at whoever speaks in this panel; otherwise panel 2 looks left, panel 3 right.
+      // The first speaker with a known face wins, unless the panel before already looks there.
+      const centreOf = subject => (subject.box[0] + subject.box[2]) / 2;
       const speakers = panel.lines.map(line => line.speaker.toLowerCase().split(' ')[0]).filter(Boolean);
-      const target = subjects.find(subject => subject.kind === 'face' && speakers.some(name => subject.name.toLowerCase().includes(name)))
-        || subjects.find(subject => subject.kind !== 'object' && speakers.some(name => subject.name.toLowerCase().includes(name)));
-      const centre = target ? (target.box[0] + target.box[2]) / 2 : index === 1 ? 0.25 : 0.75;
+      const faces = speakers.flatMap(name => subjects.filter(subject => subject.kind === 'face' && subject.name.toLowerCase().includes(name)));
+      const target = faces.find(face => Math.abs(centreOf(face) - usedCentre) > 0.1) || null;
+      const centre = target ? centreOf(target) : usedCentre < 0.5 && index > 1 ? 0.75 : index === 1 ? 0.25 : 0.75;
+      usedCentre = centre;
       left = Math.min(1 - width, Math.max(0, centre - width / 2));
     }
     const focus = index === 0 ? 50 : Math.round((left / (1 - width)) * 100);

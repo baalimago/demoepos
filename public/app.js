@@ -134,6 +134,7 @@ function drawChapter(chapter) {
     // The server places each caption in a corner that is clear of faces, or below the picture.
     const place = panel.layout?.caption || 'below';
     if (panel.caption && place !== 'below' && chapter.image) frame.append(el('p', `caption ${place}`, panel.caption));
+    if (place === 'bl' || place === 'br') figure.classList.add('cap-bottom');
     figure.append(frame);
     if (panel.caption && (place === 'below' || !chapter.image)) figure.append(el('p', 'caption below', panel.caption));
     if (panel.lines.length) {
