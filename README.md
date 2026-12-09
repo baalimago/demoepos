@@ -40,6 +40,11 @@ rewrite, publish), costs and budget, pause, resume, restart. Sign-in checks a ke
 hashes in `auth.json` (`{ "users": [{ "name", "hash" }] }`), read from the `AUTH_JSON` secret,
 `AUTH_FILE`, `/data/auth.json`, or the file in this repo, in that order.
 
+Add a user, or give one a new password, with `make user <username>`: it asks for the password
+(Enter invents one), updates `auth.json` in place and prints the credential plus a ready
+`AUTH_JSON` line for the app secret. Plain `make user` asks for the username too, and
+`make user <username> <password>` or `make user <username> undefined` ask nothing.
+
 Not yet (see the architecture doc): Postgres, Pi as the harness, the continuity check, speech
 bubbles inside the art, crews and proposals, verified voters.
 
