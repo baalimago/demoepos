@@ -164,7 +164,7 @@ try {
   assert.equal((await call('/api/admin/restart', { mode: 'genesis', minutes: 77 })).status, 200);
   state = (await call('/api/admin/state')).body;
   assert.equal(state.story.status, 'genesis');
-  assert.equal(state.genesis.questions.length, 9);
+  assert.equal(state.genesis.questions.length, 10);
   assert.equal(state.genesis.minutes, 77);
   assert.equal(state.story.pollMinutes, pollBefore); // the dials carry over
   assert.equal(state.archive.length, 1);
@@ -224,6 +224,7 @@ try {
   assert.equal(state.story.premise.find(item => item.title === 'The age').label, 'The age of steam');
   assert.equal(state.story.premise.find(item => item.title === 'Magic').label, 'Rare and costly');
   assert.equal(state.story.premise.find(item => item.title === 'The tone').by, 'chance'); // nobody answered it
+  assert.deepEqual(state.story.premise.find(item => item.title === 'The opening'), { title: 'The opening', label: 'Set the scene first', by: 'default' }); // unanswered: backstory, not chance
   const made = stub.calls.slice(chatsBefore);
   const builder = made.find(call => /world-builder/.test(call.body.messages?.[0]?.content || ''));
   assert.match(builder.body.messages[1].content, /The age \(When does it happen\?\) The age of steam\./);
@@ -234,7 +235,7 @@ try {
   page = await story();
   assert.equal(page.genesis, null);
   assert.equal(page.story.objective, state.story.objective);
-  assert.equal(page.story.premise.length, 9);
+  assert.equal(page.story.premise.length, 10);
   assert.match(page.story.backstory, /sold the city its hours/);
   assert.match(narrator.body.messages[1].content, /BACKSTORY \(readers have seen this\)[^]*This is the first chapter/);
   assert.equal((await ballot({ genesis: 'era', option: 0 }, one.cookie)).status, 409); // the founding vote is over

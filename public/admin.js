@@ -132,7 +132,7 @@ function genesisCard(story, genesis) {
       return h('div', { class: 'founding-q' },
         h('h3', {}, h('small', {}, question.title), question.prompt),
         h('ul', {}, question.options.map((option, index) => h('li', { class: (genesis.closed ? question.winner === index : best > 0 && option.votes === best) ? 'lead' : '' },
-          h('span', {}, option.label), h('b', {}, genesis.closed && question.winner === index && question.by === 'chance' ? 'by chance' : String(option.votes))))));
+          h('span', {}, option.label), h('b', {}, genesis.closed && question.winner === index && question.by === 'chance' ? 'by chance' : genesis.closed && question.winner === index && question.by === 'default' ? 'default' : String(option.votes))))));
     })),
     !genesis.closed && h('div', { class: 'row-actions' },
       h('button', { class: 'primary', type: 'button', onclick: () => act('genesis/close', {}, 'Vote closed. The world is being built.') }, 'Close the vote and build the world now')),
@@ -151,7 +151,7 @@ function bible(story) {
     story.opposition && h('p', {}, h('b', {}, 'In their way: '), story.opposition),
     story.rules?.length ? h('details', {}, h('summary', {}, `Rules of the world (${story.rules.length})`), h('ul', { class: 'looks' }, story.rules.map(rule => h('li', {}, rule)))) : null,
     story.cast?.length ? h('details', {}, h('summary', {}, `Cast (${story.cast.length})`), h('ul', { class: 'looks' }, story.cast.map(member => h('li', {}, h('b', {}, `${member.name}: `), `${member.nature} ${member.look}`)))) : null,
-    story.premise?.length ? h('details', {}, h('summary', {}, 'What the readers chose'), h('ul', { class: 'looks' }, story.premise.map(item => h('li', {}, h('b', {}, `${item.title}: `), item.label, item.by === 'chance' ? ' (by chance)' : '')))) : null,
+    story.premise?.length ? h('details', {}, h('summary', {}, 'What the readers chose'), h('ul', { class: 'looks' }, story.premise.map(item => h('li', {}, h('b', {}, `${item.title}: `), item.label, item.by === 'chance' ? ' (by chance)' : item.by === 'default' ? ' (default)' : '')))) : null,
   );
 }
 

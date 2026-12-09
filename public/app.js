@@ -390,7 +390,7 @@ function drawGenesis(box, genesis) {
       if (voted) {
         const bar = el('span', 'bar');
         bar.style.setProperty('--share', `${share}%`);
-        button.append(bar, el('span', 'count', won && question.by === 'chance' ? 'chosen by chance' : `${share}% · ${option.votes}`));
+        button.append(bar, el('span', 'count', won && question.by === 'chance' ? 'chosen by chance' : won && question.by === 'default' ? 'by default' : `${share}% · ${option.votes}`));
       }
       button.onclick = () => castVote(null, index, option.label, question.id);
       list.append(button);

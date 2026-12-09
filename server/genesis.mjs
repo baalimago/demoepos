@@ -61,6 +61,12 @@ export const QUESTIONS = [
     { label: 'The world itself', detail: 'Weather, distance, hunger, a thing that hunts.' },
     { label: 'A traitor close by', detail: 'Someone in the company is not what they seem.' },
   ] },
+  // How chapter one begins. Option 1 (index 1) is the cold open: the engine checks the index.
+  // If nobody answers it, the story opens with the backstory (fallback), not by chance.
+  { id: 'opening', title: 'The opening', prompt: 'How should it begin?', fallback: 0, options: [
+    { label: 'Set the scene first', detail: 'A short backstory, then a first chapter that introduces the world and the heroes.' },
+    { label: 'Straight into the action', detail: 'No backstory. We land mid-chase and work it out as we go.' },
+  ] },
 ];
 
 const text = (value, max) => String(value ?? '').replace(/\s+/g, ' ').trim().slice(0, max);

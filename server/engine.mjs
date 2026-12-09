@@ -255,6 +255,8 @@ function closeGenesis(story, forced = false) {
   const result = questions.map((question, index) => {
     const row = counts[index], best = Math.max(...row), total = row.reduce((a, b) => a + b, 0);
     const tied = row.map((count, option) => (count === best ? option : -1)).filter(option => option >= 0);
+    // Nobody answered: the question's own default if it has one (the opening does), else chance.
+    if (!total && Number.isInteger(question.fallback)) return { id: question.id, winner: question.fallback, counts: row, total, by: 'default', tieBroken: false };
     return { id: question.id, winner: tied[seeded(story, 'genesis', question.id) % tied.length], counts: row, total, by: total ? 'readers' : 'chance', tieBroken: total > 0 && tied.length > 1 };
   });
   story = { ...loadStory(STORY_ID), genesis: { ...story.genesis, result, closedAt: iso(), closedBy: forced ? 'director' : 'clock' } };
@@ -297,6 +299,8 @@ async function runGenesis({ owner, log }) {
   saveStory({
     ...withStatus(story, 'setup'), ...bible, error: null, builtAt: iso(), builderModel: model,
     premise: choices.map(choice => ({ title: choice.title, label: choice.label, by: choice.by })),
+    // "Straight into the action": no backstory on the page, and chapter 1 starts mid-scene.
+    coldOpen: story.genesis.result.find(row => row.id === 'opening')?.winner === 1,
     // The founding note was for the world-builder; the narrator starts with a clean slate.
     foundingNote: story.direction || '', direction: '',
   });
@@ -726,7 +730,9 @@ function narratorPrompt(story, chapter) {
     previous ? `PREVIOUS CHAPTER IN FULL:\n${JSON.stringify({ title: previous.script.title, panels: previous.script.panels.map(({ caption, lines }) => ({ caption, lines })) })}` : '',
     chapter.chosen
       ? `THE READERS VOTED: "${chapter.chosen.label}" (${chapter.chosen.detail})\nTHE DICE: d20 = ${chapter.chosen.d20}, which means ${chapter.chosen.outcome}.`
-      : `${story.backstory ? `BACKSTORY (readers have seen this): ${story.backstory}\n\n` : ''}OPENING SITUATION: ${story.opening}\n\nThis is the first chapter, and the reader knows nothing yet. Panel 1 establishes the world. Introduce each hero by name, show who they are to each other, and make what they are after and what it will cost unmistakable in a caption or a line. Then end on the first decision.`,
+      : story.coldOpen
+        ? `${story.backstory ? `BACKSTORY (readers have NOT seen this; let it surface over later chapters): ${story.backstory}\n\n` : ''}OPENING SITUATION: ${story.opening}\n\nThis is the first chapter and the readers chose a cold open: start in the middle of the action, no narrated history and no introductions. Let names and what the heroes are after come out in what they say and do under pressure. End on the first decision.`
+        : `${story.backstory ? `BACKSTORY (readers have seen this): ${story.backstory}\n\n` : ''}OPENING SITUATION: ${story.opening}\n\nThis is the first chapter, and the reader knows nothing yet. Panel 1 establishes the world. Introduce each hero by name, show who they are to each other, and make what they are after and what it will cost unmistakable in a caption or a line. Then end on the first decision.`,
     story.direction ? `DIRECTOR'S STANDING DIRECTION (follow it, never mention it):\n${story.direction}` : '',
     note ? `DIRECTOR'S NOTE FOR THIS CHAPTER (work it in, never mention it):\n${note}` : '',
     story.totalChapters
@@ -911,7 +917,7 @@ export function shareView(n = null) {
 // What readers may know about the story itself: its goal and what the founding vote decided.
 const storyCard = story => ({
   id: story.id, title: story.title, tagline: story.tagline, status: story.status, totalChapters: story.totalChapters, pollMinutes: story.pollMinutes,
-  objective: story.objective || null, stakes: story.stakes || null, premise: story.premise || null, backstory: story.backstory || null,
+  objective: story.objective || null, stakes: story.stakes || null, premise: story.premise || null, backstory: story.coldOpen ? null : story.backstory || null,
   cast: (story.cast || []).map(member => ({ name: member.name, nature: member.nature })),
 });
 
