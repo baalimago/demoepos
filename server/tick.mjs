@@ -1,23 +1,19 @@
 // The scheduler tick. The Edge cron job (app.yaml) calls POST /api/tick every 5 minutes.
-// It must answer fast: it only finds due work, starts each piece as a background job and
-// returns their ids. For now there are no stories yet, so a tick only records itself, which
-// proves the cron trigger and the volume work end to end.
+// It must answer fast: the engine closes any poll that is due, starts the next step as a
+// background job and returns the job ids. The tick only advances work that is due, so calling
+// it more often (or by a stranger) changes nothing.
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { config } from './config.mjs';
+import { advance } from './engine.mjs';
 
 const lastTickFile = () => join(config.dataDir, 'last-tick.json');
-
-// Work that is due right now. Filled in by the story engine (turns closing, steps to run).
-async function dueWork() {
-  return [];
-}
 
 export async function tick({ source = 'cron' } = {}) {
   mkdirSync(config.dataDir, { recursive: true });
   const at = new Date().toISOString();
-  const due = await dueWork();
-  const dispatched = due.map(item => item.start());
+  let dispatched = [];
+  try { dispatched = advance(); } catch (error) { console.error('advance failed', error); }
   const previous = lastTick();
   const record = { at, source, dispatched, count: (previous?.count || 0) + 1 };
   writeFileSync(lastTickFile(), JSON.stringify(record));
@@ -26,4 +22,13 @@ export async function tick({ source = 'cron' } = {}) {
 
 export function lastTick() {
   try { return JSON.parse(readFileSync(lastTickFile(), 'utf8')); } catch { return null; }
+}
+
+// Readers keep the story moving between cron ticks: the story endpoint nudges the engine,
+// at most once every 15 seconds, so a poll closes within seconds of its deadline.
+let nudgedAt = 0;
+export function nudge() {
+  if (Date.now() - nudgedAt < 15_000) return;
+  nudgedAt = Date.now();
+  try { advance(); } catch (error) { console.error('advance failed', error); }
 }

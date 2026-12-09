@@ -15,8 +15,14 @@ export const config = {
   publicDir: env.PUBLIC_DIR || mounted('/public', 'public'),
   // OpenRouter serves both the story model (chat) and the painter (POST /api/v1/images).
   openrouterKey: env.OPENROUTER_API_KEY || '',
-  textModel: env.TEXT_MODEL || '',
-  imageModel: env.IMAGE_MODEL || '',
+  openrouterBase: env.OPENROUTER_BASE_URL || 'https://openrouter.ai/api/v1',
+  textModel: env.TEXT_MODEL || 'google/gemini-4-neon',
+  textFallbacks: (env.TEXT_FALLBACKS ?? 'anthropic/claude-fable-5.2,openai/gpt-6.2-astra').split(',').map(s => s.trim()).filter(Boolean),
+  imageModel: env.IMAGE_MODEL || 'openai/gpt-image-2',
+  imageQuality: env.IMAGE_QUALITY ?? 'medium',
+  imageFormat: env.IMAGE_FORMAT ?? 'webp',
+  // How long each poll stays open. The proof of concept runs fast; a real story sets 1440 (daily).
+  pollMinutes: Number(env.POLL_MINUTES || 30),
   // How long a background job may go without a heartbeat before the next tick treats it as dead.
   leaseSeconds: Number(env.LEASE_SECONDS || 120),
 };

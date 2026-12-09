@@ -1,0 +1,78 @@
+// A stand-in for OpenRouter, for tests and for looking at the page locally without spending.
+// Speaks just enough of /chat/completions and /images. `fail` makes chosen calls fail.
+import http from 'node:http';
+import zlib from 'node:zlib';
+
+function crc32(buffer) {
+  let crc = ~0;
+  for (const byte of buffer) { crc ^= byte; for (let k = 0; k < 8; k += 1) crc = (crc >>> 1) ^ (0xedb88320 & -(crc & 1)); }
+  return ~crc >>> 0;
+}
+function chunk(type, data) {
+  const head = Buffer.alloc(4); head.writeUInt32BE(data.length);
+  const body = Buffer.concat([Buffer.from(type), data]);
+  const tail = Buffer.alloc(4); tail.writeUInt32BE(crc32(body));
+  return Buffer.concat([head, body, tail]);
+}
+// A 640x360 PNG: sea-to-lamp gradient with a few shapes, different per seed.
+export function png(seed = 1) {
+  const w = 640, h = 360, raw = Buffer.alloc((w * 3 + 1) * h);
+  for (let y = 0; y < h; y += 1) {
+    for (let x = 0; x < w; x += 1) {
+      const i = y * (w * 3 + 1) + 1 + x * 3;
+      const sun = Math.hypot(x - (120 + seed * 97) % w, y - 110) < 46;
+      const tower = x > 420 && x < 470 && y > 90 + (seed * 13) % 60;
+      const sea = y > 250 + 8 * Math.sin((x + seed * 40) / 30);
+      raw[i] = sun ? 255 : tower ? 20 : sea ? 20 : 30 + (y >> 1) + ((seed * 20) % 60);
+      raw[i + 1] = sun ? 200 : tower ? 30 : sea ? 110 + (x >> 4) : 60 + (y >> 2);
+      raw[i + 2] = sun ? 90 : tower ? 45 : sea ? 130 : 110 + (x >> 3);
+    }
+  }
+  const ihdr = Buffer.alloc(13); ihdr.writeUInt32BE(w, 0); ihdr.writeUInt32BE(h, 4); ihdr[8] = 8; ihdr[9] = 2;
+  return Buffer.concat([
+    Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),
+    chunk('IHDR', ihdr), chunk('IDAT', zlib.deflateSync(raw)), chunk('IEND', Buffer.alloc(0)),
+  ]);
+}
+
+export function startStub({ fail = () => false } = {}) {
+  const calls = [];
+  const server = http.createServer(async (req, res) => {
+    const chunks = [];
+    for await (const part of req) chunks.push(part);
+    const body = JSON.parse(Buffer.concat(chunks).toString('utf8') || '{}');
+    const call = { path: req.url, body, auth: req.headers.authorization };
+    calls.push(call);
+    const reply = (status, json) => { res.writeHead(status, { 'content-type': 'application/json' }); res.end(JSON.stringify(json)); };
+    if (fail(call, calls)) return reply(502, { error: { message: 'stub: forced failure' } });
+    if (req.url.endsWith('/chat/completions')) {
+      const user = body.messages.at(-1).content;
+      const n = Number(/Write chapter (\d+) of (\d+)/.exec(user)?.[1] || 1);
+      const last = /final chapter/.test(body.messages[0].content);
+      const script = {
+        title: `Stub chapter ${n}`,
+        recap: `Things happened in chapter ${n}.`,
+        panels: [
+          { caption: `Chapter ${n} opens over the drowned rooftops of Verrow, and the lantern burns cold blue.`, lines: [] },
+          { caption: '', lines: [{ speaker: 'Mara', text: 'It lit itself. I did not touch anything!' }, { speaker: 'Odo', text: 'Then put it down. Slowly.' }] },
+          { caption: 'Out in the dark water, something turns.', lines: [{ speaker: 'Mara', text: 'Too late for slowly.' }] },
+        ],
+        scene: 'Mara and Odo in a small skiff at dusk beside a drowned bell tower, the Salt Lantern glowing blue between them.',
+        options: last ? [] : [
+          { label: `Row for the bell tower (${n})`, detail: 'Fast and exposed, but it has a door.' },
+          { label: 'Douse the lantern in the bilge', detail: 'It may go dark, or it may not like that.' },
+          { label: 'Hail the Tidewarden cutter', detail: 'They will take the lantern, and maybe the skiff.' },
+        ],
+        facts: [`Fact from chapter ${n}.`],
+      };
+      return reply(200, { model: body.model, choices: [{ message: { content: '```json\n' + JSON.stringify(script) + '\n```' } }], usage: { cost: 0.01 } });
+    }
+    if (req.url.endsWith('/images')) {
+      return reply(200, { created: 1, data: [{ b64_json: png(calls.length).toString('base64'), media_type: 'image/png' }], usage: { cost: 0.04 } });
+    }
+    return reply(404, { error: { message: 'stub: unknown path' } });
+  });
+  return new Promise(resolve => server.listen(0, '127.0.0.1', () => resolve({
+    calls, url: `http://127.0.0.1:${server.address().port}/api/v1`, close: () => server.close(),
+  })));
+}

@@ -3,23 +3,52 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="description" content="A comic you steer. Readers vote on what the heroes do, the dice decide how it goes, and the next chapter is written and painted from the result.">
 <title>Demoepos</title>
 <link rel="stylesheet" href="/style.css">
 </head>
 <body>
-<main class="cover">
-  <p class="issue">Issue #0 &middot; the presses are warming up</p>
-  <h1>Demoepos</h1>
-  <p class="tagline">A comic you steer. Every day a new chapter, written and painted from what the crowd decides.</p>
-  <section class="panel" aria-live="polite">
-    <h2>Engine room</h2>
+<header class="masthead">
+  <a class="wordmark" href="/">Demoepos</a>
+  <span class="strap">A comic you steer</span>
+</header>
+
+<main id="app" aria-live="polite">
+  <section class="cover" id="cover">
+    <p class="issue" id="issue">The presses are warming up</p>
+    <h1 id="title">Demoepos</h1>
+    <p class="tagline" id="tagline">Readers vote on what the heroes do, the dice decide how it goes, and the next chapter is written and painted from the result.</p>
+  </section>
+
+  <nav class="pager" id="pager" hidden aria-label="Chapters">
+    <button type="button" id="prev" aria-label="Previous chapter">&larr;</button>
+    <ol id="dots"></ol>
+    <button type="button" id="next" aria-label="Next chapter">&rarr;</button>
+  </nav>
+
+  <article class="chapter" id="chapter" hidden></article>
+  <section class="press" id="press" hidden>
+    <div class="spinner" aria-hidden="true"></div>
+    <p id="press-text">The next chapter is being written and painted.</p>
+  </section>
+  <section class="ballot" id="ballot" hidden></section>
+</main>
+
+<footer class="foot">
+  <details class="engine">
+    <summary>Engine room</summary>
     <dl id="status">
       <div><dt>Server</dt><dd data-k="server">checking&hellip;</dd></div>
       <div><dt>Last cron tick</dt><dd data-k="tick">&ndash;</dd></div>
       <div><dt>OpenRouter key</dt><dd data-k="key">&ndash;</dd></div>
+      <div><dt>Story</dt><dd data-k="story">&ndash;</dd></div>
+      <div><dt>Spent so far</dt><dd data-k="spend">&ndash;</dd></div>
     </dl>
-  </section>
-</main>
+  </details>
+  <a class="powered" href="https://wasmer.io" target="_blank" rel="noopener">
+    <span>Powered by</span> <strong>Wasmer</strong>
+  </a>
+</footer>
 <script type="module" src="/app.js"></script>
 </body>
 </html>

@@ -8,14 +8,33 @@ Architecture and schema: see the architecture proposal (Proposal and Schema tabs
 
 ## What runs today
 
-The skeleton only proves the deploy path:
+A proof of concept: one story, "The Salt Lantern" (`server/seed.mjs`), 12 chapters, with voting.
+
+1. The cron tick (or a reader loading the page) starts the story. Setup paints a character model
+   sheet once; every scene is then painted with that sheet as a reference so the cast stays the same.
+2. Each chapter is written by the narrator model as JSON (3 panels, a scene for the painter, 3 options),
+   checked by code, then painted as one wide picture. The page crops it into panels and letters it in HTML.
+3. Readers vote (anonymous cookie id, one vote per poll, changeable until it closes).
+4. When the poll closes the tick tallies, breaks ties and rolls a d20 from the story's seed, and the
+   next chapter is written from the winning action and the roll.
+
+Guards: a poll with no votes is extended instead of generating; a failed picture falls back to a
+simpler prompt, then to the previous art marked "late"; a chapter that cannot be written after 3
+attempts pauses the story. Every step is saved, and a lease with a heartbeat lets a later tick pick
+up a job whose instance died.
+
+Not yet (see the architecture doc): Postgres, Pi as the harness, the continuity check, the vision
+paneler, crews and proposals, the admin view, verified voters.
 
 | Route | What it does |
 |---|---|
-| `GET /` | Cover page with the engine-room status |
+| `GET /` | The reader: chapters, the ballot, engine room, "Powered by Wasmer" |
+| `GET /api/story` | Everything the reader shows, plus your own vote |
+| `POST /api/vote` | `{ "chapter": 3, "option": 1 }` |
+| `GET /media/<story>/<file>` | Chapter art from the volume |
 | `GET /healthz` | `ok` |
-| `GET /api/status` | Version, last cron tick, whether the OpenRouter key is set |
-| `POST /api/tick` | The scheduler. Called by the Edge cron job in `app.yaml` every 5 minutes. Finds due work, starts it as background jobs and answers `202` at once with their ids (async, like auto-story's builds) |
+| `GET /api/status` | Version, last cron tick, engine state, spend so far |
+| `POST /api/tick` | The scheduler, called by the Edge cron job in `app.yaml` every 5 minutes. Closes due polls, starts due work as background jobs and answers `202` at once with their ids |
 | `GET /api/jobs`, `GET /api/jobs/<id>` | Recent background jobs and their heartbeat |
 
 ## Layout
@@ -24,10 +43,10 @@ The skeleton only proves the deploy path:
 app.yaml        Wasmer Edge app: volume at /data, cron job -> POST /api/tick
 Anybuild        How Wasmer's Git deploys build and serve the Node server
 wasmer.toml     Package for `wasmer deploy` / `wasmer run`
-server/         Edge.js (Node) server, tick, async jobs
-public/         Reader front end (placeholder cover for now)
+server/         Edge.js (Node) server: tick, engine (turn loop), OpenRouter calls, JSON store, async jobs
+public/         Reader front end
 db/schema.sql   Postgres schema v3: universes, rulesets, stories, turns, takes, jobs, admin
-test/           node test/api.mjs
+test/           npm test (runs the whole loop against a stand-in for OpenRouter)
 ```
 
 ## Configuration
@@ -35,7 +54,9 @@ test/           node test/api.mjs
 | Env | Meaning |
 |---|---|
 | `OPENROUTER_API_KEY` | One key for the story model and the painter (`POST /api/v1/images` with character sheets as `input_references`) |
-| `TEXT_MODEL`, `IMAGE_MODEL` | Default OpenRouter model ids; stories will override them |
+| `TEXT_MODEL`, `TEXT_FALLBACKS`, `IMAGE_MODEL` | OpenRouter model ids. Defaults: `google/gemini-4-neon`, then `anthropic/claude-fable-5.2`, `openai/gpt-6.2-astra`; `openai/gpt-image-2` |
+| `IMAGE_QUALITY`, `IMAGE_FORMAT` | Default `medium`, `webp` |
+| `POLL_MINUTES` | How long a poll stays open. Default 30 for the proof of concept; applies to a story when it is created |
 | `DATA_DIR` | Volume mount, default `/data` |
 
 Set the key as an app secret (`wasmer app secrets create OPENROUTER_API_KEY ...`), never in `app.yaml`.

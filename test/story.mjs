@@ -1,0 +1,116 @@
+// Runs the whole loop against a stub OpenRouter: setup, chapter 1, votes, poll close with a
+// seeded roll, chapter 2, the "nobody voted" extension, and the art-is-late fallback.
+import assert from 'node:assert/strict';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { startStub } from './stub-openrouter.mjs';
+
+let failImages = false;
+const stub = await startStub({ fail: call => failImages && call.path.endsWith('/images') });
+const dataDir = mkdtempSync(join(tmpdir(), 'demoepos-story-'));
+Object.assign(process.env, {
+  DATA_DIR: dataDir, OPENROUTER_API_KEY: 'test-key', OPENROUTER_BASE_URL: stub.url, POLL_MINUTES: '0.01', // 0.6 s polls
+});
+const { createServer } = await import('../server/server.mjs');
+const { validateScript, outcomeOf } = await import('../server/engine.mjs');
+
+const server = createServer().listen(0);
+await new Promise(resolve => server.once('listening', resolve));
+const base = `http://127.0.0.1:${server.address().port}`;
+const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
+const tick = async () => (await fetch(`${base}/api/tick`, { method: 'POST' })).json();
+const story = async cookie => (await fetch(`${base}/api/story`, { headers: cookie ? { cookie } : {} })).json();
+async function until(check, label) {
+  for (let i = 0; i < 200; i += 1) { const view = await story(); if (check(view)) return view; await sleep(25); }
+  throw new Error(`timed out waiting for ${label}`);
+}
+async function vote(chapter, option, cookie) {
+  const response = await fetch(`${base}/api/vote`, {
+    method: 'POST', headers: { 'content-type': 'application/json', ...(cookie ? { cookie } : {}) }, body: JSON.stringify({ chapter, option }),
+  });
+  const set = response.headers.get('set-cookie');
+  return { status: response.status, body: await response.json(), cookie: cookie || (set ? set.split(';')[0] : null) };
+}
+
+try {
+  // Validators
+  assert.throws(() => validateScript({ title: 'x' }), /script rejected/);
+  assert.match(outcomeOf(1), /disaster/);
+  assert.match(outcomeOf(20), /triumph/);
+
+  // The first tick starts the story: it answers at once with a job id, and in the background
+  // setup paints the model sheet, then chapter 1 is written and painted.
+  const first = await tick();
+  assert.equal(first.dispatched.length, 1);
+  let view;
+  view = await until(v => v.ballot, 'chapter 1');
+  assert.equal(view.chapters.length, 1);
+  assert.equal(view.chapters[0].title, 'Stub chapter 1');
+  assert.equal(view.chapters[0].chosen, null);
+  assert.equal(view.ballot.options.length, 3);
+  assert.equal(stub.calls[0].auth, 'Bearer test-key');
+  assert.equal(stub.calls.filter(call => call.path.endsWith('/images')).length, 2); // sheet + scene
+  const scene = stub.calls.filter(call => call.path.endsWith('/images'))[1].body;
+  assert.equal(scene.input_references.length, 1); // the model sheet rides along
+  const image = await fetch(base + view.chapters[0].image);
+  assert.equal(image.status, 200);
+  assert.equal(image.headers.get('content-type'), 'image/png');
+  assert.equal((await fetch(`${base}/media/salt-lantern/..%2Fstory.json`)).status, 404);
+  assert.ok(!JSON.stringify(view).includes('seed'));
+
+  // Nobody voted: the poll extends instead of generating.
+  await sleep(700);
+  assert.deepEqual((await tick()).dispatched, []);
+  view = await story();
+  assert.equal(view.ballot.extended, 1);
+  const callsBefore = stub.calls.length;
+
+  // Three readers vote; one changes their mind. Option 1 wins 2 to 1.
+  const a = await vote(1, 0);
+  assert.equal(a.status, 200);
+  assert.ok(a.cookie.startsWith('reader='));
+  assert.equal(a.body.ballot.myVote, 0);
+  const b = await vote(1, 1);
+  const c = await vote(1, 2);
+  await vote(1, 1, c.cookie);
+  view = await story(a.cookie);
+  assert.deepEqual(view.ballot.options.map(option => option.votes), [1, 2, 0]);
+  assert.equal(view.ballot.myVote, 0);
+  assert.equal((await vote(1, 9, a.cookie)).status, 400);
+  assert.equal((await vote(7, 0, a.cookie)).status, 409);
+
+  // Poll closes on the next tick: tally, roll, chapter 2.
+  await sleep(700);
+  assert.equal((await tick()).dispatched.length, 1);
+  view = await until(v => v.chapters.length === 2 && v.ballot, 'chapter 2');
+  const chosen = view.chapters[1].chosen;
+  assert.equal(chosen.label, 'Douse the lantern in the bilge');
+  assert.equal(chosen.votes, 2);
+  assert.equal(chosen.total, 3);
+  assert.ok(chosen.d20 >= 1 && chosen.d20 <= 20);
+  assert.equal((await vote(1, 0, b.cookie)).status, 409); // the old poll is closed
+  const narrator = stub.calls.slice(callsBefore).find(call => call.path.endsWith('/chat/completions')).body.messages[1].content;
+  assert.match(narrator, /THE READERS VOTED: "Douse the lantern in the bilge"/);
+  assert.match(narrator, new RegExp(`d20 = ${chosen.d20}`));
+  assert.match(narrator, /Fact from chapter 1/);
+
+  // Painter down: the chapter still publishes, over the previous art, marked late.
+  failImages = true;
+  await vote(2, 0, a.cookie);
+  await sleep(700);
+  await tick();
+  view = await until(v => v.chapters.length === 3, 'chapter 3');
+  assert.equal(view.chapters[2].artLate, true);
+  assert.equal(view.chapters[2].image, view.chapters[1].image);
+  failImages = false;
+
+  const status = await (await fetch(`${base}/api/status`)).json();
+  assert.equal(status.engine.chapter, 3);
+  assert.ok(status.engine.spendUsd > 0);
+  console.log('ok: story');
+} finally {
+  server.close();
+  stub.close();
+  rmSync(dataDir, { recursive: true, force: true });
+}

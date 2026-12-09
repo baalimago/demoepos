@@ -1,0 +1,428 @@
+// The turn engine. A cron tick calls advance(); it never waits for a model. It closes a poll
+// that is due, or starts the next step as a background job (jobs.mjs) and returns its id.
+//
+// One chapter per turn:  generating -> open (poll running) -> closed (tallied, d20 rolled)
+// The steps inside "generating" are saved one by one (script, then art), so a job that dies
+// with its instance is picked up by a later tick where it stopped. A lease file with a
+// heartbeat tells a dead job from a slow one, and every save checks the lease is still ours.
+import { createHash, randomBytes } from 'node:crypto';
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { config } from './config.mjs';
+import { seed } from './seed.mjs';
+import { startJob } from './jobs.mjs';
+import { chatJson, paint } from './openrouter.mjs';
+import {
+  castVote, loadChapter, loadStory, readJson, readVote, saveChapter, saveStory, storyDir, tally, writeBytes, writeJson,
+} from './store.mjs';
+
+const STORY_ID = seed.id;
+const MAX_ATTEMPTS = 3;
+const instance = randomBytes(6).toString('hex');
+const now = () => Date.now();
+const iso = (ms = now()) => new Date(ms).toISOString();
+
+// ---- lease -------------------------------------------------------------------------------
+
+const leaseFile = () => join(storyDir(STORY_ID), 'lease.json');
+const readLease = () => readJson(leaseFile());
+const leaseAlive = () => { const lease = readLease(); return Boolean(lease?.owner) && now() - lease.at < config.leaseSeconds * 1000; };
+const holdLease = owner => writeJson(leaseFile(), { owner, at: now() });
+const dropLease = owner => { if (readLease()?.owner === owner) writeJson(leaseFile(), { owner: null, at: now() }); };
+class LeaseLost extends Error {}
+const fence = owner => { if (readLease()?.owner !== owner) throw new LeaseLost('lease lost, another job took over'); };
+
+// ---- seeded dice -------------------------------------------------------------------------
+
+function seeded(story, ...parts) {
+  const hash = createHash('sha256').update([story.seed, ...parts].join(':')).digest();
+  return hash.readUInt32BE(0);
+}
+
+export function outcomeOf(d20) {
+  if (d20 === 1) return 'a disaster: it goes badly wrong and something is lost';
+  if (d20 <= 7) return 'a failure: it does not work and there is a price';
+  if (d20 <= 14) return 'a success at a cost: it works, but with a complication';
+  if (d20 <= 19) return 'a clean success';
+  return 'a triumph: it works better than anyone hoped';
+}
+
+// ---- story -------------------------------------------------------------------------------
+
+function createStory() {
+  const story = {
+    id: seed.id, title: seed.title, tagline: seed.tagline, look: seed.look, world: seed.world, cast: seed.cast,
+    opening: seed.opening, totalChapters: seed.chapters, pollMinutes: config.pollMinutes,
+    seed: randomBytes(16).toString('hex'), status: 'setup', current: 0, sheet: null, setupAttempts: 0,
+    facts: [], spend: 0, error: null, createdAt: iso(),
+  };
+  saveStory(story);
+  return story;
+}
+
+function addSpend(amount) {
+  if (!amount) return;
+  const story = loadStory(STORY_ID);
+  story.spend = Math.round((story.spend + amount) * 1e6) / 1e6;
+  saveStory(story);
+}
+
+// Called by the tick. Returns the ids of the jobs it started.
+export function advance() {
+  if (!config.openrouterKey) return [];
+  const story = loadStory(STORY_ID) || createStory();
+  if (story.status === 'paused' || story.status === 'ended') return [];
+  if (leaseAlive()) return [];
+  if (story.status === 'setup') return [dispatch('setup', {}, runSetup)];
+
+  const chapter = loadChapter(STORY_ID, story.current);
+  if (!chapter) return [];
+  if (chapter.state === 'generating') return [dispatch('chapter', { chapter: chapter.n }, runChapter)];
+  if (chapter.state === 'open' && now() >= Date.parse(chapter.closesAt)) {
+    const next = closePoll(story, chapter);
+    if (next) return [dispatch('chapter', { chapter: next.n }, runChapter)];
+  }
+  return [];
+}
+
+function dispatch(kind, input, work) {
+  const owner = `${instance}-${randomBytes(4).toString('hex')}`;
+  holdLease(owner);
+  return startJob(kind, input, async ({ log }) => {
+    const timer = setInterval(() => { try { if (readLease()?.owner === owner) holdLease(owner); } catch {} }, 10_000);
+    try {
+      return await work({ owner, log });
+    } catch (error) {
+      if (error instanceof LeaseLost) return { stopped: error.message };
+      throw error;
+    } finally {
+      clearInterval(timer);
+      dropLease(owner);
+    }
+  });
+}
+
+// Tally, break ties with the story seed, roll the d20 and queue the next chapter.
+// Safe to run twice: votes are refused after closesAt, so the result is the same.
+function closePoll(story, chapter) {
+  const options = chapter.script.options;
+  const counts = tally(STORY_ID, chapter.n, options.length);
+  const total = counts.reduce((a, b) => a + b, 0);
+  if (total === 0) {
+    // Nobody voted. Keep the poll open for another round instead of spending on a chapter no one asked for.
+    chapter.closesAt = iso(now() + story.pollMinutes * 60_000);
+    chapter.extended = (chapter.extended || 0) + 1;
+    saveChapter(STORY_ID, chapter);
+    return null;
+  }
+  const best = Math.max(...counts);
+  const tied = counts.map((count, index) => (count === best ? index : -1)).filter(index => index >= 0);
+  const winner = tied[seeded(story, chapter.n, 'tie') % tied.length];
+  const d20 = (seeded(story, chapter.n, 'roll') % 20) + 1;
+  const next = {
+    n: chapter.n + 1, state: 'generating', attempts: 0, errors: [], createdAt: iso(),
+    chosen: { label: options[winner].label, detail: options[winner].detail, votes: counts[winner], total, d20, outcome: outcomeOf(d20) },
+  };
+  saveChapter(STORY_ID, next);
+  saveStory({ ...story, current: next.n });
+  saveChapter(STORY_ID, { ...chapter, state: 'closed', closedAt: iso(), result: { counts, winner, tieBroken: tied.length > 1 } });
+  return next;
+}
+
+// ---- jobs --------------------------------------------------------------------------------
+
+async function runSetup({ owner, log }) {
+  let story = loadStory(STORY_ID);
+  story.setupAttempts += 1;
+  saveStory(story);
+  // The character model sheet: painted once, then passed as a reference to every scene so the
+  // cast looks the same in chapter 12 as in chapter 1 (the auto-story trick).
+  // Two tries, then the story starts without a sheet rather than not at all.
+  for (let round = 0; round < 2 && !story.sheet && story.setupAttempts <= 2; round += 1) {
+    try {
+      const sheet = await paint({ prompt: sheetPrompt(story), aspectRatio: '3:2' });
+      fence(owner);
+      const file = `sheet.${sheet.ext}`;
+      writeBytes(join(storyDir(STORY_ID), 'img', file), sheet.bytes);
+      addSpend(sheet.cost);
+      story = { ...loadStory(STORY_ID), sheet: { file, mediaType: sheet.mediaType } };
+      saveStory(story);
+      log({ step: 'sheet', ok: true, cost: sheet.cost });
+    } catch (error) {
+      if (error instanceof LeaseLost) throw error;
+      story = { ...loadStory(STORY_ID), setupError: String(error.message || error).slice(0, 400) };
+      saveStory(story);
+      log({ step: 'sheet', ok: false, error: String(error.message || error) });
+    }
+  }
+  fence(owner);
+  if (!loadChapter(STORY_ID, 1)) saveChapter(STORY_ID, { n: 1, state: 'generating', attempts: 0, errors: [], createdAt: iso(), chosen: null });
+  saveStory({ ...loadStory(STORY_ID), status: 'running', current: 1 });
+  return runChapter({ owner, log });
+}
+
+async function runChapter({ owner, log }) {
+  let story = loadStory(STORY_ID);
+  let chapter = loadChapter(STORY_ID, story.current);
+  if (!chapter || chapter.state !== 'generating') return { skipped: true };
+  chapter.attempts += 1;
+  saveChapter(STORY_ID, chapter);
+  const fail = (step, error) => {
+    chapter.errors = [...(chapter.errors || []), { step, at: iso(), error: String(error.message || error).slice(0, 400) }].slice(-10);
+    saveChapter(STORY_ID, chapter);
+    log({ step, ok: false, error: String(error.message || error) });
+  };
+
+  // 1. Write. Code validates the script; one inline retry with the validator's complaint.
+  if (!chapter.script) {
+    try {
+      const written = await writeScript(story, chapter);
+      fence(owner);
+      chapter.script = written.script;
+      chapter.textModel = written.model;
+      saveChapter(STORY_ID, chapter);
+      addSpend(written.cost);
+      log({ step: 'write', ok: true, cost: written.cost, model: written.model });
+    } catch (error) {
+      if (error instanceof LeaseLost) throw error;
+      fail('write', error);
+      if (chapter.attempts >= MAX_ATTEMPTS) {
+        // No usable text after every attempt: pause the story (architecture: "story paused, you get an alert").
+        saveStory({ ...loadStory(STORY_ID), status: 'paused', error: `Chapter ${chapter.n} could not be written: ${String(error.message || error).slice(0, 300)}` });
+      }
+      throw error;
+    }
+  }
+
+  // 2. Paint. Fallbacks in order: with the model sheet, without it and simpler, then the
+  //    previous art with an "art is late" note. A chapter is never skipped for want of a picture.
+  if (!chapter.image && !chapter.artLate) {
+    story = loadStory(STORY_ID);
+    const references = [];
+    if (story.sheet) {
+      try { references.push({ bytes: readFileSync(join(storyDir(STORY_ID), 'img', story.sheet.file)), mediaType: story.sheet.mediaType }); } catch {}
+    }
+    const tries = chapter.attempts > MAX_ATTEMPTS ? [] : [
+      () => paint({ prompt: scenePrompt(story, chapter.script, references.length > 0), references }),
+      () => paint({ prompt: scenePrompt(story, chapter.script, false, true) }),
+    ];
+    let art = null;
+    for (const attempt of tries) {
+      try { art = await attempt(); break; } catch (error) { fail('paint', error); }
+    }
+    fence(owner);
+    if (art) {
+      const file = `c${String(chapter.n).padStart(4, '0')}-${randomBytes(3).toString('hex')}.${art.ext}`;
+      writeBytes(join(storyDir(STORY_ID), 'img', file), art.bytes);
+      chapter.image = { file };
+      addSpend(art.cost);
+      log({ step: 'paint', ok: true, cost: art.cost });
+    } else {
+      chapter.artLate = true;
+      chapter.image = loadChapter(STORY_ID, chapter.n - 1)?.image || null;
+    }
+    saveChapter(STORY_ID, chapter);
+  }
+
+  // 3. Publish and open the poll (the last chapter has none).
+  fence(owner);
+  story = loadStory(STORY_ID);
+  const last = chapter.n >= story.totalChapters;
+  chapter.state = last ? 'closed' : 'open';
+  chapter.publishedAt = iso();
+  if (!last) chapter.closesAt = iso(now() + story.pollMinutes * 60_000);
+  saveChapter(STORY_ID, chapter);
+  saveStory({
+    ...story,
+    status: last ? 'ended' : 'running',
+    facts: [...story.facts, ...(chapter.script.facts || [])].slice(-40),
+  });
+  return { chapter: chapter.n, published: true, artLate: Boolean(chapter.artLate) };
+}
+
+// ---- prompts and validators --------------------------------------------------------------
+
+const castLines = story => story.cast.map(c => `- ${c.name} (${c.role}): ${c.look}. ${c.nature}`).join('\n');
+
+function sheetPrompt(story) {
+  return [
+    `Character model sheet for a comic. Art style: ${story.look}`,
+    'Show each character once, full body, standing side by side on a plain light background, evenly lit, facing the viewer:',
+    ...story.cast.map((c, index) => `${index + 1}. ${c.look}`),
+    'No text, no labels, no lettering, no speech bubbles, no borders.',
+  ].join('\n');
+}
+
+function scenePrompt(story, script, withSheet, simple = false) {
+  const inScene = story.cast.filter(c => script.scene.toLowerCase().includes(c.name.split(' ')[0].toLowerCase()));
+  return [
+    `One wide cinematic comic illustration. Art style: ${story.look}`,
+    `Scene: ${script.scene}`,
+    ...(simple ? [] : [`Setting: ${story.world[0]}`]),
+    ...(inScene.length ? ['Characters:', ...inScene.map(c => `- ${c.name}: ${c.look}`)] : []),
+    ...(withSheet ? ['The attached image is the character model sheet. Match faces, hair, clothes and colours to it exactly.'] : []),
+    'Compose it so the left half and the right half each work as a picture on their own.',
+    'A single continuous picture. No text, no lettering, no captions, no speech bubbles, no panel borders, no watermark.',
+  ].join('\n');
+}
+
+function narratorPrompt(story, chapter) {
+  const earlier = [];
+  for (let n = 1; n < chapter.n; n += 1) {
+    const past = loadChapter(STORY_ID, n);
+    if (past?.script) earlier.push(past);
+  }
+  const recaps = earlier.map(past => `Chapter ${past.n}, "${past.script.title}": ${past.script.recap}`);
+  const previous = earlier.at(-1);
+  const last = chapter.n >= story.totalChapters;
+  const left = story.totalChapters - chapter.n;
+  const system = [
+    'You are the narrator of a community-voted adventure comic. Readers vote on what the heroes do, a d20 decides how well it goes, and you write the next chapter.',
+    'Write tight, vivid, concrete comic writing: short captions, dialogue that sounds spoken, a clear turn in every chapter. Keep it suitable for a general audience (adventure peril is fine, nothing graphic).',
+    'Stay consistent with the world, the cast and the facts so far. Never contradict an established fact. Honour the voted action and the dice outcome exactly: do not soften a failure or undo a success.',
+    'Reply with one JSON object only, no markdown, in this shape:',
+    '{',
+    '  "title": "chapter title, at most 6 words",',
+    '  "recap": "one or two sentences of what happened, for your own memory",',
+    '  "panels": [ exactly 3 panels: { "caption": "narration box, at most 30 words, or empty string", "lines": [ { "speaker": "name", "text": "at most 22 words" } ] } ],',
+    '  "scene": "the single most dramatic moment as one picture for the painter: who is there (at most 3 characters, by name), what they do, where, the light. At most 70 words. No text in the picture.",',
+    last
+      ? '  "options": [],'
+      : '  "options": [ exactly 3 different actions the heroes could take next: { "label": "imperative, at most 8 words", "detail": "one sentence on what it risks or could win" } ],',
+    '  "facts": [ up to 3 short new facts that later chapters must respect ]',
+    '}',
+    'Each panel has a caption, lines, or both; at most 3 lines per panel. Panel 1 goes over the whole picture, panel 2 over its left half, panel 3 over its right half.',
+    last ? 'This is the final chapter: bring the story to a satisfying end and leave "options" empty.'
+      : 'Make the three options genuinely different (for example bold, careful, strange) and end the chapter on the moment of decision.',
+  ].join('\n');
+  const user = [
+    `STORY: ${story.title}. ${story.tagline}`,
+    `WORLD:\n${story.world.map(line => `- ${line}`).join('\n')}`,
+    `CAST:\n${castLines(story)}`,
+    story.facts.length ? `FACTS SO FAR:\n${story.facts.map(fact => `- ${fact}`).join('\n')}` : '',
+    recaps.length ? `STORY SO FAR:\n${recaps.join('\n')}` : '',
+    previous ? `PREVIOUS CHAPTER IN FULL:\n${JSON.stringify({ title: previous.script.title, panels: previous.script.panels })}` : '',
+    chapter.chosen
+      ? `THE READERS VOTED: "${chapter.chosen.label}" (${chapter.chosen.detail})\nTHE DICE: d20 = ${chapter.chosen.d20}, which means ${chapter.chosen.outcome}.`
+      : `OPENING SITUATION: ${story.opening}`,
+    `Write chapter ${chapter.n} of ${story.totalChapters}.${!last && left <= 2 ? ' The end is near: steer toward the finale.' : ''}`,
+  ].filter(Boolean).join('\n\n');
+  return { system, user, last };
+}
+
+const text = (value, max) => String(value ?? '').replace(/\s+/g, ' ').trim().slice(0, max);
+
+// Returns a cleaned script or throws with a message the narrator can act on.
+export function validateScript(raw, { last = false } = {}) {
+  const problems = [];
+  const script = {
+    title: text(raw?.title, 80), recap: text(raw?.recap, 500), scene: text(raw?.scene, 700),
+    panels: [], options: [], facts: [],
+  };
+  if (!script.title) problems.push('"title" is missing');
+  if (!script.recap) problems.push('"recap" is missing');
+  if (script.scene.length < 20) problems.push('"scene" is missing or too short');
+  const panels = Array.isArray(raw?.panels) ? raw.panels : [];
+  if (panels.length < 2 || panels.length > 4) problems.push('"panels" must hold exactly 3 panels');
+  for (const panel of panels.slice(0, 3)) {
+    const lines = (Array.isArray(panel?.lines) ? panel.lines : [])
+      .map(line => ({ speaker: text(line?.speaker, 40), text: text(line?.text, 220) }))
+      .filter(line => line.text).slice(0, 3);
+    const caption = text(panel?.caption, 320);
+    if (!caption && !lines.length) problems.push('a panel has neither caption nor lines');
+    script.panels.push({ caption, lines });
+  }
+  if (!last) {
+    const options = (Array.isArray(raw?.options) ? raw.options : [])
+      .map(option => ({ label: text(option?.label, 90), detail: text(option?.detail, 240) }))
+      .filter(option => option.label);
+    const distinct = new Set(options.map(option => option.label.toLowerCase()));
+    if (options.length < 2 || options.length > 4 || distinct.size !== options.length) problems.push('"options" must hold exactly 3 different actions');
+    script.options = options.slice(0, 4);
+  }
+  script.facts = (Array.isArray(raw?.facts) ? raw.facts : []).map(fact => text(fact, 200)).filter(Boolean).slice(0, 3);
+  if (problems.length) throw new Error(`script rejected: ${problems.join('; ')}`);
+  return script;
+}
+
+async function writeScript(story, chapter) {
+  const { system, user, last } = narratorPrompt(story, chapter);
+  let cost = 0, complaint = '';
+  for (let round = 0; round < 2; round += 1) {
+    const reply = await chatJson({ system, user: complaint ? `${user}\n\nYour previous reply was rejected: ${complaint}. Send the full corrected JSON.` : user });
+    cost += reply.cost;
+    try {
+      return { script: validateScript(reply.value, { last }), cost, model: reply.model };
+    } catch (error) {
+      complaint = error.message;
+    }
+  }
+  throw new Error(complaint);
+}
+
+// ---- reader API --------------------------------------------------------------------------
+
+export function vote(reader, n, option) {
+  const story = loadStory(STORY_ID);
+  const chapter = story && loadChapter(STORY_ID, story.current);
+  const refuse = message => Object.assign(new Error(message), { status: 409 });
+  if (!chapter || chapter.n !== n || chapter.state !== 'open') throw refuse('This poll is closed.');
+  if (now() >= Date.parse(chapter.closesAt)) {
+    // Past the deadline with votes in: the tick is about to tally, so no vote may land now.
+    // Past it with no votes at all: the poll would only be extended, so extend it here and let this vote in.
+    if (tally(STORY_ID, n, chapter.script.options.length).some(count => count > 0)) throw refuse('This poll has just closed.');
+    chapter.closesAt = iso(now() + story.pollMinutes * 60_000);
+    chapter.extended = (chapter.extended || 0) + 1;
+    saveChapter(STORY_ID, chapter);
+  }
+  if (!Number.isInteger(option) || option < 0 || option >= chapter.script.options.length) throw Object.assign(new Error('Unknown option.'), { status: 400 });
+  castVote(STORY_ID, n, reader, option);
+}
+
+const media = image => (image ? `/media/${STORY_ID}/${image.file}` : null);
+
+// Everything the reader page needs, with nothing internal in it (no prompts, errors or seed).
+export function publicView(reader) {
+  const story = loadStory(STORY_ID);
+  if (!story) return { story: null, chapters: [], ballot: null, generating: Boolean(config.openrouterKey), time: iso() };
+  const chapters = [];
+  let ballot = null;
+  for (let n = 1; n <= story.current; n += 1) {
+    const chapter = loadChapter(STORY_ID, n);
+    if (!chapter || chapter.state === 'generating') continue;
+    chapters.push({
+      n, title: chapter.script.title, panels: chapter.script.panels, image: media(chapter.image), artLate: Boolean(chapter.artLate),
+      publishedAt: chapter.publishedAt,
+      chosen: chapter.chosen ? { label: chapter.chosen.label, votes: chapter.chosen.votes, total: chapter.chosen.total, d20: chapter.chosen.d20, outcome: chapter.chosen.outcome } : null,
+    });
+    if (chapter.state === 'open') {
+      const counts = tally(STORY_ID, n, chapter.script.options.length);
+      ballot = {
+        chapter: n, closesAt: chapter.closesAt, extended: chapter.extended || 0,
+        options: chapter.script.options.map((option, index) => ({ label: option.label, detail: option.detail, votes: counts[index] })),
+        total: counts.reduce((a, b) => a + b, 0),
+        myVote: reader ? readVote(STORY_ID, n, reader) : null,
+      };
+    }
+  }
+  const current = loadChapter(STORY_ID, story.current);
+  return {
+    story: { id: story.id, title: story.title, tagline: story.tagline, status: story.status, totalChapters: story.totalChapters, pollMinutes: story.pollMinutes },
+    chapters, ballot,
+    generating: story.status === 'setup' || current?.state === 'generating',
+    time: iso(),
+  };
+}
+
+// For the engine room on the page and /api/status.
+export function engineStatus() {
+  const story = loadStory(STORY_ID);
+  if (!story) return null;
+  const current = loadChapter(STORY_ID, story.current);
+  return {
+    story: story.id, status: story.status, chapter: story.current, totalChapters: story.totalChapters,
+    chapterState: current?.state || null, attempts: current?.attempts || story.setupAttempts || 0,
+    lastError: story.error || current?.errors?.at(-1)?.error || story.setupError || null,
+    hasSheet: Boolean(story.sheet), spendUsd: story.spend, jobRunning: leaseAlive(),
+  };
+}

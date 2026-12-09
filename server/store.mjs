@@ -1,0 +1,61 @@
+// JSON files on the volume. The architecture's Postgres schema (db/schema.sql) replaces this
+// after the proof of concept; the shapes here follow it loosely (story, turn, ballot, vote).
+// Each vote is its own file, so two instances can never overwrite each other's votes.
+import { mkdirSync, readFileSync, readdirSync, renameSync, writeFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
+import { randomBytes } from 'node:crypto';
+import { config } from './config.mjs';
+
+export const storyDir = id => join(config.dataDir, 'stories', id);
+
+export function readJson(file) {
+  try { return JSON.parse(readFileSync(file, 'utf8')); } catch { return null; }
+}
+
+// Write to a temp file and rename, so a reader never sees half a file.
+export function writeJson(file, value) {
+  mkdirSync(dirname(file), { recursive: true });
+  const tmp = `${file}.${randomBytes(4).toString('hex')}.tmp`;
+  writeFileSync(tmp, JSON.stringify(value, null, 1));
+  renameSync(tmp, file);
+}
+
+export function writeBytes(file, bytes) {
+  mkdirSync(dirname(file), { recursive: true });
+  const tmp = `${file}.${randomBytes(4).toString('hex')}.tmp`;
+  writeFileSync(tmp, bytes);
+  renameSync(tmp, file);
+}
+
+export const loadStory = id => readJson(join(storyDir(id), 'story.json'));
+export const saveStory = story => writeJson(join(storyDir(story.id), 'story.json'), story);
+
+const chapterFile = (id, n) => join(storyDir(id), 'chapters', `${String(n).padStart(4, '0')}.json`);
+export const loadChapter = (id, n) => readJson(chapterFile(id, n));
+export const saveChapter = (id, chapter) => writeJson(chapterFile(id, chapter.n), chapter);
+
+const votesDir = (id, n) => join(storyDir(id), 'votes', String(n));
+const READER = /^[0-9a-f]{32}$/;
+
+export function castVote(id, n, reader, option) {
+  if (!READER.test(reader)) throw new Error('bad reader id');
+  writeJson(join(votesDir(id, n), `${reader}.json`), { option, at: new Date().toISOString() });
+}
+
+export function readVote(id, n, reader) {
+  if (!READER.test(String(reader))) return null;
+  const vote = readJson(join(votesDir(id, n), `${reader}.json`));
+  return vote ? vote.option : null;
+}
+
+// Votes per option index, for a ballot with `size` options.
+export function tally(id, n, size) {
+  const counts = Array(size).fill(0);
+  let files = [];
+  try { files = readdirSync(votesDir(id, n)).filter(name => name.endsWith('.json')); } catch {}
+  for (const name of files) {
+    const vote = readJson(join(votesDir(id, n), name));
+    if (vote && Number.isInteger(vote.option) && vote.option >= 0 && vote.option < size) counts[vote.option] += 1;
+  }
+  return counts;
+}
