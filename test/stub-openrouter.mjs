@@ -81,6 +81,11 @@ export function startStub({ fail = () => false, anatomy = () => false } = {}) {
         };
         return reply(200, { id: 'gen-bible', model: body.model, choices: [{ message: { content: JSON.stringify(bible) } }], usage: { prompt_tokens: 900, completion_tokens: 600, total_tokens: 1500, cost: 0.02 } });
       }
+      if (/sceptical, practical reader/.test(body.messages[0].content)) {
+        const checks = calls.filter(c => /sceptical, practical reader/.test(c.body.messages?.[0]?.content || '')).length;
+        const verdict = checks === 1 ? { verdict: 'redo', problems: ['Odo could simply put the lantern down, which costs nothing.'], better: 'Whether to trust the cutter.' } : { verdict: 'ok', problems: [] };
+        return reply(200, { id: 'gen-check', model: body.model, choices: [{ message: { content: JSON.stringify(verdict) } }], usage: { prompt_tokens: 600, completion_tokens: 80, total_tokens: 680, cost: 0.002 } });
+      }
       const user = body.messages.at(-1).content;
       const n = Number(/Write chapter (\d+) of (\d+)/.exec(user)?.[1] || 1);
       const last = /final chapter/.test(body.messages[0].content);

@@ -155,7 +155,7 @@ export function costSummary(recent = 0) {
     const cost = entry.costUsd || 0;
     sum.totalUsd += cost;
     if (String(entry.at).startsWith(month)) sum.monthUsd += cost;
-    const kind = { write: 'text', genesis: 'text', sheet: 'art', paint: 'art', repaint: 'art', look: 'vision' }[entry.step] || 'other';
+    const kind = { write: 'text', check: 'text', genesis: 'text', sheet: 'art', paint: 'art', repaint: 'art', look: 'vision' }[entry.step] || 'other';
     sum.byStep[kind] = round((sum.byStep[kind] || 0) + cost);
     sum.byModel[entry.model || 'unknown'] = round((sum.byModel[entry.model || 'unknown'] || 0) + cost);
     // The per-chapter table covers the story that is running now, not archived ones.
@@ -604,7 +604,7 @@ async function runChapter({ owner, log }) {
       chapter.textModel = written.model;
       chapter.usedNote = written.note;
       saveChapter(STORY_ID, chapter);
-      log({ step: 'write', ok: true, cost: written.cost, model: written.model });
+      log({ step: 'write', ok: true, cost: written.cost, model: written.model, checks: written.checks });
     } catch (error) {
       if (error instanceof LeaseLost) throw error;
       fail('write', error);
@@ -990,7 +990,7 @@ function narratorPrompt(story, chapter) {
     '  "panels": [ exactly 3 panels: { "picture": "what the painter paints: who is in it (at most 3 characters, by name; often 1 or 2 is better), exactly what each is doing with their hands and eyes, and the few things around them that matter. Plain and physical, at most 45 words. No adjectives of grandeur. No text in the picture.", "shot": { "size": "wide | full | medium | close | detail | over-shoulder", "angle": "eye | low | high | top | side | behind", "light": "where the light comes from and how strong, at most 12 words", "mood": "at most 4 words, matching what happens in this panel, e.g. tense and still / weary / playful / sudden alarm" }, "caption": "narration box, at most 22 words, or empty string", "lines": [ { "speaker": "name", "text": "at most 16 words" } ] } ],',
     last
       ? '  "tempo": "quiet | rising | peak",\n  "dilemma": "",\n  "options": [],'
-      : '  "tempo": "quiet | rising | peak",\n  "dilemma": "the one question the heroes must answer right now, as a plain question of at most 22 words that names what is at stake, e.g. The bridge guard wants a name. Who does Maren say she is?",\n  "options": [ exactly 3 different answers to the dilemma: { "label": "what they do, imperative, plain words, at most 8 words", "detail": "one sentence: what it could win, but what it puts at risk" } ],',
+      : '  "tempo": "quiet | rising | peak",\n  "dilemma": "the one question the heroes must answer right now, as a plain question of at most 22 words that names what is at stake, e.g. The bridge guard wants a name. Who does Maren say she is?",\n  "options": [ 2 or 3 different answers to the dilemma: { "label": "what they do, imperative, plain words, at most 8 words", "detail": "one sentence: what it could win, but what it puts at risk" } ],',
     '  "consequences": [ up to 3 lasting changes this chapter caused, each one plain sentence naming who or what and how it limits them from now on, e.g. \\"Tomas\'s left hand is crushed; he cannot pick locks with it.\\" Leave empty only after a clean success or a triumph. ],',
     '  "facts": [ up to 3 short new facts about the world that later chapters must respect ]',
     '}',
@@ -1001,8 +1001,11 @@ function narratorPrompt(story, chapter) {
         'THE DECISION. The readers vote on the options, so the chapter exists to set that vote up. Build it backwards from the dilemma:',
         '- Panels 1 and 2 show the situation and the problem arriving. Panel 3 puts the dilemma on the page: a character says out loud, in plain words, what they must choose between or why they cannot do everything, and the chapter stops there, before anyone acts.',
         '- The dilemma is immediate and concrete (what do they do next?), never a vague "how should they proceed" and never about the journey in general. Its size matches the chapter\'s tempo: most dilemmas are small or middling, so that the rare big one lands.',
-        '- Each option is a direct answer to the dilemma that the heroes could start doing this second, using only people, places and things this chapter has shown or named. Never bring in a name, power or faction in an option that the chapter did not show and explain.',
-        '- The three options are different kinds of choice (for example force, guile, sacrifice; or trust, refuse, bargain), not three flavours of one. Each has a clear gain and a clear price that a reader can weigh, and none is obviously right or obviously foolish.',
+        '- Each option is a direct answer to the dilemma that the heroes could start doing now, using only people, places and things this chapter has shown or named. Never bring in a name, power or faction in an option that the chapter did not show and explain.',
+        '- Find the dilemma, do not manufacture it. Ask: at this exact moment, what would these particular people really disagree about? The best dilemmas come from the heroes wanting different things, from not knowing something, from having to trust or refuse someone, or from two real needs that cannot both be met. Never invent a scarcity or a rule just to force a choice (one last tin of oil, only one may go), and never build a dilemma on a problem that common sense solves for free.',
+        '- The common-sense test: before you write the options, list to yourself the five things a practical adult would do in this spot. If one of them plainly solves the problem at no cost, the dilemma is fake; pick a different one. The sensible, obvious moves must either be among the options or be visibly impossible in the panels.',
+        '- Every gain and every price must be physically and logically true, and must still matter an hour later. A price that wears off by itself (cold hands that warm up again) is not a price.',
+        '- Write 2 or 3 options: only as many as are really worth arguing for. They are different kinds of choice, not flavours of one, and each is something at least one hero would honestly argue for. None is obviously right or obviously foolish.',
         'Before you answer, check your own work: could someone who read only these three panels explain what each option means and why it is tempting? If not, rewrite panel 3 and the options.',
       ].join('\n'),
   ].join('\n');
@@ -1084,16 +1087,58 @@ export function validateScript(raw, { last = false, strict = false, known = '', 
   return script;
 }
 
+// The fail-safe for decision points: a second reader with no stake in the script tries to break
+// the dilemma (an obvious free way out, a price that is not real, an option nobody would take).
+// Returns the problems it found; an empty list passes. A failed check never blocks a chapter.
+async function critique(story, script) {
+  const system = [
+    'You are a sceptical, practical reader checking the decision at the end of a comic chapter before readers vote on it. You did not write it and you are hard to please. Judge it by common sense and by how real people behave, not by story convention.',
+    'Try to break it:',
+    '1. The free way out. Is there an ordinary, obvious thing a practical adult would do here that solves the problem at little or no cost and is not among the options (and that the chapter does not show to be impossible)? If so the dilemma is fake.',
+    '2. True prices. For each option: would the gain really follow, and is the price real, physically and logically, and still a problem an hour later? Flag prices that would wear off, never happen, or do not follow from the action.',
+    '3. Would anyone? Would a sensible person in this exact spot seriously consider each option? Flag any that only exists to fill the list.',
+    '4. Does it matter? Would the story really go differently depending on the choice? Flag a choice whose options lead to the same place.',
+    '5. Is it forced? Does the dilemma rest on a scarcity, rule or coincidence invented in this chapter just to create a choice?',
+    '6. Does every option answer the question that is asked, using only what the chapter shows?',
+    'Be concrete and brief. Reply with one JSON object only: { "verdict": "ok" or "redo", "problems": [ up to 4 short sentences, each naming the flaw and the common-sense reason ], "better": "one sentence suggesting what these people would really be torn about here, or empty" }. Say "redo" only for flaws a normal reader would notice; small quibbles are "ok".',
+  ].join('\n');
+  const user = [
+    `WORLD: ${story.world.slice(0, 3).join(' ')}`,
+    story.rules?.length ? `RULES OF THIS WORLD: ${story.rules.join(' ')}` : '',
+    story.objective ? `WHAT THE HEROES ARE AFTER: ${story.objective}` : '',
+    story.marks?.length ? `STILL TRUE FROM EARLIER CHAPTERS:\n${story.marks.map(mark => `- ${mark.text}`).join('\n')}` : '',
+    `THE CHAPTER, "${script.title}":\n${script.panels.map((panel, index) => `Panel ${index + 1}. Picture: ${panel.picture}${panel.caption ? `\nCaption: ${panel.caption}` : ''}${panel.lines.map(line => `\n${line.speaker}: ${line.text}`).join('')}`).join('\n')}`,
+    `THE QUESTION PUT TO READERS: ${script.dilemma}`,
+    `THE OPTIONS:\n${script.options.map((option, index) => `${index + 1}. ${option.label}: ${option.detail}`).join('\n')}`,
+  ].filter(Boolean).join('\n\n');
+  try {
+    const reply = await chatJson({ system, user, maxTokens: 4000, temperature: 0.2, reasoning: 'low', step: 'check' });
+    const problems = (Array.isArray(reply.value?.problems) ? reply.value.problems : []).map(item => text(item, 300)).filter(Boolean).slice(0, 4);
+    const redo = String(reply.value?.verdict).toLowerCase().includes('redo') && problems.length > 0;
+    return { cost: reply.cost, problems: redo ? problems : [], better: redo ? text(reply.value?.better, 300) : '' };
+  } catch {
+    return { cost: 0, problems: [], better: '' };
+  }
+}
+
 async function writeScript(story, chapter) {
   const { system, user, last, note, tempo } = narratorPrompt(story, chapter);
   let cost = 0, complaint = '';
+  const checks = [];
   const known = `${story.title} ${story.cast.map(c => c.name).join(' ')}`;
   for (let round = 0; round < 3; round += 1) {
     const reply = await chatJson({ system, user: complaint ? `${user}\n\nYour previous reply was rejected: ${complaint}. Send the full corrected JSON.` : user , reasoning: 'low' });
     cost += reply.cost;
     try {
       // The last round only has to be well-formed, so a fussy check never stalls the story.
-      return { script: validateScript(reply.value, { last, strict: round < 2, known, tempo }), cost, model: reply.model, note };
+      const script = validateScript(reply.value, { last, strict: round < 2, known, tempo });
+      if (!last && round < 2) {
+        const check = await critique(story, script);
+        cost += check.cost;
+        checks.push({ round: round + 1, problems: check.problems });
+        if (check.problems.length) throw new Error(`a sceptical reader says the decision does not hold up: ${check.problems.join(' ')}${check.better ? ` A truer dilemma might be: ${check.better}` : ''} Rewrite the chapter's last panel, the dilemma and the options so that the choice survives common sense; change earlier panels too if the dilemma needs a different set-up`);
+      }
+      return { script, cost, model: reply.model, note, checks };
     } catch (error) {
       complaint = error.message;
     }

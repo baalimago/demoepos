@@ -60,20 +60,20 @@ try {
 
   // Cost telemetry: every OpenRouter call is in the ledger with the cost it reported.
   // The stub charges 0.04 per image, 0.01 per chat call and 0.002 per vision call.
-  assert.equal(state.costs.totalUsd, 0.176); // sheet, write, 3 pictures, 3 looks
-  assert.equal(state.costs.monthUsd, 0.176);
+  assert.equal(state.costs.totalUsd, 0.19); // sheet, write, a failed check and a rewrite, a passed check, 3 pictures, 3 looks
+  assert.equal(state.costs.monthUsd, 0.19);
   assert.equal(state.costs.budgetUsd, 35);
-  assert.equal(state.costs.calls, 8);
+  assert.equal(state.costs.calls, 11);
   assert.equal(state.costs.unreportedCalls, 0);
-  assert.deepEqual(state.costs.byChapter['1'], { usd: 0.136, calls: 7, text: 0.01, art: 0.12, vision: 0.006, other: 0 });
+  assert.deepEqual(state.costs.byChapter['1'], { usd: 0.15, calls: 10, text: 0.024, art: 0.12, vision: 0.006, other: 0 });
   assert.equal(state.costs.byChapter.setup.art, 0.04);
   // Each picture is checked right after it is painted; panels 2 and 3 run side by side.
-  assert.deepEqual(state.costs.recent.map(entry => entry.step).sort(), ['look', 'look', 'look', 'paint', 'paint', 'paint', 'sheet', 'write']);
-  assert.deepEqual(state.costs.recent.slice(-3).map(entry => entry.step), ['paint', 'write', 'sheet']);
-  assert.equal(state.costs.recent[6].promptTokens, 1200);
-  assert.equal(state.costs.recent[6].generationId, 'gen-stub');
+  for (const [step, count] of [['write', 2], ['check', 2], ['look', 3]]) assert.equal(state.costs.recent.filter(entry => entry.step === step).length, count); // the first decision failed the sceptical reader and was rewritten
+  assert.deepEqual(state.costs.recent.slice(-3).map(entry => entry.step), ['check', 'write', 'sheet']);
+  assert.equal(state.costs.recent.find(entry => entry.step === 'write').promptTokens, 1200);
+  assert.equal(state.costs.recent.find(entry => entry.step === 'write').generationId, 'gen-stub');
   assert.equal(currentOf(state).images.length, 3);
-  assert.equal((await (await fetch(`${base}/api/status`)).json()).engine.spendUsd, 0.176);
+  assert.equal((await (await fetch(`${base}/api/status`)).json()).engine.spendUsd, 0.19);
 
   // Ballot edits: an option with votes is locked, one without can change, a fourth can be added.
   const voter = await fetch(`${base}/api/vote`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ chapter: 1, option: 0 }) });

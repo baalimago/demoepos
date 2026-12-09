@@ -119,3 +119,7 @@ DATA_DIR=./data PORT=8080 npm start
 - Every chapter returns `consequences`: lasting changes (injuries, losses, broken things, lost trust). They are kept on the story (`marks`), shown under the chapter, and handed to the narrator of every later chapter as limits that still apply. Heroes can be hurt for good or die.
 - The narrator may not hand out lucky breaks: help exists only if an earlier chapter put it there or the heroes pay for it, and the price named in a voted option is real.
 - Tempo is governed by code (`tempoFor`): a quiet chapter follows every peak and at least one chapter in three is quiet, with a small personal decision. The first chapter builds rather than explodes.
+
+## The sceptical reader (0.9.1)
+
+Before a chapter is published, a second model call (`critique`, ledger step `check`) tries to break its decision: an obvious free way out, a price that is not real or wears off, an option nobody would take, a choice that changes nothing, a scarcity invented to force a choice. If it finds a flaw a normal reader would notice, the narrator rewrites with those complaints (at most two checks per chapter; a failed check call never blocks a chapter). The narrator may now offer 2 or 3 options.
