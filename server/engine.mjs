@@ -98,6 +98,41 @@ function withStatus(story, status) {
   return { ...rest, status };
 }
 
+// ---- the making-of -------------------------------------------------------------------------
+// While a job runs it notes which phase it is in, so the reader page can show the chapter
+// being made: counting, writing, each panel painted and checked, publishing. The note is a
+// small file beside the story (any instance can read it); it is removed when the job ends.
+const progressFile = () => join(storyDir(STORY_ID), 'progress.json');
+const STEPS = {
+  count: 'Count the votes', world: 'Build the world', cast: 'Paint the cast', tally: 'Count the votes, roll the d20',
+  write: 'Write the chapter', paint: 'Paint and check the panels', publish: 'Letter and publish',
+};
+let progress = null;
+const saveProgress = () => { try { if (progress) writeJson(progressFile(), { ...progress, updatedAt: iso() }); } catch (error) { console.error('progress note failed', error); } };
+function startProgress(what, ids, done = []) {
+  progress = { what, startedAt: iso(), panels: null, steps: ids.map(id => ({ id, label: STEPS[id], state: done.includes(id) ? 'done' : 'todo' })) };
+  saveProgress();
+}
+// Moves to a step: everything before it is done, it is being done.
+function phase(id, patch = {}) {
+  if (!progress) return;
+  const at = progress.steps.findIndex(step => step.id === id);
+  if (at < 0) return;
+  progress.steps = progress.steps.map((step, index) => ({ ...step, state: index < at ? 'done' : index === at ? 'doing' : step.state === 'done' ? 'done' : 'todo' }));
+  Object.assign(progress, patch);
+  saveProgress();
+}
+// One panel's state within the paint step: 'waiting' | 'painting' | 'checking' | 'repainting' | 'done'.
+function panelStage(index, stage) {
+  if (!progress?.panels) return;
+  progress.panels = progress.panels.map((old, i) => (i === index ? stage : old));
+  saveProgress();
+}
+function endProgress() {
+  progress = null;
+  try { rmSync(progressFile(), { force: true }); } catch {}
+}
+
 // ---- cost ledger -------------------------------------------------------------------------
 // Every OpenRouter call lands in costs.ndjson with the cost OpenRouter reported for it. The
 // ledger is the only source for spend figures; nothing is estimated. `doing` says which step
@@ -194,6 +229,7 @@ function dispatch(kind, input, work) {
       throw error;
     } finally {
       clearInterval(timer);
+      endProgress();
       dropLease(owner);
     }
   });
@@ -280,11 +316,15 @@ async function runGenesis({ owner, log }) {
   saveStory(story);
   const choices = chosenOf(story);
   const { system, user } = builderPrompt(choices, story.direction);
+  startProgress('founding', ['count', 'world', 'cast', 'write', 'paint', 'publish'], ['count']);
+  phase('world');
   mark(null, 'genesis');
   let bible = null, complaint = '', model = null;
   try {
     for (let round = 0; round < 2 && !bible; round += 1) {
-      const reply = await chatJson({ system, user: complaint ? `${user}\n\nYour previous reply was rejected: ${complaint}. Send the full corrected JSON.` : user, maxTokens: 6000 });
+      // Room to spare: the model's thinking counts against the limit, and a bible cut off
+      // mid-JSON cost three paid attempts on the first live run. Low reasoning effort for the same reason.
+      const reply = await chatJson({ system, user: complaint ? `${user}\n\nYour previous reply was rejected: ${complaint}. Send the full corrected JSON.` : user, maxTokens: 24000, reasoning: 'low' });
       try { bible = validateBible(reply.value); model = reply.model; } catch (error) { complaint = error.message; }
     }
     if (!bible) throw new Error(complaint);
@@ -364,6 +404,8 @@ async function runSetup({ owner, log }) {
   // Two tries, then the story starts without a sheet rather than not at all.
   for (let round = 0; round < 2 && !story.sheet && story.setupAttempts <= 2; round += 1) {
     try {
+      if (!progress) startProgress('founding', ['cast', 'write', 'paint', 'publish']);
+      phase('cast');
       mark(null, 'sheet');
       const sheet = await paint({ prompt: sheetPrompt(story), aspectRatio: '3:2' });
       fence(owner);
@@ -391,6 +433,8 @@ async function runChapter({ owner, log }) {
   if (!chapter || chapter.state !== 'generating') return { skipped: true };
   chapter.attempts += 1;
   saveChapter(STORY_ID, chapter);
+  if (!progress) startProgress('chapter', chapter.chosen ? ['tally', 'write', 'paint', 'publish'] : ['write', 'paint', 'publish'], ['tally']);
+  progress.chapter = chapter.n;
   const pauseStory = reason => { const fresh = loadStory(STORY_ID); saveStory({ ...fresh, status: 'paused', resumeTo: fresh.status === 'paused' ? fresh.resumeTo : fresh.status, error: reason }); };
   // Checked before any model call: a job that keeps dying with its instance must not retry (and pay) forever.
   if (!chapter.script && chapter.attempts > MAX_ATTEMPTS) {
@@ -406,6 +450,7 @@ async function runChapter({ owner, log }) {
   // 1. Write. Code validates the script; one inline retry with the validator's complaint.
   if (!chapter.script) {
     try {
+      phase('write');
       mark(chapter.n, 'write');
       const written = await writeScript(story, chapter);
       fence(owner);
@@ -445,6 +490,7 @@ async function runChapter({ owner, log }) {
       saveChapter(STORY_ID, chapter);
       log({ step: 'paint', panel: index + 1, ok: true, paints: done.paints });
     };
+    phase('paint', { panels: images.map(image => (image ? 'done' : 'waiting')) });
     mark(chapter.n, 'paint');
     await paintPanel(0);
     await Promise.all(images.slice(1).map((_, offset) => paintPanel(offset + 1)));
@@ -473,6 +519,7 @@ async function runChapter({ owner, log }) {
   }
 
   // 3. Publish and open the poll, or hold the chapter for the director when approval is on.
+  phase('publish');
   fence(owner);
   story = loadStory(STORY_ID);
   if (story.review) {
@@ -564,8 +611,10 @@ const dropArt = image => {
 async function paintChecked(story, chapter, index, first, fail, log, step = 'paint') {
   let best = null, complaint = [], paints = 0;
   for (let round = 0; round <= MAX_REPAINTS; round += 1) {
+    panelStage(index, round ? 'repainting' : 'painting');
     const art = await paintOne(story, chapter, index, first, fail, complaint, round ? 'repaint' : step);
     if (!art) break;
+    panelStage(index, 'checking');
     paints += 1;
     const image = saveArt(chapter.n, index, art);
     const vision = await look(story, { ...chapter, images: chapter.script.panels.map((_, i) => (i === index ? image : null)) }, index, log);
@@ -575,6 +624,7 @@ async function paintChecked(story, chapter, index, first, fail, log, step = 'pai
     log({ step: 'anatomy', panel: index + 1, round: round + 1, problems: vision.anatomy });
     complaint = vision.anatomy;
   }
+  panelStage(index, 'done');
   if (!best) return null;
   return { image: best.image, vision: { ...best.vision, paints }, paints };
 }
@@ -919,6 +969,12 @@ const storyCard = story => ({
   id: story.id, title: story.title, tagline: story.tagline, status: story.status, totalChapters: story.totalChapters, pollMinutes: story.pollMinutes,
   objective: story.objective || null, stakes: story.stakes || null, premise: story.premise || null, backstory: story.coldOpen ? null : story.backstory || null,
   cast: (story.cast || []).map(member => ({ name: member.name, nature: member.nature })),
+  // The founding vote in full, once it has made the story: every question, option and count.
+  founding: story.genesis?.result && story.status !== 'genesis' ? foundingOf(story) : null,
+});
+const foundingOf = story => story.genesis.questions.map((question, index) => {
+  const row = story.genesis.result[index];
+  return { title: question.title, prompt: question.prompt, total: row.total, winner: row.winner, by: row.by, options: question.options.map((option, i) => ({ label: option.label, votes: row.counts[i] })) };
 });
 
 // Everything the reader page needs, with nothing internal in it (no prompts, errors or seed).
@@ -936,6 +992,11 @@ export function publicView(reader, id = STORY_ID) {
       n, title: chapter.script.title, panels: withLayout(chapter, id), artLate: Boolean(chapter.artLate),
       publishedAt: chapter.publishedAt,
       chosen: chapter.chosen ? { label: chapter.chosen.label, by: chapter.chosen.by || 'readers', votes: chapter.chosen.votes, total: chapter.chosen.total, d20: chapter.chosen.d20, outcome: chapter.chosen.outcome } : null,
+      // How this chapter's own poll went, once it is closed: every option with its count.
+      poll: chapter.result ? {
+        options: chapter.script.options.map((option, index) => ({ label: option.label, votes: chapter.result.counts[index] || 0 })),
+        total: chapter.result.counts.reduce((a, b) => a + b, 0), winner: chapter.result.winner, by: chapter.result.by, tieBroken: Boolean(chapter.result.tieBroken),
+      } : null,
     });
     if (chapter.state === 'open' && !archived) {
       const counts = quickTally(n, chapter.script.options.length);
@@ -954,9 +1015,18 @@ export function publicView(reader, id = STORY_ID) {
     story: storyCard(story),
     chapters, ballot,
     genesis: founding ? genesisView(story, reader) : null,
+    progress: progressView(),
     generating: story.status === 'setup' || (story.status === 'genesis' && Boolean(story.genesis.result)) || current?.state === 'generating' || current?.state === 'review',
     time: iso(),
   };
+}
+
+// The making-of note, if a job is at work (see startProgress). Older than ten minutes means
+// the job died with its instance; the next tick starts it again and writes a fresh one.
+function progressView() {
+  const note = readJson(progressFile());
+  if (!note || now() - Date.parse(note.updatedAt) > 600_000) return null;
+  return { what: note.what, chapter: note.chapter ?? null, startedAt: note.startedAt, updatedAt: note.updatedAt, panels: note.panels || null, steps: note.steps.map(step => ({ id: step.id, label: step.label, state: step.state })) };
 }
 
 // ---- the archive ---------------------------------------------------------------------------

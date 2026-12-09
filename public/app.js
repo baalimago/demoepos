@@ -51,6 +51,11 @@ function render() {
     if (story.objective) $('goal').replaceChildren(el('b', '', 'The goal'), el('span', '', story.objective));
     $('premise').hidden = !story.premise?.length || chapters.length > 1 && shown > 1;
     if (story.premise?.length) $('premise').replaceChildren(...story.premise.map(item => { const li = el('li'); li.append(el('small', '', item.title), el('span', '', item.label)); return li; }));
+    $('founded').hidden = !story.founding;
+    if (story.founding && $('founded').dataset.for !== story.title) {
+      $('founded').dataset.for = story.title;
+      $('founded-cards').replaceChildren(...questionCards(story.founding.map(question => ({ ...question, myVote: null })), true));
+    }
     $('from-archive').hidden = !archive;
     $('issue').textContent = genesis ? 'A new story is being founded' : archive ? `From the archive · ${chapters.length} chapter${chapters.length === 1 ? '' : 's'}` : chapters.length
       ? `Chapter ${chapters.length}${story.totalChapters ? ` of ${story.totalChapters}` : ''}${story.status === 'ended' ? ' · complete' : ''}`
@@ -92,9 +97,10 @@ function render() {
   if (genesis) drawGenesis(founding, genesis);
   const press = $('press');
   press.hidden = !(generating && newest);
-  $('press-text').textContent = genesis ? 'The votes are counted. The world is being built from them; then chapter one is written and painted. It takes a few minutes.' : chapters.length
+  if (!press.hidden) drawPress(press, view.progress, genesis ? 'The votes are counted. The world is being built from them; then chapter one is written and painted. It takes a few minutes.' : chapters.length
     ? 'The votes are in. The next chapter is being written and painted, usually within a few minutes.'
-    : 'The first chapter is being written and painted. It usually takes a few minutes.';
+    : 'The first chapter is being written and painted. It usually takes a few minutes.', chapters.length + 1);
+
 
   const box = $('ballot');
   if (archive && newest) { box.hidden = false; const back = el('a', 'jump', 'This story is in the archive. Go to the one running now'); back.href = '/'; box.replaceChildren(back); }
@@ -171,6 +177,7 @@ function drawChapter(chapter) {
     strip.append(figure);
   });
   parts.push(strip);
+  if (chapter.poll) parts.push(drawResult(chapter));
   if (chapter.artLate) parts.push(el('p', 'late', 'The art for this chapter is late, so the story runs over the previous picture.'));
   return parts;
 }
@@ -322,7 +329,9 @@ function drawBallot(box, ballot) {
     button.disabled = busy;
     button.setAttribute('aria-pressed', String(ballot.myVote === index));
     const share = ballot.total ? Math.round((option.votes / ballot.total) * 100) : 0;
-    button.append(el('span', 'letter', 'ABCD'[index]), el('span', 'label', option.label), el('span', 'detail', option.detail));
+    const label = el('span', 'label', option.label);
+    if (ballot.myVote === index) label.append(el('em', 'tag yours', 'Your vote'));
+    button.append(el('span', 'letter', 'ABCD'[index]), label, el('span', 'detail', option.detail));
     if (voted) {
       const bar = el('span', 'bar');
       bar.style.setProperty('--share', `${share}%`);
@@ -372,21 +381,34 @@ function drawGenesis(box, genesis) {
     ? 'These choices are now the law of the new story: its age, its world, its heroes and what they are after.'
     : `The next story does not exist yet. Answer as many of the ${genesis.questions.length} questions as you like; the winners decide its age, its world, its rules, its heroes and their goal.${answered ? ` You have answered ${answered} of ${genesis.questions.length}.` : ''}`);
   const cards = el('div', 'questions');
-  for (const question of genesis.questions) {
+  cards.append(...questionCards(genesis.questions, genesis.closed));
+  const foot = el('p', 'hint', genesis.closed ? '' : genesis.extended && !genesis.voters
+    ? 'No votes yet, so the vote stays open. The story is built as soon as someone has voted and the timer runs out.'
+    : 'Ties, and questions nobody answers, are settled by chance. When the timer runs out the world is built and chapter one follows.');
+  box.replaceChildren(head, intro, cards, foot);
+}
+
+// One card per founding question. Closed: the winner is marked and every count shows.
+function questionCards(questions, closed) {
+  return questions.map(question => {
     const card = el('section', 'question');
     const title = el('h3');
     title.append(el('small', '', question.title), el('span', '', question.prompt));
     card.append(title);
-    const voted = question.myVote != null || genesis.closed;
+    const voted = question.myVote != null || closed;
     const list = el('div', 'options');
     question.options.forEach((option, index) => {
-      const won = genesis.closed && question.winner === index;
+      const won = closed && question.winner === index;
       const button = el('button', `option slim${question.myVote === index ? ' mine' : ''}${won ? ' won' : ''}`);
       button.type = 'button';
-      button.disabled = busy || genesis.closed;
+      button.disabled = busy || closed;
       button.setAttribute('aria-pressed', String(question.myVote === index));
       const share = question.total ? Math.round((option.votes / question.total) * 100) : 0;
-      button.append(el('span', 'label', option.label), el('span', 'detail', option.detail));
+      const label = el('span', 'label', option.label);
+      if (question.myVote === index) label.append(el('em', 'tag yours', 'Your vote'));
+      if (won) label.append(el('em', 'tag winner', 'Winner'));
+      button.append(label);
+      if (option.detail) button.append(el('span', 'detail', option.detail));
       if (voted) {
         const bar = el('span', 'bar');
         bar.style.setProperty('--share', `${share}%`);
@@ -396,13 +418,85 @@ function drawGenesis(box, genesis) {
       list.append(button);
     });
     card.append(list);
-    cards.append(card);
-  }
-  const foot = el('p', 'hint', genesis.closed ? '' : genesis.extended && !genesis.voters
-    ? 'No votes yet, so the vote stays open. The story is built as soon as someone has voted and the timer runs out.'
-    : 'Ties, and questions nobody answers, are settled by chance. When the timer runs out the world is built and chapter one follows.');
-  box.replaceChildren(head, intro, cards, foot);
+    return card;
+  });
 }
+
+// How a chapter's poll went: every option with its count, the winner marked.
+function drawResult(chapter) {
+  const { poll } = chapter;
+  const next = view.chapters.find(item => item.n === chapter.n + 1)?.chosen || null;
+  const box = el('section', 'result');
+  box.append(el('h3', '', 'How the vote went'));
+  const list = el('ol', 'tally');
+  poll.options.forEach((option, index) => {
+    const won = poll.winner === index;
+    const row = el('li', won ? 'won' : '');
+    const share = poll.total ? Math.round((option.votes / poll.total) * 100) : 0;
+    const bar = el('span', 'bar');
+    bar.style.setProperty('--share', `${share}%`);
+    row.append(bar, el('span', 'letter', 'ABCD'[index]), el('span', 'label', option.label), el('span', 'count', `${won ? 'Won · ' : ''}${option.votes} vote${option.votes === 1 ? '' : 's'}${poll.total ? ` · ${share}%` : ''}`));
+    list.append(row);
+  });
+  box.append(list);
+  const note = poll.by === 'director' ? (poll.winner == null && next ? `The director stepped in with a plan of their own: “${next.label}”.` : 'The director made the call.')
+    : poll.by === 'narrator' ? 'Nobody voted, so the narrator picked.'
+    : poll.tieBroken ? 'It was a tie, settled by chance.' : `${poll.total} reader${poll.total === 1 ? '' : 's'} voted.`;
+  box.append(el('p', 'result-note', `${note}${next ? ` Then the d20 came up ${next.d20}.` : ''}`));
+  return box;
+}
+
+// ---- on the press --------------------------------------------------------------------------
+// While a chapter (or a whole world) is being made, show which step the work is at: a strip
+// of small panels, one per step, and inside the painting step one pip per picture.
+const PANEL_WORD = { waiting: 'waiting', painting: 'being painted', checking: 'being checked', repainting: 'being painted again', done: 'done' };
+
+function drawPress(box, progress, fallback, n) {
+  const head = el('header', 'press-head');
+  const making = progress?.what === 'founding' ? 'The new story is being made' : `Chapter ${progress?.chapter || n} is on the press`;
+  head.append(el('span', 'stamp', 'In the making'), el('h2', '', making));
+  if (progress) {
+    const clock = el('p', 'elapsed');
+    clock.id = 'elapsed';
+    clock.dataset.since = progress.startedAt;
+    clock.textContent = elapsedText(progress.startedAt);
+    head.append(clock);
+  }
+  if (!progress) {
+    const line = el('div', 'press-line');
+    line.append(el('div', 'spinner'), el('p', '', fallback));
+    box.replaceChildren(head, line);
+    return;
+  }
+  const strip = el('ol', 'steps');
+  progress.steps.forEach((step, index) => {
+    const item = el('li', `step ${step.state}`);
+    item.append(el('span', 'num', step.state === 'done' ? '✓' : String(index + 1)), el('span', 'what', step.label));
+    if (step.id === 'paint' && progress.panels) {
+      const pips = el('span', 'pips');
+      progress.panels.forEach((state, i) => {
+        const pip = el('i', `pip ${i === 0 ? 'wide' : 'tall'} ${state}`);
+        pip.title = `Panel ${i + 1}: ${PANEL_WORD[state] || state}`;
+        pips.append(pip);
+      });
+      item.append(pips);
+    }
+    if (step.state === 'doing') item.setAttribute('aria-current', 'step');
+    strip.append(item);
+  });
+  const doing = progress.steps.find(step => step.state === 'doing');
+  let now = doing ? `${doing.label}…` : 'Nearly there…';
+  if (doing?.id === 'paint' && progress.panels) {
+    const busyOnes = progress.panels.map((state, i) => (state !== 'done' && state !== 'waiting' ? `panel ${i + 1} is ${PANEL_WORD[state]}` : null)).filter(Boolean);
+    const done = progress.panels.filter(state => state === 'done').length;
+    now = `${done} of ${progress.panels.length} panels done${busyOnes.length ? `; ${busyOnes.join(', ')}` : ''}.`;
+  }
+  box.replaceChildren(head, strip, el('p', 'press-now', now));
+}
+const elapsedText = since => {
+  const s = Math.max(0, Math.round((Date.now() + clockSkew - Date.parse(since)) / 1000));
+  return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
+};
 
 // Stories that were reset stay readable; list them under the page.
 async function loadShelf() {
@@ -460,6 +554,8 @@ document.addEventListener('keydown', event => {
 setInterval(() => {
   const timer = $('timer');
   if (timer) timer.textContent = timerText(timer.dataset.closes, timer.dataset.what);
+  const elapsed = $('elapsed');
+  if (elapsed) elapsed.textContent = elapsedText(elapsed.dataset.since);
 }, 1000);
 
 async function loop() {
