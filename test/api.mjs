@@ -4,7 +4,7 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
-const dataDir = mkdtempSync(join(tmpdir(), 'tidebound-'));
+const dataDir = mkdtempSync(join(tmpdir(), 'demoepos-'));
 process.env.DATA_DIR = dataDir;
 const { createServer } = await import('../server/server.mjs');
 const { startJob, getJob } = await import('../server/jobs.mjs');
@@ -18,7 +18,7 @@ try {
   assert.equal(await (await get('/healthz')).text(), 'ok');
 
   let status = await (await get('/api/status')).json();
-  assert.equal(status.app, 'tidebound');
+  assert.equal(status.app, 'demoepos');
   assert.equal(status.lastTick, null);
   assert.equal(status.openrouter.keyConfigured, false);
 
@@ -38,7 +38,7 @@ try {
   assert.equal((await get('/api/jobs/nope')).status, 404);
 
   const page = await get('/');
-  assert.match(await page.text(), /Tidebound/);
+  assert.match(await page.text(), /Demoepos/);
   assert.equal((await get('/../package.json')).status, 404);
   console.log('ok: api');
 } finally {

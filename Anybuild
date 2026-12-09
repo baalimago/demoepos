@@ -1,4 +1,4 @@
-# How Wasmer's Git deploys build and serve Tidebound (https://github.com/wasmerio/anybuild).
+# How Wasmer's Git deploys build and serve Demoepos (https://github.com/wasmerio/anybuild).
 # Without this file Anybuild sees public/index.html and serves it as a static site, so the
 # Node server (API and the cron tick) never runs. Same setup as baalimago/auto-story.
 
@@ -19,4 +19,4 @@ config = node_config(
 
 build = node_build(config)
 
-node_serve(config, build, name = "tidebound")
+node_serve(config, build, name = "demoepos")

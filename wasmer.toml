@@ -1,5 +1,5 @@
 [package]
-description = "Tidebound: a community-voted, AI-generated daily comic"
+description = "Demoepos: a community-voted, AI-generated daily comic"
 entrypoint = "serve"
 
 [dependencies]

@@ -1,4 +1,4 @@
-# Tidebound
+# Demoepos
 
 A comic you steer. Each poll cycle the community votes on what the characters do, and an AI
 writes the next chapter and paints it as comic panels. Built on the learnings of

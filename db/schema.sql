@@ -1,4 +1,4 @@
--- Tidebound schema v3 (Postgres). Single tenant. Times in UTC; budgets by UTC day.
+-- Demoepos schema v3 (Postgres). Single tenant. Times in UTC; budgets by UTC day.
 
 -- World -------------------------------------------------------------------
 create table universe (

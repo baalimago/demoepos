@@ -1,5 +1,5 @@
 kind: wasmer.io/App.v0
-name: tidebound
+name: demoepos
 owner: baalimago
 package: .
 locality:
@@ -9,7 +9,7 @@ capabilities:
   memory:
     limit: 953.7 MiB
 volumes:
-  - name: tidebound-data
+  - name: demoepos-data
     mount: /data
 jobs:
   # The scheduler. It only claims due work and starts it in the background, then answers

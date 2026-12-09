@@ -29,7 +29,7 @@ function serveStatic(res, pathname) {
 
 export function status() {
   return {
-    app: 'tidebound',
+    app: 'demoepos',
     version: config.version,
     time: new Date().toISOString(),
     lastTick: lastTick(),
@@ -61,5 +61,5 @@ export function createServer() {
 }
 
 if (import.meta.url === `file://${process.argv[1]}` || process.argv[1]?.endsWith('server.mjs')) {
-  createServer().listen(config.port, () => console.log(`tidebound ${config.version} listening on :${config.port}`));
+  createServer().listen(config.port, () => console.log(`demoepos ${config.version} listening on :${config.port}`));
 }
