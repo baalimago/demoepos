@@ -101,6 +101,9 @@ const when = iso => (iso ? new Date(iso).toLocaleString([], { dateStyle: 'medium
 const field = (label, control, hint) => h('label', { class: 'field' }, h('span', {}, label), control, hint && h('small', {}, hint));
 const mark = () => { dirty = true; };
 
+const TABS = [['now', 'Now'], ['story', 'Story'], ['direction', 'Direction'], ['chapters', 'Chapters'], ['costs', 'Costs'], ['engine', 'Engine room']];
+let tab = location.hash.slice(1) || 'now';
+
 function draw() {
   $('login').hidden = true;
   const desk = $('desk');
@@ -113,12 +116,25 @@ function draw() {
   }
   const story = S.story;
   const current = S.chapters.find(chapter => chapter.n === story.current) || null;
+  // One thing at a time: the status stays on top, and tabs choose what is below it.
+  const waiting = (S.genesis?.suggestions || []).filter(item => item.state === 'pending').length;
+  const badge = { now: current?.state === 'review' ? 'draft' : waiting ? String(waiting) : '', engine: story.error ? '!' : '' };
+  if (!TABS.some(([id]) => id === tab)) tab = 'now';
+  const body = {
+    now: () => [stage(story, current)],
+    story: () => [bible(story) || h('section', { class: 'card' }, h('h2', {}, 'The story'), h('p', { class: 'muted' }, 'This story was not founded by a vote, so it has no written premise here.'), artStyle(story)), h('section', { class: 'card' }, h('h2', {}, 'Sound'), soundtrack(story))],
+    direction: () => [direction(story)],
+    chapters: () => [chapterList() || h('section', { class: 'card' }, h('h2', {}, 'Chapters and votes'), h('p', { class: 'muted' }, 'Finished chapters and how their votes went will be listed here.'))],
+    costs: () => [costs(story)],
+    engine: () => [engineRoom(story)],
+  }[tab]();
   desk.replaceChildren(
     summary(story, current),
-    h('div', { class: 'columns' },
-      h('div', { class: 'col' }, stage(story, current), chapterList()),
-      h('div', { class: 'col side' }, bible(story), direction(story), costs(story), engineRoom(story)),
-    ),
+    h('nav', { class: 'tabs', role: 'tablist', 'aria-label': 'Sections of the desk' }, TABS.map(([id, label]) => h('button', {
+      class: id === tab ? 'tab on' : 'tab', type: 'button', role: 'tab', 'aria-selected': String(id === tab),
+      onclick: () => { if (dirty && !window.confirm('You have unsaved edits on this tab. Leave them?')) return; dirty = false; tab = id; history.replaceState(null, '', `#${id}`); draw(); },
+    }, label, badge[id] ? h('span', { class: 'badge' }, badge[id]) : null))),
+    h('div', { class: 'tab-body', role: 'tabpanel' }, body),
   );
 }
 
@@ -196,7 +212,7 @@ function artStyle(story) {
 // The story's looping background music: made once, played only for readers who switch it on.
 function soundtrack(story) {
   const note = h('input', { type: 'text', maxLength: 300, value: story.soundNote || '', placeholder: 'Optional: how it should sound, e.g. lone fiddle and creaking timber, slow' });
-  return h('details', { open: Boolean(story.audio || story.audioError) }, h('summary', {}, 'Soundtrack'),
+  return h('div', {},
     story.audio
       ? [h('audio', { controls: true, loop: true, preload: 'none', src: story.audio.src }), h('p', { class: 'muted' }, `Made ${when(story.audio.at)} by ${story.audio.model || S.models.music}, ${Math.round(story.audio.bytes / 1024)} KB. Readers hear it only after pressing "Sound" on the page.`)]
       : h('p', { class: 'muted' }, 'This story has no soundtrack yet. One short instrumental loop costs about $0.04.'),
@@ -512,7 +528,6 @@ function engineRoom(story) {
       const newest = S.chapters.at(-1);
       return newest?.looks?.length ? h('ul', { class: 'looks' }, newest.looks.map((look, index) => h('li', {}, h('b', {}, `Panel ${index + 1}: `), lookNote(look)))) : null;
     })(),
-    soundtrack(story),
     reset,
     h('dl', { class: 'facts-list' },
       h('div', {}, h('dt', {}, 'Narrator'), h('dd', {}, S.models.text)),

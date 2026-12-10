@@ -133,3 +133,11 @@ legend { padding: 0 8px; font-size: 12px; letter-spacing: .1em; text-transform: 
 .login label.show { display: flex; align-items: center; gap: 8px; margin: 10px 0 0; font-weight: 400; font-size: 14px; }
 .login label.show input { width: auto; }
 .login input[aria-invalid="true"] { outline: 2px solid #ff8a7a; }
+
+.tabs { position: sticky; top: 0; z-index: 5; display: flex; gap: 4px; margin: 0 0 20px; padding: 8px 0; overflow-x: auto; background: var(--night); border-bottom: 1px solid #2d4963; }
+.tab { flex: none; padding: 9px 16px; border: 1px solid transparent; border-radius: 8px; background: none; color: var(--muted); font: inherit; font-weight: 700; cursor: pointer; }
+.tab:hover { color: var(--paper); }
+.tab.on { background: var(--deep); border-color: #2d4963; color: var(--lamp); }
+.tab .badge { margin-left: 8px; padding: 1px 7px; border-radius: 999px; background: var(--accent); color: var(--ink); font-size: 11px; }
+.tab-body { max-width: 900px; }
+.tab-body .card:empty { display: none; }
