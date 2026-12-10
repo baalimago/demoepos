@@ -451,7 +451,7 @@ body:not(.arranging) .fx-pick { display: none; }
 /* ---- panels come in one by one ---- */
 .panels .panel::before { content: none !important; }
 .panel { transition: opacity .35s ease, transform .35s ease; }
-.panel.later { opacity: 0; transform: translateY(10px); cursor: pointer; }
+.panel.later { opacity: 0; transform: translateY(10px); cursor: pointer; transition: none; }
 .panel.later * { pointer-events: none; }
 .panel:not(.now) .frame .art img, .panel:not(.now) .frame .fx { animation-play-state: running !important; }
 .panel:not(.now) .frame .fx { opacity: revert-layer; }
