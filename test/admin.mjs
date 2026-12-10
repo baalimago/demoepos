@@ -333,6 +333,26 @@ try {
   assert.equal(tune.headers.get('content-type'), 'audio/wav');
   assert.equal((await tune.arrayBuffer()).byteLength, 2044);
   assert.match(stub.calls.findLast(item => item.body.modalities).body.messages[0].content, /no vocals[^]*slow fiddle|slow fiddle[^]*no vocals/);
+  // Roles: a reader account is no admin until the desk says so; then its own session opens the desk.
+  {
+    const post = (path, body, jar) => fetch(base + path, { method: 'POST', headers: { 'content-type': 'application/json', ...(jar ? { cookie: jar } : {}) }, body: JSON.stringify(body) });
+    const made = await post('/api/account/register', { name: 'Ada', email: 'ada@example.test', password: 'a long password' });
+    assert.equal(made.status, 200);
+    const jar = made.headers.getSetCookie().map(item => item.split(';')[0]).join('; ');
+    assert.equal((await fetch(`${base}/api/admin/state`, { headers: { cookie: jar } })).status, 401);
+    assert.equal((await call('/api/admin/role', { email: 'nobody@example.test', role: 'admin' })).status, 404);
+    assert.equal((await call('/api/admin/role', { email: 'ada@example.test', role: 'owner' })).status, 400);
+    assert.equal((await call('/api/admin/role', { email: 'Ada@Example.test', role: 'admin' })).body.role, 'admin');
+    const asAda = await fetch(`${base}/api/admin/state`, { headers: { cookie: jar } });
+    assert.equal(asAda.status, 200);
+    const seen = await asAda.json();
+    assert.equal(seen.admin, 'Ada');
+    assert.deepEqual(seen.admins, [{ name: 'Ada', email: 'ada@example.test' }]);
+    assert.equal((await (await fetch(`${base}/api/me`, { headers: { cookie: jar } })).json()).user.role, 'admin');
+    assert.equal((await post('/api/admin/dials', {}, jar)).status, 200);
+    assert.equal((await call('/api/admin/role', { email: 'ada@example.test', role: 'reader' })).status, 200);
+    assert.equal((await fetch(`${base}/api/admin/state`, { headers: { cookie: jar } })).status, 401);
+  }
   // The director drags lettering into place: one pair per caption and line, kept with the panel.
   {
     const now = (await call('/api/admin/state')).body, n = now.story.current, first = now.chapters.find(chapter => chapter.n === n).script.panels[0];

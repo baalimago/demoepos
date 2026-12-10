@@ -126,7 +126,7 @@ function draw() {
     direction: () => [direction(story)],
     chapters: () => [chapterList() || h('section', { class: 'card' }, h('h2', {}, 'Chapters and votes'), h('p', { class: 'muted' }, 'Finished chapters and how their votes went will be listed here.'))],
     costs: () => [costs(story)],
-    engine: () => [engineRoom(story)],
+    engine: () => [engineRoom(story), adminsCard()],
   }[tab]();
   desk.replaceChildren(
     summary(story, current),
@@ -514,6 +514,18 @@ function costs(story) {
   );
 }
 
+// Who may use the desk: reader accounts with the admin role, next to the desk's own sign-ins.
+function adminsCard() {
+  const email = h('input', { type: 'email', placeholder: 'email of a registered reader', 'aria-label': 'Email of the account', autocomplete: 'off' });
+  const grant = role => act('role', { email: email.value, role }, role === 'admin' ? 'That account can now use the desk.' : 'That account is a reader again.');
+  return h('section', { class: 'card' },
+    h('h2', {}, 'Who can use the desk'),
+    h('p', { class: 'muted' }, 'A reader account with the admin role signs in on the reader page and can open the desk and arrange lettering. Desk sign-ins from auth.json keep working.'),
+    (S.admins || []).length ? h('ul', { class: 'looks' }, S.admins.map(user => h('li', {}, h('b', {}, `${user.name} `), user.email || ''))) : h('p', { class: 'muted' }, 'No reader account has the admin role yet.'),
+    h('div', { class: 'row' }, email,
+      h('button', { type: 'button', onclick: () => grant('admin') }, 'Make admin'),
+      h('button', { type: 'button', onclick: () => grant('reader') }, 'Remove admin')));
+}
 function engineRoom(story) {
   const paused = story.status === 'paused';
   const mode = h('select', { 'aria-label': 'How the new story starts', onchange: mark }, h('option', { value: 'genesis' }, 'A founding vote by the readers'), h('option', { value: 'seed' }, 'The built-in story, The Salt Lantern'));

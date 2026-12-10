@@ -7,7 +7,7 @@
 // so a signed-in reader has one vote per poll on every device, and their votes can be listed.
 // Room is left for what comes later: `role` and `credits` exist on every user and are unused.
 import { createHash, randomBytes } from 'node:crypto';
-import { unlinkSync } from 'node:fs';
+import { readdirSync, unlinkSync } from 'node:fs';
 import { join } from 'node:path';
 import { config } from './config.mjs';
 import { readJson, writeJson } from './store.mjs';
@@ -29,7 +29,7 @@ const byIndex = (kind, key) => { const hit = readJson(indexFile(kind, key)); ret
 const point = (kind, key, user) => writeJson(indexFile(kind, key), { user: user.id });
 
 // What the page may know about the signed-in reader. The email goes only to its owner.
-export const publicUser = user => (user ? { id: user.id, name: user.name, email: user.email || null, via: [user.hash ? 'email' : null, ...Object.keys(user.providers || {})].filter(Boolean), favorites: user.favorites || [] } : null);
+export const publicUser = user => (user ? { id: user.id, name: user.name, role: user.role === 'admin' ? 'admin' : 'reader', email: user.email || null, via: [user.hash ? 'email' : null, ...Object.keys(user.providers || {})].filter(Boolean), favorites: user.favorites || [] } : null);
 
 function createUser({ name, email = null, emailVerified = false, hash = null, providers = {}, reader = null }) {
   // The browser's anonymous voting id becomes the account's, so earlier votes come along,
@@ -177,4 +177,21 @@ export async function finishOAuth(provider, { code, state }, reader) {
   }
   if (!user) user = createUser({ name: me.name, email: me.email && !byIndex('email', me.email) ? me.email : null, emailVerified: Boolean(me.email), providers: { [provider]: String(me.sub) }, reader });
   return startSession(user);
+}
+
+// ---- roles -----------------------------------------------------------------------------------
+// Two roles for now: 'reader' and 'admin'. An admin account may use the director's desk.
+export const isAdmin = user => Boolean(user && user.role === 'admin');
+export function setRole(email, role) {
+  if (role !== 'admin' && role !== 'reader') throw fail('The role is "admin" or "reader".');
+  const address = emailOf(email);
+  const user = address ? byIndex('email', address) : null;
+  if (!user) throw fail('No account is registered with that email. They need to sign up on the reader page first.', 404);
+  saveUser({ ...user, role });
+  return { name: user.name, role };
+}
+export function listAdmins() {
+  let files = [];
+  try { files = readdirSync(dir('users')); } catch {}
+  return files.map(file => readJson(dir('users', file))).filter(isAdmin).map(user => ({ name: user.name, email: user.email || null }));
 }

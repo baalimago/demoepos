@@ -258,16 +258,26 @@ async function admin(req, res, pathname) {
     res.setHeader('set-cookie', `admin=${session.token}; Path=/; Max-Age=${session.maxAge}; HttpOnly; SameSite=Strict; Secure`);
     return send(res, 200, { name: session.name });
   }
-  const name = sessionOf(req);
+  // Two ways in: a desk sign-in (auth.json), or a reader account that has the admin role.
+  const account = accounts.userOf(req);
+  const name = sessionOf(req) || (accounts.isAdmin(account) ? account.name : null);
   if (!name) return send(res, 401, { error: 'Sign in first.' });
   // How this request reached us, for checking which address the limits see (admin only).
   if (action === 'whoami' && req.method === 'GET') return send(res, 200, { client: clientOf(req), forwardedFor: req.headers['x-forwarded-for'] || null, realIp: req.headers['x-real-ip'] || null, socket: req.socket.remoteAddress || null, headers: Object.keys(req.headers).filter(name => /forward|real-ip|client|via|cf-|fly-|true-/.test(name)) });
-  if (action === 'state' && req.method === 'GET') return send(res, 200, { admin: name, ...engine.directorView(), jobs: recentJobs(8), lastTick: lastTick() });
+  if (action === 'state' && req.method === 'GET') return send(res, 200, { admin: name, admins: accounts.listAdmins(), ...engine.directorView(), jobs: recentJobs(8), lastTick: lastTick() });
   if (!post) return send(res, 405, { error: 'POST only' }, { allow: 'POST' });
   const body = await readBody(req, 32_768);
   let job = null;
   switch (action) {
-    case 'logout': signOut(req); res.setHeader('set-cookie', 'admin=; Path=/; Max-Age=0; HttpOnly; SameSite=Strict; Secure'); return send(res, 200, { ok: true });
+    case 'logout': {
+      signOut(req);
+      const cookies = ['admin=; Path=/; Max-Age=0; HttpOnly; SameSite=Strict; Secure'];
+      // An admin account signed out at the desk is signed out altogether, or the desk would let them straight back in.
+      if (accounts.isAdmin(account)) { accounts.endSession(req); cookies.push('account=; Path=/; Max-Age=0; HttpOnly; SameSite=Lax; Secure'); }
+      res.setHeader('set-cookie', cookies);
+      return send(res, 200, { ok: true });
+    }
+    case 'role': return send(res, 200, { ok: true, ...accounts.setRole(body.email, body.role), admins: accounts.listAdmins() });
     case 'dials': engine.setDials(body); break;
     case 'generate': job = engine.generateNow(body); break;
     case 'draft/save': engine.saveDraft(body.script); break;

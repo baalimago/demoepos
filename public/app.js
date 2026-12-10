@@ -153,6 +153,7 @@ function openMine() {
     }
     parts.push(list);
   } else parts.push(el('p', 'sheet-note', 'Press the star beside a chapter title to keep it here.'));
+  if (me.user.role === 'admin') { const desk = el('a', 'sheet-go', "Open the director's desk"); desk.href = '/admin'; parts.push(desk); }
   const out = el('button', 'sheet-go quiet', 'Sign out');
   out.type = 'button';
   out.onclick = async () => { try { setMe(await post('/api/account/logout', {})); } catch {} $('mine').close(); load(); };
