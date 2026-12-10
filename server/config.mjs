@@ -15,6 +15,7 @@ export const config = {
   dataDir: env.DATA_DIR || '/data',
   publicUrl: (env.PUBLIC_URL || '').replace(/\/+$/, ''), // e.g. https://demoepos.wasmer.app; else taken from the request
   publicDir: env.PUBLIC_DIR || mounted('/public', 'public'),
+  dbDir: env.DB_DIR || mounted('/db', 'db'), // db/migrations/*.sql
   // OpenRouter serves both the story model (chat) and the painter (POST /api/v1/images).
   openrouterKey: env.OPENROUTER_API_KEY || '',
   openrouterBase: env.OPENROUTER_BASE_URL || 'https://openrouter.ai/api/v1',

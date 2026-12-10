@@ -10,6 +10,16 @@ import * as accounts from './accounts.mjs';
 const { archiveView, engineStatus, genesisVote, heroVote, listArchive, pitchVote, publicView, shareView, suggest, vote } = engine;
 import { storyDir } from './store.mjs';
 import { activeJobs, getJob, recentJobs } from './jobs.mjs';
+import * as db from './db.mjs';
+import * as nodeCrypto from 'node:crypto';
+
+// What this runtime can do, measured once after start and shown on /api/status.
+const runtime = { node: process.version, argon2: typeof nodeCrypto.argon2 === 'function', scryptMs: null };
+function probeRuntime() {
+  const began = Date.now();
+  try { nodeCrypto.scrypt('probe', 'saltsaltsaltsalt', 32, { N: 2 ** 17, r: 8, p: 1, maxmem: 256 * 1024 * 1024 }, error => { runtime.scryptMs = error ? String(error.message).slice(0, 80) : Date.now() - began; }); }
+  catch (error) { runtime.scryptMs = String(error.message).slice(0, 80); }
+}
 
 const TYPES = {
   '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.mjs': 'text/javascript; charset=utf-8',
@@ -110,6 +120,8 @@ export function status() {
     activeJobs: activeJobs(),
     engine: engineStatus(),
     lastServerError,
+    db: db.dbStatus(),
+    runtime,
     openrouter: { keyConfigured: Boolean(config.openrouterKey), textModel: config.textModel || null, imageModel: config.imageModel || null },
   };
 }
@@ -377,4 +389,6 @@ if (import.meta.url === `file://${process.argv[1]}` || process.argv[1]?.endsWith
   process.on('unhandledRejection', error => console.error('unhandled rejection', error));
   process.on('uncaughtException', error => console.error('uncaught exception', error));
   createServer().listen(config.port, () => console.log(`demoepos ${config.version} listening on :${config.port}`));
+  probeRuntime();
+  if (db.configured()) db.ready().catch(() => {});
 }

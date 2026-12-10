@@ -8,6 +8,9 @@ locality:
 capabilities:
   memory:
     limit: 953.7 MiB
+  # One managed Postgres per app; Wasmer injects DB_HOST, DB_PORT, DB_NAME, DB_USERNAME, DB_PASSWORD.
+  database:
+    engine: postgres
 volumes:
   - name: demoepos-data
     mount: /data
