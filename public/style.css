@@ -507,19 +507,26 @@ body.reading .cover { padding-top: 24px; margin-top: 28px; }
 .box-drop { opacity: 0; }
 .box-button:hover, .box-button:focus-visible { transform: rotate(-3deg) scale(1.06); }
 .box-button:hover .box-note, .box-button:focus-visible .box-note { transform: translateY(0) rotate(4deg); }
-.box-button.dropping .box-note { transform: translateY(44px); transition: transform .2s ease-in; }
+/* While the sheet is out of the box there is no note in the slot: it slid up and became the sheet. */
+.box-button.out .box-note, .box-button.out:hover .box-note { transform: translateY(-22px) rotate(-4deg); opacity: 0; transition: transform .16s ease-in, opacity .1s ease-in .08s; animation: none; }
+.sheet.note { transform-origin: 50% 50%; will-change: transform; }
+.sheet.note::backdrop { animation: box-dim .5s ease both; }
+.sheet.note.leaving::backdrop { animation: box-undim .45s ease both; }
+.sheet.note.leaving { pointer-events: none; }
+@keyframes box-dim { from { opacity: 0; } } @keyframes box-undim { to { opacity: 0; } }
 .box-button:active { transform: scale(.96); }
 .box-bubble { position: absolute; right: 6px; bottom: 96px; padding: 7px 11px; white-space: nowrap; background: var(--paper); color: var(--ink); border: 2.5px solid var(--ink); border-radius: 14px; font-size: 13.5px; font-weight: 800; box-shadow: 3px 3px 0 var(--accent); opacity: 0; transform: translateY(8px) scale(.8); transform-origin: 80% 100%; pointer-events: none; }
 .box-bubble::after { content: ""; position: absolute; right: 26px; bottom: -9px; width: 12px; height: 12px; background: var(--paper); border-right: 2.5px solid var(--ink); border-bottom: 2.5px solid var(--ink); transform: rotate(45deg); }
-.box-button.dropping .box-bubble { opacity: 1; transform: none; transition: opacity .2s ease .75s, transform .3s cubic-bezier(.3, 1.6, .5, 1) .75s; }
+.box-button.dropping .box-bubble { opacity: 1; transform: none; transition: opacity .2s ease .38s, transform .3s cubic-bezier(.3, 1.6, .5, 1) .38s; }
 @media (prefers-reduced-motion: no-preference) {
   .box-note { animation: box-peek 5s ease-in-out 2s infinite; }
   .box-button:hover .box-note, .box-button.dropping .box-note { animation: none; }
-  .box-button.dropping .box-drop { animation: box-drop .75s cubic-bezier(.5, 0, .9, .6) both; }
-  .box-button.dropping { animation: box-gulp .5s ease .68s both; }
+  .box-button.dropping .box-drop { animation: box-drop .3s cubic-bezier(.5, 0, .9, .6) both; }
+  .box-button.dropping { animation: box-gulp .5s ease .24s both; }
 }
 @keyframes box-peek { 0%, 86%, 100% { transform: translateY(12px) rotate(-4deg); } 90% { transform: translateY(4px) rotate(3deg); } 94% { transform: translateY(10px) rotate(-5deg); } }
-@keyframes box-drop { 0% { opacity: 1; transform: translateY(-24px) rotate(-14deg); } 65% { opacity: 1; transform: translateY(42px) rotate(3deg); } 100% { opacity: 1; transform: translateY(80px) rotate(0); } }
+/* The last stretch of the sheet's trip: the folded scrap slips through the slot. */
+@keyframes box-drop { 0% { opacity: 1; transform: translateY(34px); } 100% { opacity: 1; transform: translateY(80px); } }
 @keyframes box-gulp { 0% { transform: none; } 30% { transform: scale(1.12, .86); } 60% { transform: scale(.94, 1.1) translateY(-6px); } 100% { transform: none; } }
 :fullscreen .box-button { display: none; }
 @media print { .box-button { display: none; } }

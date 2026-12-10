@@ -47,12 +47,63 @@ button.setAttribute('aria-label', 'Suggestion box: drop us a note');
 button.setAttribute('aria-haspopup', 'dialog');
 document.body.append(button, dialog);
 
-button.addEventListener('click', () => { error.textContent = ''; dialog.showModal(); text.focus(); });
-// The note goes into the slot, the box gives a little jump and says thanks.
+// ---- the sheet travels: out of the slot and up to the middle of the page, and back again -------
+// One path, played forwards to open and backwards to close: the sheet is a scrap of paper at
+// the slot, rises in an arc while it unfolds and grows, and settles as the page you write on.
+const calm = () => window.matchMedia('(prefers-reduced-motion: reduce)').matches || typeof dialog.animate !== 'function';
+const REST = 'rotate(-0.6deg)';
+function path() {
+  // From the sheet's resting place to the slot in the box's lid.
+  const sheet = dialog.getBoundingClientRect(), box = button.getBoundingClientRect();
+  const dx = box.left + box.width * 0.5 - (sheet.left + sheet.width / 2);
+  const dy = box.top + box.height * 0.34 - (sheet.top + sheet.height / 2);
+  const tiny = Math.max(0.03, (box.width * 0.3) / sheet.width);
+  return [
+    { offset: 0, transform: `translate(${dx}px, ${dy}px) scale(${tiny}, ${tiny * 0.25}) rotate(0deg)`, opacity: 0 },
+    { offset: 0.08, transform: `translate(${dx}px, ${dy - box.height * 0.28}px) scale(${tiny}, ${tiny * 0.8}) rotate(-4deg)`, opacity: 1 },
+    { offset: 0.45, transform: `translate(${dx * 0.62}px, ${dy * 0.5 - 70}px) scale(${0.3}, ${0.26}) rotate(-12deg)`, opacity: 1 },
+    { offset: 0.8, transform: `translate(${dx * 0.12}px, ${dy * 0.06 - 26}px) scale(0.9, 0.92) rotate(3deg)`, opacity: 1 },
+    { offset: 1, transform: `translate(0, 0) scale(1) ${REST}`, opacity: 1 },
+  ];
+}
+let moving = null;
+function open() {
+  if (dialog.open) return;
+  error.textContent = '';
+  button.classList.remove('dropping');
+  button.classList.add('out'); // the note in the slot slides up: it is the sheet you are about to get
+  dialog.classList.remove('leaving');
+  dialog.showModal();
+  if (calm()) { text.focus(); return; }
+  moving?.cancel();
+  moving = dialog.animate(path(), { duration: 620, easing: 'cubic-bezier(.3, .1, .25, 1)' });
+  moving.finished.then(() => text.focus(), () => {});
+}
+// sent: the note stays in the box, which gulps and says thanks. Otherwise the blank sheet goes
+// back to waiting in the slot.
+async function shut(sent = false) {
+  if (!dialog.open || dialog.classList.contains('leaving')) return;
+  if (!calm()) {
+    dialog.classList.add('leaving'); // the dimmed backdrop clears while the sheet travels
+    moving?.cancel();
+    moving = dialog.animate(path().reverse().map((frame, index, all) => ({ ...frame, offset: 1 - frame.offset, easing: index < all.length - 1 ? 'ease-in-out' : undefined })), { duration: sent ? 560 : 460, easing: 'cubic-bezier(.5, 0, .75, .3)', fill: 'forwards' });
+    await moving.finished.catch(() => {});
+  }
+  dialog.close();
+  dialog.classList.remove('leaving');
+  moving?.cancel();
+  if (sent) dropNote(); else button.classList.remove('out');
+}
+button.addEventListener('click', open);
+// Every way out takes the same road back: the ×, Escape, a click on the dimmed page.
+close.addEventListener('submit', event => { event.preventDefault(); shut(); });
+dialog.addEventListener('cancel', event => { event.preventDefault(); shut(); });
+dialog.addEventListener('click', event => { if (event.target === dialog) { const r = dialog.getBoundingClientRect(); if (event.clientX < r.left || event.clientX > r.right || event.clientY < r.top || event.clientY > r.bottom) shut(); } });
+// The note is in: the box gives a little jump and says thanks, then a fresh sheet peeks out.
 function dropNote() {
   button.classList.remove('dropping'); void button.offsetWidth; // start the animation afresh
   button.classList.add('dropping');
-  setTimeout(() => button.classList.remove('dropping'), 3200);
+  setTimeout(() => button.classList.remove('dropping', 'out'), 3000);
 }
 text.addEventListener('input', () => { count.textContent = `${text.value.length} / 1000`; });
 // Typing here must not turn pages or trigger the reader's other keys.
@@ -65,9 +116,8 @@ form.addEventListener('submit', async event => {
     const response = await fetch('/api/suggestion', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ text: text.value, page: location.pathname, website: trap.value }) });
     const json = await response.json().catch(() => ({}));
     if (!response.ok) throw new Error(json.error || 'That did not work. Try again in a moment.');
+    await shut(true); // the note flies off with its words still on it
     text.value = ''; count.textContent = '0 / 1000';
-    dialog.close();
-    dropNote();
   } catch (problem) { error.textContent = problem.message; }
   send.disabled = false;
 });
