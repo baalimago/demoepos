@@ -439,15 +439,25 @@ const KINDS = {
 // row of side branches down each flank, longest low on the stem and shorter toward the tip, each
 // branch feathered with barbs of its own.
 function sheet(layer) { const c = document.createElement('canvas'); c.width = Math.round(layer.w * layer.ratio); c.height = Math.round(layer.h * layer.ratio); const g = c.getContext('2d'); g.scale(layer.ratio, layer.ratio); return [c, g]; }
-const FERN = [{ speed: 30, width: 1.5, alpha: 0.5, gap: 4.6 }, { speed: 24, width: 1.0, alpha: 0.42, gap: 3.1 }, { speed: 18, width: 0.7, alpha: 0.34, gap: 0 }];
+// Frost keeps off the people: clear of every face (with room to spare) and of the core of every figure.
+function guarded(layer, x, y) {
+  for (const subject of layer.keep || []) {
+    if (subject.kind !== 'face' && subject.kind !== 'figure') continue;
+    const [x0, y0, x1, y1] = subject.box, wide = x1 - x0, tall = y1 - y0, pad = subject.kind === 'face' ? -0.35 : 0.22;
+    const fx = x / layer.w, fy = y / layer.h;
+    if (fx > x0 + wide * pad && fx < x1 - wide * pad && fy > y0 + tall * pad && fy < y1 - tall * pad) return true;
+  }
+  return false;
+}
+const FERN = [{ speed: 24, width: 2.2, alpha: 0.62, gap: 3.6 }, { speed: 20, width: 1.5, alpha: 0.54, gap: 2.6 }, { speed: 16, width: 1.05, alpha: 0.46, gap: 0 }];
 KINDS.frost = {
   count: (area, u) => clamp(area / (40000 * u * u), 5, 14),
   init(layer) {
-    [layer.ice, layer.iceG] = sheet(layer); layer.age = 0; layer.grains = 0; layer.want = clamp((layer.w + layer.h) * 0.9 / layer.u, 400, 1500);
+    [layer.ice, layer.iceG] = sheet(layer); layer.age = 0; layer.grains = 0; layer.want = clamp((layer.w + layer.h) * 2.4 / layer.u, 1000, 4200);
     const { w, h, u } = layer, reach = Math.min(w, h); layer.tips = [];
-    const frond = (x, y, angle, length, wait) => layer.tips.push({ x, y, angle, left: length, full: length, gap: 0, gen: 0, side: Math.random() < 0.5 ? 1 : -1, curve: (Math.random() < 0.5 ? -1 : 1) * rnd(0.003, 0.009) / u, wait });
-    for (const [x, y] of [[0, 0], [w, 0], [0, h], [w, h]]) frond(x, y, Math.atan2(h / 2 - y, w / 2 - x) + rnd(-0.35, 0.35), reach * rnd(0.3, 0.46), rnd(2));
-    const along = (from, to, place, inward) => { for (let at = from + rnd(60, 130) * u; at < to - 50 * u; at += rnd(45, 105) * u) { const big = Math.random() < 0.45; frond(...place(at), inward + rnd(-0.6, 0.6), reach * (big ? rnd(0.2, 0.36) : rnd(0.07, 0.15)), rnd(1, 9)); } };
+    const frond = (x, y, angle, length, wait) => !guarded(layer, x + Math.cos(angle) * 12 * u, y + Math.sin(angle) * 12 * u) && layer.tips.push({ x, y, angle, left: length, full: length, gap: 0, gen: 0, side: Math.random() < 0.5 ? 1 : -1, curve: (Math.random() < 0.5 ? -1 : 1) * rnd(0.003, 0.009) / u, wait });
+    for (const [x, y] of [[0, 0], [w, 0], [0, h], [w, h]]) frond(x, y, Math.atan2(h / 2 - y, w / 2 - x) + rnd(-0.35, 0.35), reach * rnd(0.17, 0.25), rnd(2));
+    const along = (from, to, place, inward) => { for (let at = from + rnd(20, 50) * u; at < to - 20 * u; at += rnd(20, 48) * u) { const big = Math.random() < 0.4; frond(...place(at), inward + rnd(-0.7, 0.7), reach * (big ? rnd(0.1, 0.17) : rnd(0.045, 0.09)), rnd(0.5, 8)); } };
     along(0, w, at => [at, 0], Math.PI / 2); along(0, w, at => [at, h], -Math.PI / 2); along(0, h, at => [0, at], 0); along(0, h, at => [w, at], Math.PI);
     if (layer.glass) { layer.glass.style.transition = 'none'; layer.glass.style.opacity = '0'; void layer.glass.offsetWidth; layer.glass.style.transition = 'opacity 9s ease-out'; layer.glass.style.opacity = '1'; }
   },
@@ -464,13 +474,13 @@ KINDS.frost = {
       g.globalAlpha = kind.alpha * (1 - 0.45 * grown); g.lineWidth = kind.width * u * (1 - 0.5 * grown);
       g.beginPath(); g.moveTo(tip.x, tip.y); g.lineTo(x, y); g.stroke();
       tip.x = x; tip.y = y; tip.left -= step; tip.gap += step;
-      if (kind.gap && tip.gap >= kind.gap * u && layer.tips.length < 2200) {
+      if (kind.gap && tip.gap >= kind.gap * u && layer.tips.length < 4000) {
         tip.gap = 0; tip.side = -tip.side;
         // a stem's branches swell just above its foot and shrink to nothing at the tip; a branch's barbs just shrink
-        const length = tip.gen === 0 ? tip.full * 0.4 * (grown < 0.1 ? 0.3 + grown * 7 : (1 - grown) ** 0.85) * rnd(0.75, 1.1) : Math.min(8 * u, tip.left * 0.5) * rnd(0.6, 1.1);
+        const length = tip.gen === 0 ? tip.full * 0.46 * (grown < 0.1 ? 0.3 + grown * 7 : (1 - grown) ** 0.85) * rnd(0.75, 1.1) : Math.min(8 * u, tip.left * 0.5) * rnd(0.6, 1.1);
         if (length > 1.6 * u) layer.tips.push({ x, y, angle: tip.angle + tip.side * rnd(0.85, 1.05), left: length, full: length, gap: 0, gen: tip.gen + 1, side: tip.side, curve: -tip.side * rnd(0.004, 0.012) / u, wait: rnd(0.25) });
       }
-      if (tip.left <= 0.01 || x < -20 || y < -20 || x > w + 20 || y > h + 20) layer.tips.splice(i, 1);
+      if (tip.left <= 0.01 || x < -20 || y < -20 || x > w + 20 || y > h + 20 || guarded(layer, x, y)) layer.tips.splice(i, 1);
     }
     g.shadowBlur = 0; g.shadowColor = 'transparent';
     if (layer.grains >= layer.want) return;
@@ -480,7 +490,8 @@ KINDS.frost = {
       const x = edge < w ? edge : edge < 2 * w ? edge - w : edge < 2 * w + h ? depth : w - depth;
       const y = edge < w ? depth : edge < 2 * w ? h - depth : edge < 2 * w + h ? edge - 2 * w : edge - 2 * w - h;
       const thin = Math.exp(-depth / (reach * 0.05));
-      stamp(g, SNOW, x + rnd(-2, 2) * u, y + rnd(-2, 2) * u, rnd(0.6, 2.4) * u, rnd(0.05, 0.18) * (0.35 + 0.65 * thin));
+      if (depth > 6 * u && guarded(layer, x, y)) continue;
+      stamp(g, SNOW, x + rnd(-2, 2) * u, y + rnd(-2, 2) * u, rnd(0.8, 3.2) * u, rnd(0.08, 0.26) * (0.35 + 0.65 * thin));
     }
   },
   birth(layer, p) { const { w, h } = layer, edge = rnd(4) | 0, depth = rnd(0.01, 0.1) * Math.min(w, h); p.x = edge === 0 ? depth : edge === 1 ? w - depth : rnd(w); p.y = edge === 2 ? depth : edge === 3 ? h - depth : rnd(h); p.ph = rnd(TAU); p.fq = rnd(0.3, 0.9); p.r = rnd(1.2, 2.4) * layer.u; },
@@ -615,11 +626,11 @@ document.addEventListener('visibilitychange', wake);
 // Put a live layer over a picture: the glow of its lights always, and the weather when the
 // effect is one drawn here. Returns false when the kind is one the style sheet draws
 // (glare, flicker, flash, shake), so the caller adds that layer too.
-export function weather(art, fx, img) {
+export function weather(art, fx, img, keep = null) {
   const drawn = CANVAS_KINDS.includes(fx?.kind);
   fx = drawn ? fx : { kind: null, at: null, wind: null };
   const canvas = document.createElement('canvas'); canvas.className = `fx fx-canvas fx-live-${fx.kind || 'lights'}`; canvas.setAttribute('aria-hidden', 'true');
-  const layer = { canvas, g: canvas.getContext('2d'), kind: fx.kind, fx, img, art, panel: art.closest('.panel'), w: 0, h: 0, u: 1, t: rnd(50), dt: 0.016, seed: rnd(TAU), parts: [], air: makeAir(), seen: false, slow: 0, thin: 1, map: null, tried: false };
+  const layer = { canvas, g: canvas.getContext('2d'), kind: fx.kind, fx, img, art, keep, panel: art.closest('.panel'), w: 0, h: 0, u: 1, t: rnd(50), dt: 0.016, seed: rnd(TAU), parts: [], air: makeAir(), seen: false, slow: 0, thin: 1, map: null, tried: false };
   if (fx.kind === 'frost') { // the clouded pane itself: it blurs and whitens what is behind it, least in the middle
     layer.glass = document.createElement('i'); layer.glass.className = 'fx fx-glass'; layer.glass.setAttribute('aria-hidden', 'true'); art.append(layer.glass);
   }
