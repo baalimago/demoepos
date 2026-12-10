@@ -427,21 +427,23 @@ body:not(.arranging) .fx-pick { display: none; }
 
 /* ---- one panel at a time: the one being read moves, the rest hold still and dim ---- */
 .frame .art { transition: filter .35s ease; }
-body:not(.arranging) .panel:not(.now) .frame .art { filter: brightness(.62) saturate(.75); }
+body:not(.arranging) .panel:not(.now) .frame .art { filter: brightness(.8); }
 .panel:not(.now) .frame .art img, .panel:not(.now) .frame .art, .panel:not(.now) .frame .fx { animation-play-state: paused !important; }
 .panel:not(.now) .frame .fx { opacity: .35; }
 .panel.now { box-shadow: 8px 8px 0 rgba(0, 0, 0, .45), 0 0 0 2px var(--lamp); }
-/* ---- the motion matches the mood ---- */
+/* ---- motion is rare and gentle: a still page by default, a slow push-in on tense and
+   frantic panels while they are being read, and weather only where a panel has it ---- */
 @media (prefers-reduced-motion: no-preference) {
-  .panel.energy-tense .frame .art img { animation-duration: 7s; }
-  .panel.energy-frantic .frame .art img { animation-duration: 3.2s; animation-timing-function: ease-in-out; }
-  .panel.energy-tense .frame .art { animation: handheld 5s ease-in-out infinite; }
-  .panel.energy-frantic .frame .art { animation: handheld-hard .9s linear infinite; }
-  .panel.energy-frantic .frame .art::after { content: ''; position: absolute; inset: 0; z-index: 1; pointer-events: none; background: radial-gradient(ellipse at center, transparent 45%, rgba(120, 0, 0, .38) 100%); animation: pulse-danger 1.1s ease-in-out infinite alternate; }
-  .panel.energy-frantic .fx-rain { animation-duration: .26s; } .panel.energy-frantic .fx-snow { animation-duration: 3.5s; } .panel.energy-frantic .fx-dust { animation-duration: 5s; } .panel.energy-frantic .fx-fog { animation-duration: 5s; } .panel.energy-frantic .fx-sparks { animation-duration: .6s; } .panel.energy-frantic .fx-flicker { animation-duration: 1.4s; }
-  .panel.energy-tense .fx-snow { animation-duration: 6s; } .panel.energy-tense .fx-fog { animation-duration: 8s; } .panel.energy-tense .fx-flicker { animation-duration: 2.4s; }
-  .panel:not(.now) .frame .art::after { animation-play-state: paused; opacity: .3; }
+  .frame .art img, .frame .art.drift-1 img, .frame .art.drift-2 img { animation: none; }
+  .panel.energy-tense.now .frame .art img { animation: push-in 30s ease-out 1 both; }
+  .panel.energy-frantic.now .frame .art img { animation: push-in 14s ease-out 1 both; }
+  .panel.now.hit-shake .frame { animation: hit-shake .4s ease-out .2s 1 both; }
+  .panel.now.hit-flash .fx-flash { animation: hit-flash .9s ease-out .2s 1 both; }
+  .fx-rain { opacity: .55; } .fx-snow { opacity: .7; animation-duration: 14s; } .fx-dust { opacity: .5; animation-duration: 30s; } .fx-fog { opacity: .5; animation-duration: 30s; } .fx-embers { opacity: .7; animation-duration: 11s; }
+  .fx-sparks { animation: rise-sparks 6s linear infinite; opacity: .8; }
+  .fx-glare { animation-duration: 9s; } .fx-flicker { animation-duration: 7s; opacity: .7; }
 }
-@keyframes handheld { 0%, 100% { transform: translate(0, 0) rotate(0); } 25% { transform: translate(.3%, -.25%) rotate(.12deg); } 50% { transform: translate(-.25%, .3%) rotate(-.1deg); } 75% { transform: translate(.2%, .2%) rotate(.08deg); } }
-@keyframes handheld-hard { 0%, 100% { transform: translate(0, 0) rotate(0) scale(1.02); } 12% { transform: translate(.7%, -.5%) rotate(.3deg) scale(1.02); } 27% { transform: translate(-.6%, .6%) rotate(-.35deg) scale(1.02); } 41% { transform: translate(.5%, .4%) rotate(.2deg) scale(1.02); } 58% { transform: translate(-.7%, -.4%) rotate(-.25deg) scale(1.02); } 73% { transform: translate(.4%, .7%) rotate(.3deg) scale(1.02); } 88% { transform: translate(-.4%, -.6%) rotate(-.2deg) scale(1.02); } }
-@keyframes pulse-danger { from { opacity: .35; } to { opacity: 1; } }
+@keyframes push-in { from { transform: scale(1); } to { transform: scale(1.045); } }
+@keyframes hit-shake { 20% { transform: translate(-2px, 1px); } 45% { transform: translate(2px, -1px); } 70% { transform: translate(-1px, 0); } 100% { transform: none; } }
+@keyframes hit-flash { 0% { opacity: 0; } 15% { opacity: .45; } 100% { opacity: 0; } }
+
