@@ -349,7 +349,7 @@ async function admin(req, res, pathname) {
     case 'draft/rewrite': job = engine.rewriteDraft(body.note); break;
     case 'repaint': job = engine.repaint(body.chapter); break;
     case 'letters': engine.setLetters(body.chapter, body.panel, body.spots); break;
-    case 'effect': engine.setEffect(body.chapter, body.panel, body.effect, body.at, body.wind); break;
+    case 'effect': engine.setEffect(body.chapter, body.panel, body.effect, body.at, body.wind, body.sfx); break;
     case 'cast/sheets': job = engine.writeSheets(body.note); break;
     case 'comment/remove': engine.removeComment(body.chapter, body.id); break;
     case 'soundtrack': job = engine.makeSoundtrack(body.note); break;

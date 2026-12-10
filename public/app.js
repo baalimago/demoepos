@@ -344,7 +344,7 @@ function render() {
     article.dataset.n = String(chapter.n);
     article.replaceChildren(...drawChapter(chapter));
     article.querySelectorAll('.panel').forEach(letter);
-    steppedAt = 0; focusPanel(article.querySelector('.panel'), false); steppedAt = 0;
+    startReveal();
     article.querySelectorAll('.die').forEach(die => rollWatch.observe(die));
   }
 
@@ -486,7 +486,7 @@ function drawChapter(chapter) {
       // moving the lettering, which may hang over the frame's edge.
       const art = el('div', `art drift-${index % 3}`);
       figure.classList.add(`energy-${panel.energy || 'calm'}`);
-      figure.addEventListener('click', event => { if (!arranging && !figure.classList.contains('now') && !event.target.closest('button, a, select')) { event.stopPropagation(); focusPanel(figure, false); } }, true);
+      figure.addEventListener('click', event => { if (figure.classList.contains('later')) { event.stopPropagation(); stepPanel(1); } }, true);
       art.append(img);
       if (!calm) addFx(figure, art, panel.fx);
       frame.append(art);
@@ -654,33 +654,66 @@ const rollWatch = new IntersectionObserver(entries => {
   }
 }, { threshold: 0.9 });
 
-// One panel is being read at a time: it moves, the others hold still and dim. Scrolling picks
-// the panel nearest the middle of the screen; Space, S and W (or a click) step through them.
-let steppedAt = 0;
+// A chapter opens on its first panel; the rest are hidden and come in one by one, in reading
+// order, on Space, a click where the next one will appear, or the button. A chapter that was
+// read to its end before opens whole.
 const figures = () => [...document.querySelectorAll('#chapter .panel')];
-function focusPanel(figure, scroll = true) {
-  for (const other of figures()) other.classList.toggle('now', other === figure);
-  if (figure && scroll) { steppedAt = Date.now(); figure.scrollIntoView({ block: 'center', behavior: calm ? 'auto' : 'smooth' }); }
-  else if (figure) steppedAt = Date.now();
+const readKey = () => `read:${view?.story.key}`;
+function readChapters() { try { const list = JSON.parse(localStorage.getItem(readKey())); return Array.isArray(list) ? list : []; } catch { return []; } }
+function setNow(figure) { for (const other of figures()) other.classList.toggle('now', other === figure); }
+function stepBar() {
+  let bar = $('step');
+  if (!bar) {
+    bar = el('div', 'step-bar'); bar.id = 'step';
+    const next = el('button', 'step-next', 'Next panel'); next.type = 'button'; next.onclick = () => stepPanel(1);
+    const all = el('button', 'step-all', 'Show all'); all.type = 'button'; all.onclick = () => revealAll();
+    bar.append(next, all); document.body.append(bar);
+  }
+  bar.hidden = arranging || !$('chapter') || $('chapter').hidden || !figures().some(figure => figure.classList.contains('later'));
+}
+function startReveal() {
+  const all = figures(), whole = arranging || archive || readChapters().includes(shown);
+  all.forEach((figure, index) => figure.classList.toggle('later', !whole && index > 0));
+  setNow(whole ? null : all[0] || null);
+  stepBar();
+}
+function revealAll() {
+  const all = figures();
+  for (const figure of all) figure.classList.remove('later');
+  setNow(null);
+  if (all.length && view && !archive) { try { localStorage.setItem(readKey(), JSON.stringify([...new Set([...readChapters(), shown])])); } catch {} }
+  stepBar();
+}
+// The full-screen moment: a short flash, and the panel's sound word across the page.
+function bigMoment(figure) {
+  if (calm) return;
+  const panel = figure.panel || {};
+  const loud = panel.sfx || panel.fx?.kind === 'flash' || panel.fx?.kind === 'shake';
+  if (!loud) return;
+  const veil = el('div', 'screen-flash');
+  if (panel.sfx) veil.append(el('b', 'whapow', panel.sfx));
+  document.body.append(veil);
+  setTimeout(() => veil.remove(), 1300);
 }
 function stepPanel(by) {
-  const all = figures(), at = all.findIndex(figure => figure.classList.contains('now'));
-  const next = all[at + by];
-  if (next) return focusPanel(next);
-  if (by < 0) return;
+  const all = figures(), count = all.filter(figure => !figure.classList.contains('later')).length;
+  if (by > 0 && count < all.length) {
+    const next = all[count];
+    next.classList.remove('later');
+    setNow(next);
+    bigMoment(next);
+    if (count + 1 === all.length) revealAll(), setNow(next);
+    stepBar();
+    const box = next.getBoundingClientRect();
+    if (box.top < 0 || box.bottom > innerHeight) next.scrollIntoView({ block: box.height > innerHeight ? 'start' : 'center', behavior: calm ? 'auto' : 'smooth' });
+    return;
+  }
+  if (by < 0) { if (count > 1 && all[count - 1].classList.contains('now')) { all[count - 1].classList.add('later'); setNow(all[count - 2]); stepBar(); } return; }
   // Past the last panel: on to what follows the chapter, then to the next chapter.
   const after = [$('onward'), $('ballot')].find(node => node && !node.hidden);
-  if (after && after.getBoundingClientRect().top > innerHeight * 0.6) { focusPanel(null); steppedAt = Date.now(); after.scrollIntoView({ block: 'center', behavior: calm ? 'auto' : 'smooth' }); }
+  if (after && after.getBoundingClientRect().top > innerHeight * 0.6) after.scrollIntoView({ block: 'center', behavior: calm ? 'auto' : 'smooth' });
   else if (view && shown < view.chapters.length) go(shown + 1);
 }
-function nearestPanel() {
-  if (Date.now() - steppedAt < 900) return;
-  const middle = innerHeight / 2;
-  let best = null, gap = Infinity;
-  for (const figure of figures()) { const box = figure.getBoundingClientRect(); if (box.bottom < 0 || box.top > innerHeight) continue; const d = Math.abs((box.top + box.bottom) / 2 - middle); if (d < gap - 4) { gap = d; best = figure; } }
-  if (best && !best.classList.contains('now')) for (const other of figures()) other.classList.toggle('now', other === best);
-}
-{ let queued = false; addEventListener('scroll', () => { if (queued) return; queued = true; requestAnimationFrame(() => { queued = false; nearestPanel(); }); }, { passive: true }); }
 
 const seenWatch = new IntersectionObserver(entries => {
   for (const entry of entries) {
@@ -1246,6 +1279,7 @@ function arrangeBar() {
     reset.hidden = !arranging;
     note.textContent = arranging ? 'Drag a caption or bubble, or pick an effect in a panel\'s corner. Every change is saved for all readers.' : '';
     document.querySelectorAll('.panel').forEach(figure => { figure.classList.add('seen'); letter(figure); });
+    if (arranging) { figures().forEach(figure => figure.classList.remove('later')); setNow(null); } stepBar();
   };
   reset.onclick = async () => {
     const figures = [...document.querySelectorAll('#chapter .panel')];

@@ -1123,6 +1123,7 @@ export function cleanShot(raw, index = 0) {
     size: pick(raw?.size, SHOT_SIZES, ['wide', 'medium', 'close'][index] || 'medium'),
     angle: pick(raw?.angle, SHOT_ANGLES, 'eye'),
     light: text(raw?.light, 120), mood: text(raw?.mood, 60),
+    sfx: text(raw?.sfx, 12).replace(/[^\p{L}!?\- ]/gu, ''),
     effect: EFFECTS.includes(String(raw?.effect || '').toLowerCase().trim()) ? String(raw.effect).toLowerCase().trim() : 'none',
   };
 }
@@ -1260,7 +1261,7 @@ function narratorPrompt(story, chapter) {
     '{',
     '  "title": "chapter title, at most 6 words",',
     '  "recap": "one or two sentences of what happened, for your own memory",',
-    '  "panels": [ exactly 3 panels: { "picture": "what the painter paints: who is in it (at most 3 characters, by name; often 1 or 2 is better), exactly what each is doing with their hands and eyes, the expression on each face and what their body shows (e.g. wide-eyed and flinching back; jaw set, shoulders hunched; slumped and grey with tiredness), and the few things around them that matter. Plain and physical, at most 60 words. No adjectives of grandeur. No text in the picture.", "shot": { "size": "wide | full | medium | close | detail | over-shoulder", "angle": "eye | low | high | top | side | behind", "light": "where the light comes from and how strong, at most 12 words", "mood": "at most 4 words, matching what happens in this panel, e.g. tense and still / weary / playful / sudden alarm", "effect": "none | rain | snow | fog | dust | sparks | embers | glare | flicker | shake | flash: a light moving effect the page lays over this picture. Only what is physically in this very panel: rain or snow falling where the picture is (never indoors), fog or steam drifting, dust or ash in the air, sparks from a fire or a weld, shake for one hard impact or blast, flash for lightning or an explosion. Most panels are none." }, "caption": "narration box, at most 20 words, or empty string", "lines": [ { "speaker": "name", "text": "at most 16 words" } ] } ],',
+    '  "panels": [ exactly 3 panels: { "picture": "what the painter paints: who is in it (at most 3 characters, by name; often 1 or 2 is better), exactly what each is doing with their hands and eyes, the expression on each face and what their body shows (e.g. wide-eyed and flinching back; jaw set, shoulders hunched; slumped and grey with tiredness), and the few things around them that matter. Plain and physical, at most 60 words. No adjectives of grandeur. No text in the picture.", "shot": { "size": "wide | full | medium | close | detail | over-shoulder", "angle": "eye | low | high | top | side | behind", "light": "where the light comes from and how strong, at most 12 words", "mood": "at most 4 words, matching what happens in this panel, e.g. tense and still / weary / playful / sudden alarm", "sfx": "almost always empty. At most one panel in a chapter, and only at a true peak (a blast, a crash, a blow), may carry one comic sound word of at most 10 letters such as KRAK! or WHAM!; it bursts across the whole screen as that panel is revealed", "effect": "none | rain | snow | fog | dust | sparks | embers | glare | flicker | shake | flash: a light moving effect the page lays over this picture. Only what is physically in this very panel: rain or snow falling where the picture is (never indoors), fog or steam drifting, dust or ash in the air, sparks from a fire or a weld, shake for one hard impact or blast, flash for lightning or an explosion. Most panels are none." }, "caption": "narration box, at most 20 words, or empty string", "lines": [ { "speaker": "name", "text": "at most 16 words" } ] } ],',
     last
       ? '  "tempo": "quiet | rising | peak",\n  "dilemma": "",\n  "options": [],'
       : asking
@@ -1645,6 +1646,7 @@ const withLayout = (chapter, id = STORY_ID) => chapter.script.panels.map((panel,
   keep: chapter.images?.[index] && !chapter.visions?.[index]?.failed ? chapter.visions?.[index]?.subjects || null : null,
   placed: chapter.script.panels[index]?.placed || null,
   // The director's pick wins, then what the picture check saw, then the narrator's guess.
+  sfx: (panel.sfx ?? panel.shot?.sfx) || null,
   energy: energyOf(panel.energy || chapter.visions?.[index]?.energy, panel.shot?.mood),
   fx: panel.fx !== undefined ? cleanFx(panel.fx) : chapter.visions?.[index]?.fx || cleanFx(panel.shot?.effect),
 }));
@@ -2094,7 +2096,7 @@ export function setLetters(n, index, spots) {
 }
 
 // The director sets or clears the moving effect on a published panel.
-export function setEffect(n, index, effect, at = null, wind = null) {
+export function setEffect(n, index, effect, at = null, wind = null, sfx = undefined) {
   const chapter = loadChapter(STORY_ID, Number(n));
   const panel = chapter?.script?.panels?.[index];
   if (!panel) throw bad('Unknown chapter or panel.', 400);
@@ -2103,7 +2105,8 @@ export function setEffect(n, index, effect, at = null, wind = null) {
   // Keep the spot the picture check found when the director only changes the kind.
   const seen = chapter.visions?.[index]?.fx;
   const fx = cleanFx({ kind: value, at: at ?? seen?.at, wind: wind ?? seen?.wind }); // null = no effect, by the director's choice
-  const panels = chapter.script.panels.map((item, i) => (i === index ? { ...item, fx } : item));
+  const word = sfx === undefined ? undefined : text(sfx, 12);
+  const panels = chapter.script.panels.map((item, i) => (i === index ? { ...item, fx, ...(word === undefined ? {} : { sfx: word }) } : item));
   saveChapter(STORY_ID, { ...chapter, script: { ...chapter.script, panels } });
 }
 

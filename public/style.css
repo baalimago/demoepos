@@ -427,10 +427,10 @@ body:not(.arranging) .fx-pick { display: none; }
 
 /* ---- one panel at a time: the one being read moves, the rest hold still and dim ---- */
 .frame .art { transition: filter .35s ease; }
-body:not(.arranging) .panel:not(.now) .frame .art { filter: brightness(.8); }
+
 .panel:not(.now) .frame .art img, .panel:not(.now) .frame .art, .panel:not(.now) .frame .fx { animation-play-state: paused !important; }
 .panel:not(.now) .frame .fx { opacity: .35; }
-.panel.now { box-shadow: 8px 8px 0 rgba(0, 0, 0, .45), 0 0 0 2px var(--lamp); }
+
 /* ---- motion is rare and gentle: a still page by default, a slow push-in on tense and
    frantic panels while they are being read, and weather only where a panel has it ---- */
 @media (prefers-reduced-motion: no-preference) {
@@ -447,3 +447,24 @@ body:not(.arranging) .panel:not(.now) .frame .art { filter: brightness(.8); }
 @keyframes hit-shake { 20% { transform: translate(-2px, 1px); } 45% { transform: translate(2px, -1px); } 70% { transform: translate(-1px, 0); } 100% { transform: none; } }
 @keyframes hit-flash { 0% { opacity: 0; } 15% { opacity: .45; } 100% { opacity: 0; } }
 
+
+/* ---- panels come in one by one ---- */
+.panels .panel::before { content: none !important; }
+.panel { transition: opacity .35s ease, transform .35s ease; }
+.panel.later { opacity: 0; transform: translateY(10px); cursor: pointer; }
+.panel.later * { pointer-events: none; }
+.panel:not(.now) .frame .art img, .panel:not(.now) .frame .fx { animation-play-state: running !important; }
+.panel:not(.now) .frame .fx { opacity: revert-layer; }
+.step-bar { position: fixed; left: 50%; bottom: 18px; transform: translateX(-50%); z-index: 25; display: flex; gap: 8px; align-items: center; }
+.step-bar[hidden] { display: none; }
+.step-next { padding: 12px 22px; border: 3px solid var(--ink); background: var(--lamp); color: var(--ink); font: inherit; font-weight: 800; font-size: 16px; cursor: pointer; box-shadow: 5px 5px 0 rgba(0,0,0,.5); }
+.step-next::after { content: '  \25B8'; }
+.step-all { padding: 8px 12px; border: 2px solid rgba(255,255,255,.4); background: rgba(13,17,23,.85); color: var(--paper); font: inherit; font-size: 13px; cursor: pointer; }
+.screen-flash { position: fixed; inset: 0; z-index: 40; pointer-events: none; display: grid; place-items: center; background: rgba(255,255,255,.55); animation: screen-flash 1.2s ease-out 1 both; }
+.whapow { font-family: var(--display); font-weight: 400; font-size: clamp(64px, 18vw, 240px); line-height: 1; text-transform: uppercase; color: var(--lamp); -webkit-text-stroke: 4px var(--ink); text-shadow: 8px 8px 0 var(--accent); transform: rotate(-6deg); animation: whapow 1.2s cubic-bezier(.2, 1.4, .4, 1) 1 both; }
+@keyframes screen-flash { 0% { background: rgba(255,255,255,.6); opacity: 1; } 25% { background: rgba(255,255,255,0); } 75% { opacity: 1; } 100% { background: rgba(255,255,255,0); opacity: 0; } }
+@keyframes whapow { 0% { transform: rotate(-6deg) scale(.3); } 30% { transform: rotate(-6deg) scale(1.08); } 45%, 100% { transform: rotate(-6deg) scale(1); } }
+/* the foot of the reading page sits close together */
+body.reading main { padding-bottom: 0; }
+body.reading .shelf { margin-top: 20px; }
+body.reading .cover { padding-top: 24px; margin-top: 28px; }
