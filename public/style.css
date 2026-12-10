@@ -69,7 +69,8 @@ h1 { margin: 0; font-family: var(--display); font-weight: 400; text-transform: u
 .panels.lay-tall-right .panel.tall { grid-column: 2; grid-row: 1 / span 2; }
 .panel.wide.half .frame .caption { max-width: 62%; }
 .panel.wide.half .frame .bubble { max-width: 52%; }
-.frame { position: relative; overflow: hidden; background: linear-gradient(135deg, #1a2b3d, #14283c); outline: 2px solid var(--paper); outline-offset: -6px; }
+.frame { position: relative; overflow: hidden; background: linear-gradient(135deg, #1a2b3d, #14283c); border: 2px solid var(--paper); box-sizing: border-box; }
+.panel { padding: 4px; }
 .panel.wide .frame { aspect-ratio: 16 / 9; }
 .panel.tall .frame { aspect-ratio: 4 / 5; }
 .frame img { display: block; width: 100%; height: 100%; object-fit: cover; }
