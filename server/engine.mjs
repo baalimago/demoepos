@@ -1160,7 +1160,9 @@ export const LAYOUTS = {
 const layoutOf = script => (LAYOUTS[script?.layout] ? script.layout : 'wide-top');
 const shapesOf = script => LAYOUTS[layoutOf(script)];
 function layoutFor(earlier) {
-  const names = Object.keys(LAYOUTS);
+  // 'tall-right' is still drawn for chapters that have it, but no longer handed out: two strips
+  // on the left and a tall panel on the right can be read in two orders.
+  const names = Object.keys(LAYOUTS).filter(name => name !== 'tall-right');
   return earlier.length ? names[(names.indexOf(layoutOf(earlier.at(-1).script)) + 1) % names.length] : names[0];
 }
 

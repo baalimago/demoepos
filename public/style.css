@@ -327,3 +327,9 @@ a.jump { display: inline-block; color: inherit; font-weight: 800; }
 .behind[open] > summary { margin-bottom: 12px; }
 .behind .verdict { margin-bottom: 0; }
 .behind .result { margin-top: 18px; }
+
+/* Side-by-side layouts carry small reading-order numbers; in one column the order is plain. */
+.panels.lay-tall-left, .panels.lay-tall-right { counter-reset: panel; }
+.panels.lay-tall-left .panel, .panels.lay-tall-right .panel { position: relative; counter-increment: panel; }
+.panels.lay-tall-left .panel::before, .panels.lay-tall-right .panel::before { content: counter(panel); position: absolute; z-index: 3; top: -12px; left: -12px; width: 26px; height: 26px; display: grid; place-items: center; border-radius: 50%; background: var(--paper); color: var(--ink); border: 2px solid var(--ink); font-size: 13px; font-weight: 800; font-variant-numeric: tabular-nums; }
+@media (max-width: 620px) { .panels .panel::before { display: none !important; } }
