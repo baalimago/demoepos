@@ -141,3 +141,20 @@ legend { padding: 0 8px; font-size: 12px; letter-spacing: .1em; text-transform: 
 .tab .badge { margin-left: 8px; padding: 1px 7px; border-radius: 999px; background: var(--accent); color: var(--ink); font-size: 11px; }
 .tab-body { max-width: 900px; }
 .tab-body .card:empty { display: none; }
+
+/* People: the user table and one user's page */
+.people-wrap { overflow-x: auto; margin-top: 12px; }
+.people { width: 100%; border-collapse: collapse; font-size: 14px; }
+.people th { text-align: left; font-size: 12px; letter-spacing: .1em; text-transform: uppercase; color: var(--muted); font-weight: 700; padding: 6px 10px 6px 0; border-bottom: 1px solid #2d4963; white-space: nowrap; }
+.people td { padding: 8px 10px 8px 0; border-bottom: 1px solid #1f3449; vertical-align: middle; }
+.people tr.on td { background: #12263a; }
+.people small { color: var(--muted); }
+.people .chip, .user h2 .chip { margin-left: 4px; vertical-align: middle; }
+.user-facts { display: grid; grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); gap: 10px 20px; margin: 12px 0; }
+.fact span { display: block; font-size: 12px; letter-spacing: .1em; text-transform: uppercase; color: var(--muted); }
+.fact b { overflow-wrap: anywhere; }
+.check { display: flex; align-items: center; gap: 8px; margin: 10px 0; font-size: 14px; }
+.card .row { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; margin: 10px 0; }
+.card .row > input { flex: 1 1 220px; width: auto; }
+.card .row > select, .card select { min-height: 44px; padding: 8px 12px; background: #0c1a28; color: var(--paper); border: 1px solid #3b526a; border-radius: 8px; font: inherit; }
+.chip.ok { color: var(--sea); } .chip.bad { color: #ff7b72; }

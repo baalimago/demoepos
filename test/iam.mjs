@@ -116,7 +116,7 @@ try {
   assert.equal((await helper.call('/api/admin/dials', {})).status, 200);
   assert.equal((await helper.call('/api/admin/users')).status, 200);
   assert.equal((await helper.call('/api/admin/users/role', { user: 'gita@example.test', role: 'admin' })).status, 403);
-  // Gita becomes a moderator: the desk opens, moderation works, steering and user lists do not.
+  // Gita becomes a moderator: the desk opens, moderation works, steering and handing out roles do not.
   assert.equal((await boss.call('/api/admin/users/role', { user: 'gita@example.test', role: 'moderator' })).status, 200);
   assert.equal((await boss.call('/api/admin/users/role', { user: 'gita@example.test', role: 'emperor' })).status, 400);
   const gitaId = users.find(user => user.name === 'Gita').id;
@@ -126,7 +126,8 @@ try {
   assert.equal((await mod.call('/api/admin/comment/remove', { chapter: 1, id: 'nope' })).status, 404); // allowed, nothing there
   assert.equal((await mod.call('/api/admin/dials', {})).status, 403);
   assert.equal((await mod.call('/api/admin/generate', {})).status, 403);
-  assert.equal((await mod.call('/api/admin/users')).status, 403);
+  assert.equal((await mod.call('/api/admin/users')).status, 200); // a moderator sees who is who
+  assert.equal((await mod.call('/api/admin/users/role', { user: 'gita@example.test', role: 'owner' })).status, 403);
   assert.equal((await mod.call('/api/admin/nonsense', {})).status, 404);
   // Taking the role back holds from the next request, with the same session.
   assert.equal((await boss.call('/api/admin/users/role', { user: gitaId, role: 'moderator', on: false })).status, 200);
@@ -137,7 +138,7 @@ try {
   // Disabling a user ends their sessions and their sign-in; enabling brings the account back.
   assert.equal((await boss.call('/api/admin/users/status', { user: 'helper', status: 'disabled' })).status, 200);
   assert.equal((await helper.call('/api/admin/state')).status, 401);
-  assert.equal((await browser().call('/api/admin/login', { name: 'helper', key: HELPER })).status, 401);
+  assert.equal((await browser().call('/api/admin/login', { name: 'helper', key: HELPER })).status, 403);
   assert.equal((await boss.call('/api/admin/users/status', { user: 'helper', status: 'active' })).status, 200);
   assert.equal((await helper.call('/api/admin/login', { name: 'helper', key: HELPER })).status, 200);
   // A reader who signs in at the desk form is told they have no access, and gets no session.
@@ -192,6 +193,58 @@ try {
   const actions = (await boss.call('/api/admin/audit?limit=300')).body.entries.map(entry => entry.action);
   for (const action of ['login.ok', 'login.fail', 'role.grant', 'role.revoke', 'user.disable', 'password.change', 'user.register', 'seed.apply']) assert.ok(actions.includes(action), action);
   assert.ok(!JSON.stringify((await boss.call('/api/admin/audit')).body).includes('127.0.0.1')); // addresses are never stored
+
+  // ---- moderation ----
+  {
+    const eve2 = browser();
+    assert.equal((await eve2.call('/api/account/login', { email: 'eve@example.test', password: 'an even longer password' })).status, 200);
+    assert.equal((await eve2.call('/api/comment', { chapter: 1, question: 0, option: 1, text: 'Buy my pills at example dot com' })).status, 200);
+    await eve2.call('/api/vote', { chapter: 1, question: 0, option: 1 });
+    // The desk sees the comment with its author, and the author's page with what they wrote and voted.
+    const feed = (await boss.call('/api/admin/comments')).body.comments;
+    assert.deepEqual([feed.length, feed[0].name, feed[0].banned, 'by' in feed[0]], [1, 'Eve', false, false]);
+    const page = (await boss.call(`/api/admin/user?id=${feed[0].user}`)).body.user;
+    assert.deepEqual([page.name, page.email, page.status, page.comments.length, page.votes.length, page.sessionList.length, page.hasPassword, page.seeded], ['Eve', 'eve@example.test', 'active', 1, 1, 1, true, false]);
+    assert.ok(!('reader' in page) && !('app' in page)); // the voting id stays on the server
+    assert.ok(page.history.some(entry => entry.action === 'password.change'));
+    assert.deepEqual((await boss.call('/api/admin/users?status=disabled')).body.users, []);
+    // A moderator may ban a reader, not someone of their own standing or above, and may not delete.
+    await boss.call('/api/admin/users/role', { user: 'gita@example.test', role: 'moderator' });
+    assert.equal((await mod.call('/api/admin/users/ban', { user: 'helper', reason: 'coup' })).status, 403);
+    assert.equal((await mod.call('/api/admin/users/delete', { user: page.id })).status, 403);
+    assert.equal((await mod.call('/api/admin/users/ban', { user: 'nobody@example.test' })).status, 404);
+    const ban = await mod.call('/api/admin/users/ban', { user: page.id, reason: 'Spam in the comments' });
+    assert.deepEqual([ban.status, ban.body.changed.status, ban.body.changed.removed], [200, 'disabled', undefined]);
+    assert.equal((await boss.call('/api/admin/comments')).body.comments[0].banned, true); // what they wrote stays unless asked
+    assert.deepEqual((await mod.call('/api/admin/users/content/remove', { user: page.id })).body.changed.removed, { comments: 1, suggestions: 0 });
+    // Banned: signed out at once, every sign-in refused, the address cannot be registered again, the comment is gone.
+    assert.equal((await eve2.call('/api/me')).body.user, null);
+    const refused = await browser().call('/api/account/login', { email: 'eve@example.test', password: 'an even longer password' });
+    assert.deepEqual([refused.status, refused.body.error], [403, 'This account has been banned.']);
+    assert.equal((await browser().call('/api/account/login', { email: 'eve@example.test', password: 'a wrong password' })).status, 401); // a stranger learns nothing
+    assert.equal((await browser().call('/api/account/register', { name: 'Eve', email: 'eve@example.test', password: 'yet another password' })).status, 409);
+    assert.deepEqual((await boss.call('/api/admin/comments')).body.comments, []);
+    const banned = (await boss.call(`/api/admin/user?id=${page.id}`)).body.user;
+    assert.deepEqual([banned.status, banned.statusReason, banned.statusChangedBy, banned.sessionList.length], ['disabled', 'Spam in the comments', 'Gita', 0]);
+    assert.deepEqual((await boss.call('/api/admin/users?status=disabled')).body.users.map(user => user.name), ['Eve']);
+    assert.equal((await boss.call('/api/admin/users')).body.counts.banned, 1);
+    // The ban is lifted: she can sign in again.
+    assert.equal((await mod.call('/api/admin/users/unban', { user: page.id })).status, 200);
+    assert.equal((await eve2.call('/api/account/login', { email: 'eve@example.test', password: 'an even longer password' })).status, 200);
+    // Deleting: not yourself, not a user auth.json would make again; otherwise the account and what it wrote are gone.
+    assert.equal((await boss.call('/api/admin/users/delete', { user: 'boss' })).status, 409);
+    assert.equal((await boss.call('/api/admin/users/delete', { user: 'helper' })).status, 409);
+    const gone = await boss.call('/api/admin/users/delete', { user: page.id });
+    assert.deepEqual([gone.status, gone.body.changed.deleted, gone.body.changed.removed.comments], [200, true, 0]);
+    assert.equal((await eve2.call('/api/me')).body.user, null);
+    assert.equal((await boss.call(`/api/admin/user?id=${page.id}`)).status, 404);
+    assert.equal((await db.one(`select count(*)::int as n from user_emails where email = 'eve@example.test'`)).n, 0);
+    assert.deepEqual((await boss.call('/api/admin/comments')).body.comments, []);
+    assert.equal((await browser().call('/api/account/register', { name: 'Eve', email: 'eve@example.test', password: 'yet another password' })).status, 200); // the address is free again
+    const record = (await boss.call('/api/admin/audit?limit=300')).body.entries.map(entry => entry.action);
+    for (const action of ['user.ban', 'user.unban', 'user.delete', 'user.content_remove']) assert.ok(record.includes(action), action);
+    await boss.call('/api/admin/users/role', { user: 'gita@example.test', role: 'moderator', on: false });
+  }
 
   // ---- auth.json changes ----
   // helper gets a new password in the file; the old one and the old sessions stop working.

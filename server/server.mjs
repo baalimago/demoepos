@@ -287,8 +287,20 @@ const DESK = {
   generate: 'story.generate', 'draft/rewrite': 'story.generate', repaint: 'story.generate', 'cast/sheets': 'story.generate', soundtrack: 'story.generate', 'chapter/rewrite': 'story.generate', relayout: 'story.generate',
   restart: 'story.restart', letters: 'story.letter', effect: 'story.letter',
   'comment/remove': 'comment.moderate', 'suggestion/approve': 'suggestion.moderate', 'suggestion/reject': 'suggestion.moderate',
-  role: 'iam.manage', 'users/role': 'iam.manage', 'users/status': 'iam.manage', 'users/signout': 'iam.manage',
+  role: 'iam.manage', 'users/role': 'iam.manage', 'users/status': 'iam.manage',
+  'users/signout': 'user.ban', 'users/ban': 'user.ban', 'users/unban': 'user.ban', 'users/content/remove': 'user.ban', 'users/delete': 'user.delete',
 };
+// One user for the desk: the account, plus what they wrote and how they voted on the running story.
+async function userView(who) {
+  const { app, reader, ...detail } = await iam.userDetail(who);
+  return { ...detail, comments: engine.commentsBy(app).map(({ by, ...item }) => item), suggestions: engine.suggestionsBy(reader), votes: engine.voteHistory(reader) };
+}
+async function removeContentOf(actor, uid) {
+  const { app, reader } = await iam.userDetail(uid);
+  const removed = { comments: engine.removeCommentsBy(app), suggestions: engine.rejectSuggestionsBy(reader) };
+  await iam.audit('user.content_remove', { actor: actor.uid, target: uid, detail: removed });
+  return removed;
+}
 const staffView = async () => (await iam.listStaff()).map(user => ({ name: user.name, username: user.username, email: user.email || null, roles: user.roles }));
 async function admin(req, res, pathname) {
   const action = pathname.slice('/api/admin/'.length);
@@ -323,7 +335,18 @@ async function admin(req, res, pathname) {
       const query = new URL(req.url, 'http://localhost').searchParams;
       if (action === 'roles') return send(res, 200, { roles: await iam.listRoles() });
       if (action === 'audit') return send(res, 200, { entries: await iam.recentAudit(query.get('limit')) });
-      return send(res, 200, { users: await iam.listUsers({ search: query.get('search') || '', role: query.get('role') || null, before: query.get('before') || null, limit: query.get('limit') }) });
+      return send(res, 200, { users: await iam.listUsers({ search: query.get('search') || '', role: query.get('role') || null, status: query.get('status') || null, before: query.get('before') || null, limit: query.get('limit') }), counts: await iam.userCounts() });
+    }
+    // One user, with what they wrote and how they voted.
+    if (action === 'user') {
+      if (!iam.can(user, 'iam.view')) return send(res, 403, { error: 'Your role does not allow that.' });
+      return send(res, 200, { user: await userView(new URL(req.url, 'http://localhost').searchParams.get('id')) });
+    }
+    // The newest comments on the running story, each with its author, for moderation.
+    if (action === 'comments') {
+      if (!iam.can(user, 'comment.moderate')) return send(res, 403, { error: 'Your role does not allow that.' });
+      const comments = engine.allComments(100), authors = await iam.usersByAppId(comments.map(item => item.by));
+      return send(res, 200, { comments: comments.map(({ by, ...item }) => ({ ...item, user: authors.get(by)?.id || null, banned: authors.get(by)?.status === 'disabled' })) });
     }
   }
   if (!post) return send(res, 405, { error: 'POST only' }, { allow: 'POST' });
@@ -342,6 +365,24 @@ async function admin(req, res, pathname) {
     case 'users/role': changed = await iam.setRole(user, body.user, String(body.role), body.on !== false); break;
     case 'users/status': changed = await iam.setStatus(user, body.user, body.status); break;
     case 'users/signout': changed = await iam.signOutUser(user, body.user); break;
+    case 'users/ban': {
+      changed = await iam.banUser(user, body.user, body.reason);
+      if (body.removeContent) changed.removed = await removeContentOf(user, changed.id);
+      break;
+    }
+    case 'users/unban': changed = await iam.unbanUser(user, body.user); break;
+    case 'users/content/remove': {
+      const target = await iam.requireRankOver(user, body.user);
+      changed = { id: target.id, name: target.name, removed: await removeContentOf(user, target.id) };
+      break;
+    }
+    case 'users/delete': {
+      // What they wrote goes first: once the user is gone, nothing says whose it was.
+      const target = await iam.deletable(user, body.user);
+      const removed = await removeContentOf(user, target.id);
+      changed = { ...(await iam.deleteUser(user, target.id)), removed };
+      break;
+    }
     case 'dials': engine.setDials(body); break;
     case 'generate': job = engine.generateNow(body); break;
     case 'draft/save': engine.saveDraft(body.script); break;

@@ -64,7 +64,7 @@ the people at the desk sign in the same way and differ only in their roles. The 
 - **Roles and permissions.** A role is a set of permissions and the server only ever checks
   permissions (`DESK` in `server/server.mjs` maps each desk action to one), so a new role is rows
   in the database, not code. Shipped: `reader` (comment, favourites), `moderator` (opens the desk,
-  removes comments, handles suggestions), `admin` (everything on the desk), `owner` (admin, and
+  removes comments, handles suggestions, sees and bans users below them), `admin` (everything on the desk), `owner` (admin, and
   decides who has which role). Rights are read on every request, so a change holds at once.
 - **Signing in.** An email or a username with a password, or Google or GitHub once their keys are
   set (`GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `GITHUB_CLIENT_ID`, `GITHUB_CLIENT_SECRET`;
@@ -104,7 +104,11 @@ Add a user, or give one a new password, with `make user <username>`: it asks for
 | `GET /api/admin/users?search=&role=&before=` | Users, newest first (needs `iam.view`) |
 | `GET /api/admin/roles`, `GET /api/admin/audit` | Roles with their permissions; the audit trail |
 | `POST /api/admin/users/role` | `{ user, role, on }`; `user` is an id, email or username (needs `iam.manage`) |
-| `POST /api/admin/users/status`, `/users/signout` | Disable or enable a user; end their sessions |
+| `GET /api/admin/user?id=` | One user: account, sessions, record, comments, suggestions, votes (needs `iam.view`) |
+| `GET /api/admin/comments` | The newest comments with their authors (needs `comment.moderate`) |
+| `POST /api/admin/users/ban`, `/users/unban` | `{ user, reason, removeContent }`; ends their sessions and refuses sign-in (needs `user.ban`) |
+| `POST /api/admin/users/signout`, `/users/content/remove` | End a user's sessions; remove their comments and suggestions (needs `user.ban`) |
+| `POST /api/admin/users/delete` | The account and what it wrote, for good (needs `user.delete`, owner only) |
 
 Tests need a Postgres: `npm test` starts a throwaway one from the local binaries, or uses
 `TEST_DATABASE_URL` (see `test/pg.mjs`).

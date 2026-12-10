@@ -231,7 +231,12 @@ export async function login({ identifier, password, require = null }, context = 
     await audit('login.fail', { target: user?.id || null, address: where, detail: { reason, identifier: sha(typed.toLowerCase()).toString('hex').slice(0, 16) } });
     throw fail(email ? 'That email and password do not match.' : 'That username and password do not match.', 401);
   };
-  if (!user || !matched || user.status !== 'active') await refuse(!user ? 'unknown' : !matched ? 'password' : 'disabled');
+  if (!user || !matched) await refuse(!user ? 'unknown' : 'password');
+  if (user.status !== 'active') {
+    // Said only to someone who knows the password, so it gives nothing away about other people's accounts.
+    await audit('login.fail', { target: user.id, address: where, detail: { reason: 'banned' } });
+    throw fail('This account has been banned.', 403);
+  }
   if (require && !can(await loadPrincipal(user.id), require)) {
     await audit('login.fail', { target: user.id, address: where, detail: { reason: `lacks ${require}` } });
     throw fail('That account has no access here.', 403);
@@ -355,7 +360,7 @@ export async function finishOAuth(provider, { code, state }, reader, context = {
   const uid = await db.tx(async t => {
     const known = await t.one('select i.user_id, u.status from user_identities i join users u on u.id = i.user_id where i.provider = $1 and i.subject = $2', [provider, subject]);
     if (known) {
-      if (known.status !== 'active') throw fail('That account is disabled.', 403);
+      if (known.status !== 'active') throw fail('This account has been banned.', 403);
       await t.query('update user_identities set last_used_at = now(), email = coalesce($3, email) where provider = $1 and subject = $2', [provider, subject, me.email]);
       return known.user_id;
     }
@@ -365,7 +370,7 @@ export async function finishOAuth(provider, { code, state }, reader, context = {
       // password and their sessions are dropped.
       const held = await t.one('select e.user_id, e.verified_at is not null as verified, u.status from user_emails e join users u on u.id = e.user_id where e.email = $1 for update of e', [me.email]);
       if (held) {
-        if (held.status !== 'active') throw fail('That account is disabled.', 403);
+        if (held.status !== 'active') throw fail('This account has been banned.', 403);
         if (!held.verified) {
           await t.query('delete from user_passwords where user_id = $1', [held.user_id]);
           await t.query('update sessions set revoked_at = now() where user_id = $1 and revoked_at is null', [held.user_id]);
@@ -391,17 +396,19 @@ const USER_ROW = `u.id, u.username, u.display_name as name, u.status, u.created_
   (select e.verified_at is not null from user_emails e where e.user_id = u.id and e.is_primary) as "emailVerified",
   array(select i.provider from user_identities i where i.user_id = u.id order by 1) as providers,
   array(select ur.role_id from user_roles ur join roles r on r.id = ur.role_id where ur.user_id = u.id order by r.rank desc) as roles,
-  (select count(*)::int from sessions s where s.user_id = u.id and s.revoked_at is null and s.expires_at > now() and s.idle_expires_at > now()) as sessions`;
+  (select count(*)::int from sessions s where s.user_id = u.id and s.revoked_at is null and s.expires_at > now() and s.idle_expires_at > now()) as sessions,
+  u.status_reason as "statusReason", u.status_changed_at as "statusChangedAt"`;
 
 // Keyset pages, newest first: `before` is the createdAt of the last row of the previous page.
-export async function listUsers({ search = '', role = null, before = null, limit = 50 } = {}) {
+export async function listUsers({ search = '', role = null, status = null, before = null, limit = 50 } = {}) {
   const like = clean(search, 80).toLowerCase();
   const rows = await db.many(
     `select ${USER_ROW} from users u
      where ($1 = '' or u.username like $1 || '%' or lower(u.display_name) like '%' || $1 || '%' or exists (select 1 from user_emails e where e.user_id = u.id and e.email like $1 || '%'))
        and ($2::text is null or exists (select 1 from user_roles ur where ur.user_id = u.id and ur.role_id = $2))
        and ($3::timestamptz is null or u.created_at < $3)
-     order by u.created_at desc limit $4`, [like, role, before, Math.min(200, Math.max(1, Number(limit) || 50))]);
+       and ($5::text is null or u.status = $5)
+     order by u.created_at desc limit $4`, [like, role, before, Math.min(200, Math.max(1, Number(limit) || 50)), status === 'active' || status === 'disabled' ? status : null]);
   return rows;
 }
 // Everyone who may open the desk.
@@ -457,6 +464,7 @@ export async function setStatus(actor, who, status) {
 export async function signOutUser(actor, who) {
   const target = await findUser(who);
   if (!target) throw fail('No account matches that.', 404);
+  await guardRank(actor, target);
   await endSessions(target.id, { except: target.id === actor?.uid ? actor.session : null });
   await audit('session.revoke_all', { actor: actor?.uid || null, target: target.id });
   return { id: target.id, name: target.name };
@@ -466,6 +474,95 @@ export const recentAudit = (limit = 100) => db.many(
   `select a.id, a.at, a.action, a.detail, actor.display_name as actor, target.display_name as target
    from audit_log a left join users actor on actor.id = a.actor_id left join users target on target.id = a.target_id
    order by a.id desc limit $1`, [Math.min(500, Math.max(1, Number(limit) || 100))]);
+
+// ---- moderation of users (callers check 'iam.view', 'user.ban', 'user.delete') ------------------
+export const userCounts = () => db.one(`select count(*)::int as total, count(*) filter (where status = 'disabled')::int as banned, count(*) filter (where created_at > now() - interval '7 days')::int as "newThisWeek" from users`);
+
+// Everything the desk shows about one user. `app` is the id their comments carry in the story
+// files and `reader` their voting id: both stay on the server, for looking up what they wrote.
+export async function userDetail(who) {
+  const found = await findUser(who);
+  if (!found) throw fail('No account matches that.', 404);
+  const user = await db.one(
+    `select ${USER_ROW}, coalesce(u.legacy_id, u.id::text) as app, u.reader_id as reader, u.credits,
+       (select display_name from users b where b.id = u.status_changed_by) as "statusChangedBy",
+       exists (select 1 from auth_seed a where a.user_id = u.id) as seeded,
+       exists (select 1 from user_passwords p where p.user_id = u.id) as "hasPassword",
+       (select coalesce(max(r.rank), 0) from user_roles ur join roles r on r.id = ur.role_id where ur.user_id = u.id) as rank
+     from users u where u.id = $1`, [found.id]);
+  const sessions = await db.many(
+    `select id, method, created_at as "createdAt", last_seen_at as "lastSeenAt", user_agent as device from sessions
+     where user_id = $1 and revoked_at is null and expires_at > now() and idle_expires_at > now() order by last_seen_at desc limit 20`, [found.id]);
+  const grants = await db.many(`select ur.role_id as role, ur.source, ur.granted_at as "grantedAt", g.display_name as "grantedBy" from user_roles ur join roles r on r.id = ur.role_id left join users g on g.id = ur.granted_by where ur.user_id = $1 order by r.rank desc`, [found.id]);
+  const history = await db.many(
+    `select a.at, a.action, a.detail, actor.display_name as actor from audit_log a left join users actor on actor.id = a.actor_id
+     where a.target_id = $1 or a.actor_id = $1 order by a.id desc limit 25`, [found.id]);
+  const favorites = (await db.one('select count(*)::int as n from user_favorites where user_id = $1', [found.id])).n;
+  return { ...user, reader: user.reader.trim(), sessionList: sessions, grants, history, favorites };
+}
+
+// Whose comment is this? Comments in the story files carry the author's app id.
+export async function usersByAppId(ids) {
+  const wanted = [...new Set(ids.filter(id => typeof id === 'string'))];
+  if (!wanted.length) return new Map();
+  const rows = await db.many(`select u.id, coalesce(u.legacy_id, u.id::text) as app, u.display_name as name, u.status from users u where u.legacy_id = any($1) or u.id::text = any($1)`, [wanted]);
+  return new Map(rows.map(row => [row.app, row]));
+}
+
+// A moderator acts only on people below them; whoever manages access may act on anyone.
+async function guardRank(actor, target) {
+  if (!actor || can(actor, 'iam.manage')) return;
+  const rank = uid => db.one(`select coalesce(max(r.rank), 0) as rank from user_roles ur join roles r on r.id = ur.role_id where ur.user_id = $1`, [uid]);
+  if ((await rank(target.id)).rank >= (await rank(actor.uid)).rank) throw fail('That user has the same standing as you, or a higher one. Ask an owner.', 403);
+}
+
+// A ban: the account is disabled with a reason, every session ends, and signing in (by password
+// or through a provider) is refused. The address stays taken, so it cannot simply register again.
+export async function banUser(actor, who, reason) {
+  const target = await findUser(who);
+  if (!target) throw fail('No account matches that.', 404);
+  if (target.id === actor?.uid) throw fail('You cannot ban yourself.', 409);
+  await guardRank(actor, target);
+  const why = clean(reason, 300) || null;
+  await db.tx(async t => {
+    await guardLastOwner(t, target.id);
+    await t.query(`update users set status = 'disabled', status_reason = $2, status_changed_at = now(), status_changed_by = $3, updated_at = now() where id = $1`, [target.id, why, actor?.uid || null]);
+    await t.query('update sessions set revoked_at = now() where user_id = $1 and revoked_at is null', [target.id]);
+  });
+  await audit('user.ban', { actor: actor?.uid || null, target: target.id, detail: { reason: why } });
+  return { id: target.id, name: target.name, status: 'disabled' };
+}
+export async function unbanUser(actor, who) {
+  const target = await findUser(who);
+  if (!target) throw fail('No account matches that.', 404);
+  await guardRank(actor, target);
+  await db.query(`update users set status = 'active', status_reason = null, status_changed_at = now(), status_changed_by = $2, updated_at = now() where id = $1`, [target.id, actor?.uid || null]);
+  await audit('user.unban', { actor: actor?.uid || null, target: target.id });
+  return { id: target.id, name: target.name, status: 'active' };
+}
+
+// Gone for good: the user and everything that hangs on it (addresses, passwords, provider
+// links, roles, sessions, favourites). The audit trail keeps what happened, without the person.
+// The caller removes what they wrote in the story files first.
+export async function deletable(actor, who) {
+  const target = await findUser(who);
+  if (!target) throw fail('No account matches that.', 404);
+  if (target.id === actor?.uid) throw fail('You cannot delete yourself.', 409);
+  await guardRank(actor, target);
+  if (await db.one('select 1 from auth_seed where user_id = $1', [target.id])) throw fail('This user comes from auth.json and would be made again at the next start. Take them out of that file instead.', 409);
+  await db.tx(t => guardLastOwner(t, target.id));
+  return target;
+}
+export async function deleteUser(actor, who) {
+  const target = await deletable(actor, who);
+  await db.tx(async t => {
+    await guardLastOwner(t, target.id);
+    await t.query('delete from users where id = $1', [target.id]);
+  });
+  await audit('user.delete', { actor: actor?.uid || null, detail: { name: target.name } });
+  return { id: target.id, name: target.name, deleted: true };
+}
+export const requireRankOver = async (actor, who) => { const target = await findUser(who); if (!target) throw fail('No account matches that.', 404); await guardRank(actor, target); return target; };
 
 // ---- housekeeping ------------------------------------------------------------------------------
 // Called from the cron tick; does its work at most once an hour per instance.

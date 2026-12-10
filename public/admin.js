@@ -10,7 +10,7 @@ function h(tag, props = {}, ...children) {
     else if (key in node && key !== 'list') node[key] = value;
     else node.setAttribute(key, value === true ? '' : value);
   }
-  for (const child of children.flat()) if (child != null && child !== false) node.append(child);
+  for (const child of children.flat(Infinity)) if (child != null && child !== false) node.append(child);
   return node;
 }
 
@@ -102,7 +102,7 @@ const when = iso => (iso ? new Date(iso).toLocaleString([], { dateStyle: 'medium
 const field = (label, control, hint) => h('label', { class: 'field' }, h('span', {}, label), control, hint && h('small', {}, hint));
 const mark = () => { dirty = true; };
 
-const TABS = [['now', 'Now'], ['story', 'Story'], ['direction', 'Direction'], ['chapters', 'Chapters'], ['costs', 'Costs'], ['engine', 'Engine room']];
+const TABS = [['now', 'Now'], ['story', 'Story'], ['direction', 'Direction'], ['chapters', 'Chapters'], ['costs', 'Costs'], ['people', 'People'], ['engine', 'Engine room']];
 let tab = location.hash.slice(1) || 'now';
 
 function draw() {
@@ -127,6 +127,7 @@ function draw() {
     direction: () => [direction(story)],
     chapters: () => [chapterList() || h('section', { class: 'card' }, h('h2', {}, 'Chapters and votes'), h('p', { class: 'muted' }, 'Finished chapters and how their votes went will be listed here.'))],
     costs: () => [costs(story)],
+    people: () => people(),
     engine: () => [engineRoom(story), adminsCard()],
   }[tab]();
   desk.replaceChildren(
@@ -480,7 +481,7 @@ function direction(story) {
     field('Story length in chapters', length, 'Leave empty for an open-ended story. With a number, the narrator steers toward a finale in that chapter.'),
     h('div', { class: 'row-actions' }, h('button', { class: 'primary', type: 'button',
       onclick: () => act('dials', { review: review.checked, direction: standing.value, nextNote: next.value, pollMinutes: Number(minutes.value), pollStyle: style.value, chapters: length.value.trim() ? Number(length.value) : null }, 'Direction saved.') }, 'Save direction')),
-    story.facts.length ? h('details', {}, h('summary', {}, `Canon so far (${story.facts.length} facts)`), h('ul', { class: 'facts' }, story.facts.map(fact => h('li', {}, fact)))) : null,
+    story.facts.length ? h('details', {}, h('summary', {}, `Canon so far (${story.facts.length} facts)`), h('ul', { class: 'user-facts' }, story.facts.map(fact => h('li', {}, fact)))) : null,
   );
 }
 
@@ -513,6 +514,137 @@ function costs(story) {
         h('span', {}, ` ${entry.step}${entry.chapter ? ` · ch ${entry.chapter}` : ''} · ${entry.model || ''}`),
         h('small', {}, `${when(entry.at)} · ${(entry.ms / 1000).toFixed(1)} s${entry.totalTokens ? ` · ${entry.promptTokens} in, ${entry.completionTokens} out` : ''}${entry.generationId ? ` · ${entry.generationId}` : ''}${entry.error ? ` · ${entry.error}` : ''}`))))),
   );
+}
+
+// ---- People: who the users are, what they wrote, and what to do about it -----------------------
+// This tab has its own data, fetched when it is opened and after each action.
+const can = permission => (S.permissions || []).includes(permission);
+const P = { users: null, counts: null, search: '', status: '', open: null, comments: null, error: '', confirm: '', loading: false };
+async function loadPeople() {
+  if (!can('iam.view')) return;
+  P.loading = true;
+  try {
+    const query = new URLSearchParams({ search: P.search, status: P.status, limit: '100' });
+    const [list, feed] = await Promise.all([api(`users?${query}`), can('comment.moderate') ? api('comments') : { comments: [] }]);
+    Object.assign(P, { users: list.users, counts: list.counts, comments: feed.comments, error: '' });
+  } catch (error) { P.error = error.message; }
+  P.loading = false;
+  if (tab === 'people') draw();
+}
+async function openUser(id) {
+  try { P.open = (await api(`user?id=${encodeURIComponent(id)}`)).user; P.confirm = ''; } catch (error) { toast(error.message, true); }
+  draw();
+}
+// One moderation action, then everything on the tab is read again.
+async function moderateUser(path, body, done) {
+  document.body.classList.add('busy');
+  try {
+    const answer = await api(path, body);
+    const gone = answer.changed?.removed;
+    toast(gone ? `${done} ${gone.comments} comment${gone.comments === 1 ? '' : 's'} and ${gone.suggestions} suggestion${gone.suggestions === 1 ? '' : 's'} removed.` : done);
+    if (answer.changed?.deleted) P.open = null;
+    else if (P.open) P.open = (await api(`user?id=${encodeURIComponent(P.open.id)}`)).user;
+    P.confirm = '';
+    await loadPeople();
+  } catch (error) { if (error.message !== 'signed out') toast(error.message, true); }
+  document.body.classList.remove('busy');
+  draw();
+}
+const roleChips = roles => (roles || []).filter(id => id !== 'reader').map(id => h('span', { class: 'chip ok' }, id));
+const statusChip = user => (user.status === 'disabled' ? h('span', { class: 'chip bad' }, 'banned') : null);
+
+function people() {
+  if (!can('iam.view')) return [h('section', { class: 'card' }, h('h2', {}, 'People'), h('p', { class: 'muted' }, 'Your role does not include seeing users.'))];
+  if (!P.users && !P.loading && !P.error) loadPeople();
+  return [P.open ? userCard(P.open) : null, usersCard(), can('comment.moderate') ? commentsCard() : null];
+}
+
+function usersCard() {
+  const search = h('input', { type: 'search', value: P.search, placeholder: 'Search by name, username or email', 'aria-label': 'Search users', onkeydown: event => { if (event.key === 'Enter') { P.search = event.target.value; loadPeople(); } } });
+  const status = h('select', { 'aria-label': 'Which users', onchange: event => { P.status = event.target.value; loadPeople(); } },
+    [['', 'Everyone'], ['active', 'Active'], ['disabled', 'Banned']].map(([value, label]) => h('option', { value, selected: P.status === value }, label)));
+  const c = P.counts;
+  return h('section', { class: 'card' },
+    h('h2', {}, 'People'),
+    c && h('p', { class: 'muted' }, `${c.total} account${c.total === 1 ? '' : 's'}, ${c.newThisWeek} new this week, ${c.banned} banned.`),
+    h('div', { class: 'row' }, search, status, h('button', { type: 'button', onclick: () => { P.search = search.value; loadPeople(); } }, 'Search')),
+    P.error && h('p', { class: 'alert' }, P.error),
+    !P.users ? h('p', { class: 'muted' }, 'Loading…') : !P.users.length ? h('p', { class: 'muted' }, 'Nobody matches.') :
+      h('div', { class: 'people-wrap' }, h('table', { class: 'people' },
+        h('thead', {}, h('tr', {}, ['Name', 'Email', 'Signs in with', 'Joined', 'Last sign-in', ''].map(label => h('th', { scope: 'col' }, label)))),
+        h('tbody', {}, P.users.map(user => h('tr', { class: P.open?.id === user.id ? 'on' : '' },
+          h('td', {}, h('button', { class: 'link', type: 'button', onclick: () => openUser(user.id) }, user.name), user.username ? h('small', {}, ` @${user.username}`) : null, ' ', roleChips(user.roles), statusChip(user)),
+          h('td', {}, user.email || '', user.email && !user.emailVerified ? h('small', { title: 'Nobody has proven this address belongs to them' }, ' unverified') : null),
+          h('td', {}, [...(user.providers || []), user.email || user.username ? 'password' : null].filter(Boolean).join(', ')),
+          h('td', {}, when(user.createdAt)),
+          h('td', {}, user.lastLoginAt ? when(user.lastLoginAt) : 'never'),
+          h('td', {}, h('button', { type: 'button', onclick: () => openUser(user.id) }, 'Open'))))))),
+    P.users?.length === 100 && h('p', { class: 'muted' }, 'Showing the newest 100. Search to narrow it down.'));
+}
+
+function userCard(user) {
+  const banned = user.status === 'disabled';
+  const reason = h('input', { type: 'text', maxLength: 300, placeholder: 'Reason (kept in the record, not shown to them)', 'aria-label': 'Reason for the ban' });
+  const sweep = h('input', { type: 'checkbox', checked: true });
+  const confirming = P.confirm === user.id;
+  const fact = (label, value) => h('div', { class: 'fact' }, h('span', {}, label), h('b', {}, value));
+  return h('section', { class: 'card user' },
+    h('div', { class: 'card-head' },
+      h('h2', {}, user.name, ' ', roleChips(user.roles), statusChip(user)),
+      h('button', { class: 'link', type: 'button', onclick: () => { P.open = null; draw(); } }, 'Close')),
+    banned && h('p', { class: 'alert' }, `Banned ${when(user.statusChangedAt)}${user.statusChangedBy ? ` by ${user.statusChangedBy}` : ''}${user.statusReason ? `: ${user.statusReason}` : '.'}`),
+    h('div', { class: 'user-facts' },
+      fact('Username', user.username ? `@${user.username}` : 'none'),
+      fact('Email', user.email ? `${user.email}${user.emailVerified ? '' : ' (unverified)'}` : 'none'),
+      fact('Signs in with', [...(user.providers || []), user.hasPassword ? 'password' : null].filter(Boolean).join(', ') || 'nothing'),
+      fact('Joined', when(user.createdAt)),
+      fact('Last sign-in', user.lastLoginAt ? when(user.lastLoginAt) : 'never'),
+      fact('Signed in on', `${user.sessionList.length} device${user.sessionList.length === 1 ? '' : 's'}`),
+      fact('Votes on this story', String(user.votes.length)),
+      fact('Favourites', String(user.favorites))),
+    user.seeded && h('p', { class: 'muted' }, 'This user comes from auth.json: their password and desk role are set there.'),
+
+    h('h3', {}, `Comments (${user.comments.length})`),
+    user.comments.length ? h('ul', { class: 'calls' }, user.comments.map(item => h('li', {},
+      h('span', {}, item.text), ' ',
+      can('comment.moderate') && h('button', { class: 'link', type: 'button', onclick: async () => { try { await api('comment/remove', { chapter: item.chapter, id: item.id }); toast('Comment removed.'); } catch (error) { toast(error.message, true); } await openUser(user.id); loadPeople(); } }, 'Remove'),
+      h('small', {}, `Chapter ${item.chapter}${item.label ? ` · for "${item.label}"` : ''} · ${when(item.at)}`)))) : h('p', { class: 'muted' }, 'None on this story.'),
+    user.suggestions.length ? [h('h3', {}, `Suggestions for the founding vote (${user.suggestions.length})`),
+      h('ul', { class: 'calls' }, user.suggestions.map(item => h('li', {}, h('span', {}, `${item.label}${item.detail ? `: ${item.detail}` : ''} `), h('span', { class: `chip ${item.state === 'rejected' ? 'bad' : 'ok'}` }, item.state), h('small', {}, `${item.question} · ${when(item.at)}`))))] : null,
+    user.votes.length ? h('details', {}, h('summary', {}, `How they voted (${user.votes.length})`),
+      h('ul', { class: 'calls' }, user.votes.map(vote => h('li', {}, h('span', {}, vote.label), h('small', {}, `Chapter ${vote.chapter} · ${vote.about}`))))) : null,
+    h('details', {}, h('summary', {}, `Devices (${user.sessionList.length})`),
+      user.sessionList.length ? h('ul', { class: 'calls' }, user.sessionList.map(session => h('li', {}, h('span', {}, session.device || 'Unknown browser'), h('small', {}, `Signed in ${when(session.createdAt)} with ${session.method} · last seen ${when(session.lastSeenAt)}`)))) : h('p', { class: 'muted' }, 'Not signed in anywhere.')),
+    h('details', {}, h('summary', {}, `Record (${user.history.length})`),
+      h('ul', { class: 'calls' }, user.history.map(entry => h('li', {}, h('span', {}, entry.action), h('small', {}, `${when(entry.at)}${entry.actor && entry.actor !== user.name ? ` · by ${entry.actor}` : ''}${entry.detail?.reason ? ` · ${entry.detail.reason}` : ''}${entry.detail?.role ? ` · ${entry.detail.role}` : ''}`))))),
+
+    can('user.ban') && [
+      h('h3', {}, 'Moderation'),
+      banned
+        ? h('div', { class: 'row-actions' }, h('button', { type: 'button', onclick: () => moderateUser('users/unban', { user: user.id }, `${user.name} can sign in again.`) }, 'Lift the ban'))
+        : [h('div', { class: 'row' }, reason, h('button', { class: 'danger', type: 'button', onclick: () => moderateUser('users/ban', { user: user.id, reason: reason.value, removeContent: sweep.checked }, `${user.name} is banned and signed out.`) }, 'Ban')),
+          h('label', { class: 'check' }, sweep, ' Also remove their comments and suggestions'),
+          h('p', { class: 'muted' }, 'A ban signs them out everywhere and refuses every sign-in. Their email stays taken, so they cannot register it again. It can be lifted.')],
+      h('div', { class: 'row-actions' },
+        h('button', { type: 'button', onclick: () => moderateUser('users/signout', { user: user.id }, `${user.name} is signed out everywhere.`) }, 'Sign out everywhere'),
+        h('button', { type: 'button', onclick: () => moderateUser('users/content/remove', { user: user.id }, 'Done.') }, 'Remove all they wrote'),
+        can('user.delete') && h('button', { class: 'danger', type: 'button', onclick: () => {
+          if (!confirming) { P.confirm = user.id; draw(); setTimeout(() => { if (P.confirm === user.id) { P.confirm = ''; draw(); } }, 6000); return; }
+          moderateUser('users/delete', { user: user.id }, `${user.name}'s account is deleted.`);
+        } }, confirming ? 'Click again to delete for good' : 'Delete account')),
+      can('user.delete') && h('p', { class: 'muted' }, 'Deleting removes the account, its sign-ins, favourites and everything they wrote. It cannot be undone, and the email becomes free to register again. Their votes stay counted.')]);
+}
+
+function commentsCard() {
+  const list = P.comments || [];
+  return h('section', { class: 'card' },
+    h('h2', {}, 'Latest comments'),
+    !list.length ? h('p', { class: 'muted' }, 'No comments on this story yet.') :
+      h('ul', { class: 'calls' }, list.slice(0, 40).map(item => h('li', {},
+        item.user ? h('button', { class: 'link', type: 'button', onclick: () => openUser(item.user) }, item.name) : h('b', {}, `${item.name} (account deleted)`), item.banned ? [' ', h('span', { class: 'chip bad' }, 'banned')] : null, ': ',
+        h('span', {}, item.text), ' ',
+        h('button', { class: 'link', type: 'button', onclick: async () => { try { await api('comment/remove', { chapter: item.chapter, id: item.id }); toast('Comment removed.'); } catch (error) { toast(error.message, true); } if (P.open) await openUser(P.open.id); loadPeople(); } }, 'Remove'),
+        h('small', {}, `Chapter ${item.chapter}${item.label ? ` · for "${item.label}"` : ''} · ${when(item.at)}`)))));
 }
 
 // Who may use the desk. Everyone is one kind of user; a role decides what they may do. Only an

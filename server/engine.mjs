@@ -2078,6 +2078,38 @@ export function removeComment(n, id, user = null) {
   writeJson(file, { comments: comments.filter(item => item.id !== id) });
 }
 
+// Moderation: every comment on the running story, newest first, with its author's id.
+export function allComments(limit = 100) {
+  let files = [];
+  try { files = readdirSync(join(storyDir(STORY_ID), 'comments')).filter(name => /^\d+\.json$/.test(name)); } catch {}
+  const rows = [];
+  for (const name of files) for (const item of readJson(join(storyDir(STORY_ID), 'comments', name))?.comments || []) rows.push({ chapter: Number(name.slice(0, -5)), id: item.id, by: item.user, name: item.name, label: item.label, text: item.text, at: item.at });
+  return rows.sort((a, b) => String(b.at).localeCompare(String(a.at))).slice(0, limit);
+}
+export const commentsBy = userId => allComments(100_000).filter(item => item.by === userId);
+// Removes everything one user wrote on the running story. Returns how many comments went.
+export function removeCommentsBy(userId) {
+  let files = [], removed = 0;
+  try { files = readdirSync(join(storyDir(STORY_ID), 'comments')).filter(name => /^\d+\.json$/.test(name)); } catch {}
+  for (const name of files) {
+    const file = join(storyDir(STORY_ID), 'comments', name);
+    const comments = readJson(file)?.comments || [];
+    const kept = comments.filter(item => item.user !== userId);
+    if (kept.length !== comments.length) { removed += comments.length - kept.length; writeJson(file, { comments: kept }); }
+  }
+  return removed;
+}
+// What one reader proposed for the founding vote, and rejecting all of it that is still shown.
+export function suggestionsBy(reader) {
+  const story = loadStory(STORY_ID);
+  return (story?.genesis?.suggestions || []).filter(item => item.reader === reader).map(({ id, question, label, detail, state, at }) => ({ id, question, label, detail, state, at }));
+}
+export function rejectSuggestionsBy(reader) {
+  let count = 0;
+  for (const item of suggestionsBy(reader)) { if (item.state === 'pending' || item.state === 'approved') { try { moderate(item.id, 'reject'); count += 1; } catch {} } }
+  return count;
+}
+
 // Director: where one panel's caption and bubbles go, dragged into place on the reader page.
 // spots: one [x, y] per piece (the caption if there is one, then the lines), as fractions of
 // the frame; null goes back to automatic placement. Works on any chapter; costs nothing.
