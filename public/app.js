@@ -510,7 +510,7 @@ function drawChapter(chapter) {
         // The director picks the moving effect per panel while arranging; saved for all readers.
         const pick = el('select', 'fx-pick');
         pick.setAttribute('aria-label', 'Effect on this panel');
-        for (const name of ['none', 'rain', 'snow', 'fog', 'dust', 'ash', 'frost', 'wet', 'dark', 'sparks', 'embers', 'fireflies', 'glare', 'flicker', 'shake', 'flash']) { const option = el('option', '', name === 'none' ? 'no effect' : name); option.value = name; option.selected = name === (panel.fx?.kind || 'none'); pick.append(option); }
+        for (const name of ['none', 'rain', 'snow', 'sand', 'fog', 'dust', 'ash', 'frost', 'wet', 'dark', 'sparks', 'embers', 'fireflies', 'glare', 'flicker', 'shake', 'flash']) { const option = el('option', '', name === 'none' ? 'no effect' : name); option.value = name; option.selected = name === (panel.fx?.kind || 'none'); pick.append(option); }
         pick.onchange = async () => {
           const response = await fetch('/api/admin/effect', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ chapter: chapter.n, panel: index, effect: pick.value }) });
           if (!response.ok) return;
