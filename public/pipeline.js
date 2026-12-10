@@ -75,6 +75,9 @@ export function createPipeline({ h, api, act, toast, usd, when, isOpen }) {
   const stageName = id => R.list?.stages.find(stage => stage.id === id)?.label || id;
   const stageKind = id => R.list?.stages.find(stage => stage.id === id)?.kind || 'code';
   const current = () => R.runs.get(R.sel) || null;
+  // A picture's address. The run's id goes along, because a story folder is reused by the next story
+  // and a browser would otherwise show its cached picture of the same name from the story before.
+  const art = (run, file) => `${run.media}${file}?v=${run.id}`;
   const live = run => run?.status === 'running';
 
   function stateOf(step, run) {
@@ -195,7 +198,7 @@ export function createPipeline({ h, api, act, toast, usd, when, isOpen }) {
   // ---- the map -----------------------------------------------------------------------------------
   function nodeOf(step, data) {
     const state = stateOf(step, data.run);
-    const picture = step.src || (step.file ? data.run.media + step.file : null);
+    const picture = step.src || (step.file ? art(data.run, step.file) : null);
     const kind = step.type === 'note' ? 'code' : stageKind(step.step);
     const sub = step.type === 'note' ? 'decided in code'
       : state === 'running' ? null
@@ -264,7 +267,7 @@ export function createPipeline({ h, api, act, toast, usd, when, isOpen }) {
   }
   function pictures(list, data) {
     return h('div', { class: 'refs' }, list.map(item => h('figure', {},
-      item.file ? h('img', { src: data.run.media + item.file, alt: item.what, loading: 'lazy', onerror: event => event.target.replaceWith(h('p', { class: 'muted gone' }, 'This picture was thrown away later.')) }) : null,
+      item.file ? h('img', { src: art(data.run, item.file), alt: item.what, loading: 'lazy', onerror: event => event.target.replaceWith(h('p', { class: 'muted gone' }, 'This picture was thrown away later.')) }) : null,
       h('figcaption', {}, item.what))));
   }
 
@@ -338,7 +341,7 @@ export function createPipeline({ h, api, act, toast, usd, when, isOpen }) {
     }
     const done = step.done, request = step.request, reply = done?.response;
     const parsed = reply?.text != null ? parseLoose(reply.text) : undefined;
-    const picture = step.src || (step.file ? data.run.media + step.file : null);
+    const picture = step.src || (step.file ? art(data.run, step.file) : null);
     const settings = request?.settings ? Object.entries(request.settings).map(([key, value]) => `${key.replace(/_/g, ' ')}: ${Array.isArray(value) ? value.join(', ') : value}`).join(' · ') : '';
     const facts = h('dl', { class: 'cost-top four' },
       h('div', {}, h('span', {}, 'Model'), h('strong', {}, short(done?.model || step.model)), done?.model && step.model && done.model !== step.model ? h('small', {}, `asked for ${short(step.model)}`) : null),
@@ -363,7 +366,7 @@ export function createPipeline({ h, api, act, toast, usd, when, isOpen }) {
     const back = h('div', { class: 'io' }, h('h3', {}, 'Came back'),
       state === 'running' ? h('p', { class: 'muted' }, 'Nothing yet.') : null,
       picture ? h('a', { href: picture, target: '_blank', rel: 'noopener' }, h('img', { class: 'art', src: picture, alt: `The picture this step painted${step.panel ? ` for panel ${step.panel}` : ''}`, onerror: event => event.target.replaceWith(h('p', { class: 'muted gone' }, 'This picture is no longer on file.')) })) : null,
-      step.audio ? h('audio', { controls: true, src: data.run.media + step.audio }) : null,
+      step.audio ? h('audio', { controls: true, src: art(data.run, step.audio) }) : null,
       step.flaws.length ? [h('h4', {}, 'Mistakes the picture check named'), h('ul', { class: 'facts' }, step.flaws.map(flaw => h('li', {}, flaw)))] : null,
       reply?.reasoning ? fold_('reasoning', 'The model\'s thinking', String(reply.reasoning), false) : null,
       parsed !== undefined ? [h('h4', {}, 'The reply, read as data'), pretty(parsed)] : null,
