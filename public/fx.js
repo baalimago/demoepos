@@ -10,7 +10,7 @@
 // Gentle by design: few particles, low opacity, nothing loops visibly, nothing runs off screen
 // or on a hidden panel.
 
-export const CANVAS_KINDS = ['rain', 'snow', 'fog', 'dust', 'sparks', 'embers', 'ash', 'fireflies'];
+export const CANVAS_KINDS = ['rain', 'snow', 'fog', 'dust', 'sparks', 'embers', 'ash', 'fireflies', 'frost', 'wet', 'dark'];
 
 const TAU = Math.PI * 2;
 const rnd = (a = 1, b) => (b === undefined ? Math.random() * a : a + Math.random() * (b - a));
@@ -90,6 +90,7 @@ function readPicture(img, w, h) {
     g.drawImage(img, (img.naturalWidth - sw) / 2, (img.naturalHeight - sh) / 2, sw, sh, 0, 0, gw, gh);
     const px = g.getImageData(0, 0, gw, gh).data, lum = new Float32Array(gw * gh);
     for (let k = 0; k < gw * gh; k++) lum[k] = (0.2126 * px[k * 4] + 0.7152 * px[k * 4 + 1] + 0.0722 * px[k * 4 + 2]) / 255;
+    const lights = findLights(px, gw, gh);
     // A ledge is a strong, fairly level edge: brightness changes sharply from the row above to the row below.
     const edge = new Float32Array(gw * gh), sorted = [];
     for (let y = Math.round(gh * 0.1) + 1; y < gh - 1; y++) for (let x = 1; x < gw - 1; x++) {
@@ -106,8 +107,39 @@ function readPicture(img, w, h) {
       if (edge[k - 1] < bar * 0.6 || edge[k + 1] < bar * 0.6) continue; // a ledge runs sideways; a speck of texture is not one
       ledge[k] = 1; columns[x].push(y);
     }
-    return { gw, gh, lum, ledge, columns, pile: new Uint8Array(gw * gh) };
+    return { gw, gh, lum, ledge, columns, lights, pile: new Uint8Array(gw * gh) };
   } catch { return null; } // a picture from elsewhere cannot be read; the weather still falls
+}
+// The lights in a picture: small, very bright patches (a lamp, a weld, a glowing eye), each with its own colour.
+function findLights(px, gw, gh) {
+  const size = gw * gh, value = new Float32Array(size); let mean = 0;
+  for (let k = 0; k < size; k++) { value[k] = Math.max(px[k * 4], px[k * 4 + 1], px[k * 4 + 2]) / 255; mean += value[k]; }
+  mean /= size;
+  const bar = Math.max(0.8, mean + 0.3), seen = new Uint8Array(size), found = [], stack = [];
+  for (let start = 0; start < size; start++) {
+    if (seen[start] || value[start] < bar) continue;
+    let area = 0, sx = 0, sy = 0, r = 0, g = 0, b = 0, peak = 0; stack.push(start); seen[start] = 1;
+    while (stack.length) {
+      const k = stack.pop(), x = k % gw, y = k / gw | 0; area++; sx += x; sy += y; r += px[k * 4]; g += px[k * 4 + 1]; b += px[k * 4 + 2]; if (value[k] > peak) peak = value[k];
+      for (const next of [x > 0 ? k - 1 : -1, x < gw - 1 ? k + 1 : -1, k - gw, k + gw]) if (next >= 0 && next < size && !seen[next] && value[next] >= bar) { seen[next] = 1; stack.push(next); }
+    }
+    if (area < 2 || area > size * 0.025) continue; // a speck is noise; a large bright area is sky or steam, not a lamp
+    const top = Math.max(r, g, b) / area || 1, tone = [r, g, b].map(c => Math.min(255, Math.round((c / area) * (255 / top) / 16) * 16));
+    found.push({ x: (sx / area + 0.5) / gw, y: (sy / area + 0.5) / gh, size: Math.sqrt(area / Math.PI) / gw, weight: peak * Math.sqrt(area), rgb: tone.join(','), f1: rnd(0.5, 1.1), f2: rnd(1.7, 3.1), ph: rnd(TAU) });
+  }
+  return found.sort((a, b) => b.weight - a.weight).slice(0, 7);
+}
+// Every light breathes a soft glow of its own colour, a little unevenly, as a lamp does.
+function paintLights(layer, g) {
+  const lights = layer.map?.lights; if (!lights?.length) return;
+  g.globalCompositeOperation = 'lighter';
+  for (const light of lights) {
+    const beat = 0.8 + 0.2 * (0.6 * Math.sin(layer.t * light.f1 + light.ph) + 0.4 * Math.sin(layer.t * light.f2 + light.ph * 2.3));
+    const r = (light.size * layer.w * 3.2 + 10 * layer.u) * (0.97 + 0.06 * beat);
+    stamp(g, dot(light.rgb, 0.08), light.x * layer.w, light.y * layer.h, r, 0.2 * beat);
+    stamp(g, dot(light.rgb, 0.02), light.x * layer.w, light.y * layer.h, r * 2.4, 0.07 * beat);
+  }
+  g.globalCompositeOperation = 'source-over';
 }
 const lumAt = (layer, x, y) => { const m = layer.map; if (!m) return 0.5; return m.lum[clamp((x / layer.w) * m.gw | 0, 0, m.gw - 1) + m.gw * clamp((y / layer.h) * m.gh | 0, 0, m.gh - 1)]; };
 
@@ -284,9 +316,9 @@ const KINDS = {
     birth(layer, p) { p.life = 9; p.span = 1; }, // asleep until a burst wakes it
     tick(layer) { // now and then the source spits a handful
       if (layer.t < layer.next) return;
-      layer.next = layer.t + rnd(1.6, 5.5);
+      layer.next = layer.t + rnd(0.35, 1.9); // a steady spitting, never a long silence
       const { w, h, u, fx } = layer, ox = (fx.at ? fx.at[0] : 0.5) * w, oy = (fx.at ? fx.at[1] : 0.62) * h, lean = rnd(-0.5, 0.5);
-      let want = rnd(5, 14) | 0;
+      let want = rnd(3, 10) | 0;
       for (const p of layer.parts) {
         if (p.life < p.span) continue; if (want-- <= 0) break;
         const angle = -Math.PI / 2 + lean + rnd(-0.85, 0.85), speed = rnd(70, 250) * u;
@@ -332,6 +364,86 @@ const KINDS = {
   },
 };
 
+// Frost: ice grows in from the frame's edges as feathered crystals, then stays and glints.
+function sheet(layer) { const c = document.createElement('canvas'); c.width = Math.round(layer.w * layer.ratio); c.height = Math.round(layer.h * layer.ratio); const g = c.getContext('2d'); g.scale(layer.ratio, layer.ratio); return [c, g]; }
+KINDS.frost = {
+  count: (area, u) => clamp(area / (16000 * u * u), 10, 34),
+  init(layer) {
+    const { w, h, u } = layer, reach = Math.min(w, h);
+    [layer.ice, layer.iceG] = sheet(layer); layer.age = 0; layer.tips = [];
+    const seed = (x, y, angle) => { const corner = 1 - Math.min(Math.min(x, w - x) / w, Math.min(y, h - y) / h) * 2; layer.tips.push({ x, y, angle: angle + rnd(-0.45, 0.45), left: reach * rnd(0.025, 0.07) * (0.5 + 1.3 * corner * corner), full: 1, wait: rnd(18) }); };
+    for (let x = rnd(8) * u; x < w; x += rnd(14, 38) * u) { seed(x, 0, Math.PI / 2); seed(x, h, -Math.PI / 2); }
+    for (let y = rnd(8) * u; y < h; y += rnd(14, 38) * u) { seed(0, y, 0); seed(w, y, Math.PI); }
+    for (const tip of layer.tips) tip.full = tip.left;
+  },
+  tick(layer) { // each crystal creeps forward, wanders, and now and then forks at the angle ice does
+    const g = layer.iceG, { u } = layer; layer.age += layer.dt;
+    g.strokeStyle = 'rgb(226,240,255)'; g.lineCap = 'round';
+    for (let i = layer.tips.length - 1; i >= 0; i--) {
+      const tip = layer.tips[i]; if ((tip.wait -= layer.dt) > 0) continue;
+      const step = 9 * u * layer.dt * rnd(0.4, 1.6), x = tip.x + Math.cos(tip.angle) * step, y = tip.y + Math.sin(tip.angle) * step;
+      g.globalAlpha = 0.07 + 0.3 * (tip.left / tip.full); g.lineWidth = (0.4 + 0.7 * (tip.left / tip.full)) * u;
+      g.beginPath(); g.moveTo(tip.x, tip.y); g.lineTo(x, y); g.stroke();
+      tip.x = x; tip.y = y; tip.left -= step; tip.angle += rnd(-0.015, 0.015); // ice grows straight
+      if (tip.left <= 0) { layer.tips.splice(i, 1); continue; }
+      // a feather: short barbs off the stem, which do not fork again
+      if (!tip.barb && Math.random() < layer.dt * 3.5 && layer.tips.length < 400) layer.tips.push({ barb: true, x, y, angle: tip.angle + (Math.random() < 0.5 ? 1 : -1) * Math.PI / 3, left: rnd(3, 9) * u, full: tip.full, wait: 0 });
+    }
+  },
+  birth(layer, p) { const { w, h } = layer, edge = rnd(4) | 0, depth = rnd(0.02, 0.13) * Math.min(w, h); p.x = edge === 0 ? depth : edge === 1 ? w - depth : rnd(w); p.y = edge === 2 ? depth : edge === 3 ? h - depth : rnd(h); p.ph = rnd(TAU); p.fq = rnd(0.4, 1.3); p.r = rnd(1.5, 3.2) * layer.u; },
+  move() {},
+  paint(layer, g) {
+    const { w, h } = layer, grown = Math.min(1, layer.age / 22), band = Math.min(w, h) * 0.13 * grown;
+    g.globalAlpha = 0.26 * grown; // a pale rime along the frame, under the crystals
+    for (const [x0, y0, x1, y1, rx, ry, rw, rh] of [[0, 0, 0, band, 0, 0, w, band], [0, h, 0, h - band, 0, h - band, w, band], [0, 0, band, 0, 0, 0, band, h], [w, 0, w - band, 0, w - band, 0, band, h]]) {
+      const fade = g.createLinearGradient(x0, y0, x1, y1); fade.addColorStop(0, 'rgba(214,232,250,1)'); fade.addColorStop(1, 'rgba(214,232,250,0)'); g.fillStyle = fade; g.fillRect(rx, ry, rw, rh);
+    }
+    g.globalAlpha = 0.85; g.drawImage(layer.ice, 0, 0, w, h);
+    g.globalCompositeOperation = 'lighter';
+    for (const p of layer.parts) stamp(g, SNOW, p.x, p.y, p.r, grown * 0.75 * Math.max(0, Math.sin(layer.t * p.fq + p.ph)) ** 6);
+  },
+};
+// Wet: beads of water gather on the picture, swell, then run down in fits and starts.
+KINDS.wet = {
+  count: (area, u) => clamp(area / (16000 * u * u), 10, 32),
+  init(layer) { [layer.trail, layer.trailG] = sheet(layer); },
+  birth(layer, p, first) { const { w, h, u } = layer; p.x = rnd(w); p.y = rnd(-0.03 * h, 0.92 * h); p.r = rnd(0.9, 1.8) * u; p.full = rnd(2.4, 4.2) * u; p.wait = first ? rnd(2, 50) : rnd(18, 60); p.vy = 0; p.run = false; p.life = 0; },
+  tick(layer) { const g = layer.trailG; g.globalCompositeOperation = 'destination-out'; g.globalAlpha = Math.min(1, layer.dt * 0.9); g.fillRect(0, 0, layer.w, layer.h); g.globalCompositeOperation = 'source-over'; },
+  move(layer, p, dt) {
+    const { u } = layer; p.life += dt;
+    if (!p.run) { p.r = Math.min(p.full, p.r + dt * 0.12 * u); if ((p.wait -= dt) <= 0) p.run = true; return; }
+    if (Math.random() < dt * 1.2) p.goal = Math.random() < 0.35 ? 0 : rnd(25, 150) * u; // it sticks, then lets go
+    p.vy += ((p.goal ?? 60 * u) - p.vy) * Math.min(1, dt * 3);
+    const x = p.x + rnd(-1, 1) * 10 * u * dt * (p.vy > 5 ? 1 : 0), y = p.y + p.vy * dt, g = layer.trailG;
+    g.globalAlpha = 0.1; g.strokeStyle = 'rgb(225,236,248)'; g.lineWidth = p.r * 0.9; g.lineCap = 'round'; g.beginPath(); g.moveTo(p.x, p.y); g.lineTo(x, y); g.stroke();
+    p.x = x; p.y = y; p.r -= dt * 0.22 * u * (p.vy > 5 ? 1 : 0);
+    if (p.y > layer.h + 6 || p.r < 0.9 * u) this.birth(layer, p, false);
+  },
+  paint(layer, g) {
+    g.globalAlpha = 1; g.drawImage(layer.trail, 0, 0, layer.w, layer.h);
+    for (const p of layer.parts) { const show = Math.min(1, p.life / 2); stamp(g, ASH_DARK, p.x, p.y + p.r * 0.35, p.r * 1.5, 0.35 * show); stamp(g, FOG, p.x, p.y, p.r * 1.7, 0.5 * show); stamp(g, SNOW, p.x - p.r * 0.3, p.y - p.r * 0.35, p.r * 0.55, 0.8 * show); }
+  },
+};
+
+// Dark: shadow that gathers over one thing in the picture (or presses in from the edges) and
+// slowly thickens and thins, so what it hides is half seen. The picture's lights still glow through it.
+const SHADE = dot('0,0,0', 0.35);
+KINDS.dark = {
+  under: true,
+  count: (area, u, layer) => (layer.fx.at ? 7 : 10),
+  birth(layer, p) {
+    const { w, h, fx } = layer, reach = Math.min(w, h);
+    if (fx.at) { p.hx = fx.at[0] * w + rnd(-1, 1) * 0.09 * reach; p.hy = fx.at[1] * h + rnd(-1, 1) * 0.11 * reach; p.r = rnd(0.16, 0.3) * reach; p.a = rnd(0.3, 0.5); }
+    else { const side = rnd(4) | 0; p.hx = side === 0 ? 0 : side === 1 ? w : rnd(w); p.hy = side === 2 ? 0 : side === 3 ? h : rnd(h); p.r = rnd(0.28, 0.45) * reach; p.a = rnd(0.35, 0.55); }
+    p.x = p.hx; p.y = p.hy; p.ph = rnd(TAU); p.fq = rnd(0.12, 0.3);
+  },
+  move(layer, p, dt, t) { // it shifts about its place like something breathing
+    const { u } = layer; curl(p.hx / (200 * u) + p.ph, p.hy / (200 * u), t * 0.2, tmp); airAt(layer, p.x, p.y, tmp2);
+    p.x += ((p.hx + tmp[0] * 16 * u - p.x) * 0.6 + tmp2[0] * 0.5) * dt; p.y += ((p.hy + tmp[1] * 16 * u - p.y) * 0.6 + tmp2[1] * 0.5) * dt;
+  },
+  paint(layer, g) { for (const p of layer.parts) stamp(g, SHADE, p.x, p.y, p.r * (1 + 0.08 * Math.sin(layer.t * p.fq * 0.7 + p.ph * 2)), p.a * (0.72 + 0.28 * Math.sin(layer.t * p.fq + p.ph))); },
+};
+
 // ---- one loop for every layer on the page; it sleeps when nothing is in view ----
 const layers = new Set();
 let frame = 0, before = 0;
@@ -345,7 +457,8 @@ function fit(layer) {
   layer.w = w; layer.h = h; layer.u = clamp(w / 600, 0.55, 1.8); layer.ratio = ratio;
   layer.canvas.width = Math.round(w * ratio); layer.canvas.height = Math.round(h * ratio);
   const kind = KINDS[layer.kind];
-  layer.map = layer.img?.complete ? readPicture(layer.img, w, h) : null;
+  layer.map = layer.img?.complete && layer.img.naturalWidth ? readPicture(layer.img, w, h) : null;
+  if (!kind) return; // a layer with no weather still carries the glow of the picture's lights
   kind.init?.(layer);
   const count = Math.round(kind.count(w * h, layer.u, layer) * layer.thin);
   layer.parts = Array.from({ length: count }, () => { const p = {}; kind.birth(layer, p, true); return p; });
@@ -357,36 +470,42 @@ function tick(now) {
   let busy = false;
   for (const layer of layers) {
     if (!layer.canvas.isConnected) { layers.delete(layer); inView.unobserve(layer.canvas); sized.unobserve(layer.canvas); continue; }
-    if (!layer.seen || !layer.w || layer.panel?.classList.contains('later')) continue;
-    busy = true;
-    if (!layer.map && layer.img?.complete && !layer.tried) { layer.tried = true; layer.map = readPicture(layer.img, layer.w, layer.h); }
+    if (!layer.seen) continue;
+    busy = true; // a layer in view keeps the loop alive, so a panel revealed later starts at once and never stops
+    if (!layer.w) { fit(layer); if (!layer.w) continue; }
+    if (layer.panel?.classList.contains('later')) continue;
+    if (!layer.map && layer.img?.complete && layer.img.naturalWidth && !layer.tried) { layer.tried = true; layer.map = readPicture(layer.img, layer.w, layer.h); }
     const kind = KINDS[layer.kind], g = layer.g;
     layer.t += dt; layer.dt = dt;
     if (layer.air.energy > 0.02) stepAir(layer.air, dt);
-    kind.tick?.(layer);
-    for (const p of layer.parts) kind.move(layer, p, dt, layer.t);
+    kind?.tick?.(layer);
+    if (kind) for (const p of layer.parts) kind.move(layer, p, dt, layer.t);
     g.setTransform(layer.ratio, 0, 0, layer.ratio, 0, 0); g.globalCompositeOperation = 'source-over'; g.globalAlpha = 1;
     g.clearRect(0, 0, layer.w, layer.h);
-    kind.paint(layer, g);
+    if (kind?.under) { kind.paint(layer, g); g.globalAlpha = 1; paintLights(layer, g); }
+    else { paintLights(layer, g); g.globalAlpha = 1; kind?.paint(layer, g); }
     // A phone that cannot keep up carries fewer particles; it never stutters to keep them all.
-    layer.slow = dt > 0.03 ? layer.slow + 1 : Math.max(0, layer.slow - 0.25);
-    if (layer.slow > 45 && layer.parts.length > 12) { layer.parts.length = Math.round(layer.parts.length * 0.7); layer.thin *= 0.7; layer.slow = 0; }
+    // It thins once or twice at most, and a steady 30 frames a second (a phone saving power) is not slow.
+    layer.slow = dt > 0.045 ? layer.slow + 1 : Math.max(0, layer.slow - 0.25);
+    if (layer.slow > 45 && layer.thin > 0.5) { layer.parts.length = Math.round(layer.parts.length * 0.7); layer.thin *= 0.7; layer.slow = 0; }
   }
   if (busy) frame = requestAnimationFrame(tick);
 }
 function wake() { if (!frame && !document.hidden) { before = performance.now(); frame = requestAnimationFrame(tick); } }
 document.addEventListener('visibilitychange', wake);
 
-// Put a layer of the given kind over a picture. Returns the canvas, or null when the kind is
-// one the style sheet draws (glare, flicker, flash, shake).
+// Put a live layer over a picture: the glow of its lights always, and the weather when the
+// effect is one drawn here. Returns false when the kind is one the style sheet draws
+// (glare, flicker, flash, shake), so the caller adds that layer too.
 export function weather(art, fx, img) {
-  if (!CANVAS_KINDS.includes(fx?.kind)) return null;
-  const canvas = document.createElement('canvas'); canvas.className = `fx fx-canvas fx-live-${fx.kind}`; canvas.setAttribute('aria-hidden', 'true');
+  const drawn = CANVAS_KINDS.includes(fx?.kind);
+  fx = drawn ? fx : { kind: null, at: null, wind: null };
+  const canvas = document.createElement('canvas'); canvas.className = `fx fx-canvas fx-live-${fx.kind || 'lights'}`; canvas.setAttribute('aria-hidden', 'true');
   const layer = { canvas, g: canvas.getContext('2d'), kind: fx.kind, fx, img, art, panel: art.closest('.panel'), w: 0, h: 0, u: 1, t: rnd(50), dt: 0.016, seed: rnd(TAU), parts: [], air: makeAir(), seen: false, slow: 0, thin: 1, map: null, tried: false };
   canvas.fxLayer = layer; art.append(canvas);
   layer.panel = layer.panel || art.closest('.panel');
   layers.add(layer); inView.observe(canvas); sized.observe(canvas);
-  if (img && !img.complete) img.addEventListener('load', () => { layer.map = readPicture(img, layer.w, layer.h); layer.tried = true; }, { once: true });
+  if (img && !img.complete) img.addEventListener('load', () => { if (layer.w) { layer.map = readPicture(img, layer.w, layer.h); layer.tried = true; } }, { once: true });
   // The reader's pointer stirs the air a little as it crosses the picture.
   const host = art.parentElement || art; let lastX = null, lastY = 0;
   host.addEventListener('pointermove', event => {
@@ -396,5 +515,5 @@ export function weather(art, fx, img) {
     lastX = x; lastY = y;
   }, { passive: true });
   host.addEventListener('pointerleave', () => { lastX = null; }, { passive: true });
-  return canvas;
+  return drawn;
 }
