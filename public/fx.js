@@ -108,7 +108,7 @@ function readPicture(img, w, h) {
       if (edge[k - 1] < bar * 0.6 || edge[k + 1] < bar * 0.6) continue; // a ledge runs sideways; a speck of texture is not one
       ledge[k] = 1; columns[x].push(y);
     }
-    return { gw, gh, lum, ledge, columns, lights, shadows: findShadows(lum, gw, gh, lights), pile: new Uint8Array(gw * gh) };
+    return { gw, gh, lum, ledge, columns, lights, shadows: findShadows(lum, gw, gh, lights) };
   } catch { return null; } // a picture from elsewhere cannot be read; the weather still falls
 }
 // The lights in a picture: small, very bright patches (a lamp, a weld, a glowing eye), each with its own colour.
@@ -191,7 +191,7 @@ function fallBirth(layer, p, first, opts) {
   p.z = Math.random() ** 1.6 * 0.75 + 0.25; // most flakes are far, a few are near
   p.x = rnd(-0.1 * w, 1.1 * w); p.y = first ? rnd(-0.05 * h, h) : -8 - rnd(h * 0.08);
   p.r = (opts.r0 + p.z * opts.r1) * layer.u; p.fall = (opts.v0 + p.z * opts.v1) * layer.u * rnd(0.85, 1.15);
-  p.a = opts.a0 + p.z * opts.a1; p.wx = 0; p.land = undefined; p.ph = rnd(TAU); p.fq = rnd(0.5, 1.5); p.sway = rnd(4, 13) * layer.u * opts.sway; p.spin = rnd(0.6, 1.4);
+  p.a = opts.a0 + p.z * opts.a1; p.wx = 0; p.land = undefined; p.drift = null; p.ph = rnd(TAU); p.fq = rnd(0.5, 1.5); p.sway = rnd(4, 13) * layer.u * opts.sway; p.spin = rnd(0.6, 1.4);
 }
 function fallMove(layer, p, dt, t, opts) {
   const { u } = layer;
@@ -218,91 +218,126 @@ function floorOf(layer) {
   for (let c = 0; c < cols; c++) { const near = Array.from(raw.slice(Math.max(0, c - 8), c + 9)).sort(); floor[c] = near[near.length >> 1] * h; }
   return floor;
 }
-// A flake come to rest on the floor: a flat patch of white, small far back and broad up front.
-function lie(layer, x, y, deep) {
-  for (const subject of layer.keep || []) { // not across the people standing on it
+// ---- lying snow ----
+// Snow that has come to rest lies in blankets, not dots: along a ledge it is one smooth cap, thickest
+// in the middle of the span and thinning to nothing at the ends, bright on top and blue-grey in its
+// own shadow underneath; on the ground it lies in low, long drifts. Every blanket is a row of
+// heights that the flakes add to and that slumps toward its neighbours, so it stays smooth.
+// Blankets form in three places: on the floor painted in the picture, on the picture's long level
+// ledges, and on top of the captions and speech bubbles. Never on a person.
+function onPerson(layer, x, y, loose = 0) {
+  for (const subject of layer.keep || []) {
     if (subject.kind !== 'figure' && subject.kind !== 'face') continue;
-    const [x0, y0, x1, y1] = subject.box, fx = x / layer.w, fy = y / layer.h, slim = (x1 - x0) * 0.08;
-    if (fx > x0 + slim && fx < x1 - slim && fy > y0 && fy < y1 + 0.01) return;
+    const [x0, y0, x1, y1] = subject.box, fx = x / layer.w, fy = y / layer.h;
+    if (fx > x0 - loose && fx < x1 + loose && fy > y0 - loose && fy < y1 + loose) return true;
   }
-  const g = layer.coverG, wide = (6 + 20 * deep) * layer.u * rnd(0.7, 1.4);
-  g.globalAlpha = 0.13 + 0.12 * deep; g.drawImage(SNOW, x - wide, y - wide * 0.2, wide * 2, wide * 0.4);
+  return false;
 }
-// Snow that meets a ledge may stay there: on the tops of the captions and speech bubbles lying over
-// the picture, where it builds a small cap, and on ledges in the picture itself, where it draws a
-// line of white that thickens a little. The oldest flakes melt.
-function tops(layer) { // where the lettering's top edges are, measured now and then, since it can move
+function blanket(xs, base, most, deep = 1) { return { xs, base, h: new Float32Array(xs.length), most, deep, top: Math.min(...base), foot: Math.max(...base) }; }
+function addSnow(cap, x, amount) {
+  const n = cap.xs.length; let i = clamp(Math.round(((x - cap.xs[0]) / (cap.xs[n - 1] - cap.xs[0] || 1)) * (n - 1)), 0, n - 1);
+  for (let hop = 0; hop < 4; hop++) { const next = i + (Math.random() < 0.5 ? -1 : 1); if (next >= 0 && next < n && cap.h[next] < cap.h[i] - 0.15) i = next; else break; } // it rolls to a lower place
+  const limit = cap.most * Math.sin((Math.PI * (i + 0.5)) / n) ** (cap.ground ? 1.3 : 0.7); // thin at the ends of the span
+  if (cap.h[i] >= limit) return;
+  cap.h[i] += amount;
+  for (let k = Math.max(1, i - 4); k < Math.min(n - 1, i + 5); k++) cap.h[k] += ((cap.h[k - 1] + cap.h[k + 1]) / 2 - cap.h[k]) * 0.4;
+}
+function buildBlankets(layer) {
+  const { w, h, u } = layer, m = layer.map, caps = [];
+  // the floor: a few long drifts lying across it, small and thin far back, broad up front
+  const floor = layer.floor = floorOf(layer);
+  for (let tries = 0, made = 0; tries < 40 && made < clamp(Math.round(w / (30 * u)), 7, 20); tries++) {
+    const x = rnd(0.03, 0.97) * w, top = floor[clamp((x / w) * GW | 0, 0, GW - 1)]; if (!(top < h)) continue;
+    const deep = Math.random() ** 0.8, y = top + (h - top) * (0.08 + 0.9 * deep), half = (9 + 22 * deep) * u * rnd(0.7, 1.3);
+    if (onPerson(layer, x, y, 0.02) || onPerson(layer, x - half, y) || onPerson(layer, x + half, y)) continue;
+    const n = Math.max(7, Math.round((half * 2) / (3 * u))), xs = Float32Array.from({ length: n }, (_, i) => x - half + (i / (n - 1)) * half * 2);
+    caps.push({ ...blanket(xs, new Float32Array(n).fill(y), (4 + 10 * deep) * u, deep), ground: true }); made++;
+  }
+  // the ledges: runs of level edge at least a twentieth of the picture long, none of them on a person
+  if (m) {
+    const used = new Uint8Array(m.gw * m.gh), cw = w / m.gw, ch = h / m.gh;
+    for (let y = 2; y < m.gh * 0.9; y++) for (let x = 1; x < m.gw - 1; x++) {
+      if (!m.ledge[x + m.gw * y] || used[x + m.gw * y]) continue;
+      const run = []; let cx = x, cy = y;
+      for (;;) { used[cx + m.gw * cy] = 1; run.push([cx, cy]); const next = [0, -1, 1].map(d => cy + d).find(ny => ny > 0 && ny < m.gh && m.ledge[cx + 1 + m.gw * ny] && !used[cx + 1 + m.gw * ny]); if (next === undefined || cx + 1 >= m.gw - 1) break; cx++; cy = next; }
+      if (run.length < 5 || run.some(([rx, ry]) => onPerson(layer, (rx + 0.5) * cw, (ry + 0.5) * ch, 0.03))) continue;
+      const xs = Float32Array.from(run, ([rx]) => (rx + 0.5) * cw), base = Float32Array.from(run, ([, ry], i) => ((run[Math.max(0, i - 1)][1] + ry + run[Math.min(run.length - 1, i + 1)][1]) / 3 + 0.5) * ch);
+      caps.push(blanket(xs, base, clamp(2 + run.length * 0.22, 2.5, 5.5) * u));
+    }
+  }
+  layer.caps = caps;
+}
+function lettering(layer) { // the tops of the captions and bubbles, measured now and then, since they can move
   if (layer.t - (layer.topsAt ?? -9) < 1.5) return layer.tops;
   layer.topsAt = layer.t; layer.tops = [];
-  const frame = layer.art.parentElement, box = layer.canvas.getBoundingClientRect(); if (!frame) return layer.tops;
+  const frame = layer.art.parentElement, box = layer.canvas.getBoundingClientRect(), u = layer.u; if (!frame) return layer.tops;
   frame.querySelectorAll('.caption, .bubble').forEach((letter, index) => {
-    const r = letter.getBoundingClientRect(); if (!r.width || getComputedStyle(letter).opacity === '0') return;
-    const key = `${index}:${Math.round(r.left - box.left)}:${Math.round(r.top - box.top)}`, round = Math.min(parseFloat(getComputedStyle(letter).borderTopLeftRadius) || 0, r.height / 2);
-    layer.tops.push({ x0: r.left - box.left + round * 0.5, x1: r.right - box.left - round * 0.5, y: r.top - box.top, heap: (layer.heaps[key] ||= {}) });
+    const r = letter.getBoundingClientRect(); if (r.width < 30 || getComputedStyle(letter).opacity === '0') return;
+    const round = Math.min(parseFloat(getComputedStyle(letter).borderTopLeftRadius) || 0, r.height / 2), x0 = r.left - box.left + round * 0.6, x1 = r.right - box.left - round * 0.6, y = r.top - box.top;
+    if (y < 6 * u || x1 - x0 < 20) return; // nothing lies on a caption pressed against the top of the frame
+    const key = `${index}:${Math.round(x0)}:${Math.round(y)}`, n = Math.max(6, Math.round((x1 - x0) / (4 * u)));
+    layer.tops.push(layer.onLetters[key] ||= blanket(Float32Array.from({ length: n }, (_, i) => x0 + (i / (n - 1)) * (x1 - x0)), new Float32Array(n).fill(y + 0.5), 4.5 * u));
   });
   return layer.tops;
 }
-function settle(layer, p) {
-  if (p.z < 0.45) return false;
-  for (const top of tops(layer)) {
-    if (p.x < top.x0 || p.x > top.x1 || p.y < top.y - 3 || p.y > top.y + 5 || Math.random() > 0.8) continue;
-    const bin = (p.x - top.x0) / (3.2 * layer.u) | 0, high = top.heap[bin] || 0, edge = Math.min(p.x - top.x0, top.x1 - p.x);
-    if (high >= Math.min(4, 1 + edge / (5 * layer.u)) || high > Math.min(top.heap[bin - 1] ?? 9, top.heap[bin + 1] ?? 9) + 1) continue; // a cap, rounded at its ends, with no towers
-    top.heap[bin] = high + 1;
-    layer.settled.push({ heap: top.heap, bin, x: top.x0 + (bin + rnd(0.2, 0.8)) * 3.2 * layer.u, y: top.y - (0.4 + high * 1.25) * layer.u, r: rnd(1.7, 2.4) * layer.u, round: true, a: 0 });
-    if (layer.settled.length > layer.cap) melt(layer);
-    return true;
+function landOn(layer, p) { // does this flake come to rest on a ledge or on the lettering?
+  if (p.z < 0.4) return false;
+  for (const group of [lettering(layer), layer.caps || []]) for (const cap of group) {
+    if (cap.ground || p.x < cap.xs[0] || p.x > cap.xs[cap.xs.length - 1] || p.y < cap.top - 4 || p.y > cap.foot + 3) continue;
+    const i = clamp(Math.round(((p.x - cap.xs[0]) / (cap.xs[cap.xs.length - 1] - cap.xs[0])) * (cap.xs.length - 1)), 0, cap.xs.length - 1);
+    if (Math.abs(p.y - (cap.base[i] - cap.h[i])) > 2.5 * layer.u) continue;
+    addSnow(cap, p.x, (0.5 + p.z * 0.6) * layer.u); return true;
   }
-  const m = layer.map; if (!m) return false;
-  const gx = (p.x / layer.w) * m.gw | 0, gy = (p.y / layer.h) * m.gh | 0; if (gx < 1 || gx >= m.gw - 1 || gy < 2 || gy >= m.gh) return false;
-  const k = gx + m.gw * gy;
-  if (!m.ledge[k] || Math.random() > 0.65) return false;
-  if (!m.pile[k]) return settleAt(layer, k, p);
-  // Snow is already lying here: build one cell up, or spill to the side. Never a tall stack.
-  const side = Math.random() < 0.5 ? -1 : 1;
-  if (m.ledge[k + side] && !m.pile[k + side]) return settleAt(layer, k + side, p);
-  return !m.pile[k - m.gw] && Math.random() < 0.3 ? settleAt(layer, k - m.gw, p) : false;
+  return false;
 }
-function melt(layer) { const old = layer.settled.shift(); if (old.heap) old.heap[old.bin]--; else layer.map.pile[old.k] = 0; }
-function settleAt(layer, k, p) {
-  const m = layer.map; if (m.pile[k]) return false;
-  m.pile[k] = 1;
-  const cw = layer.w / m.gw, ch = layer.h / m.gh;
-  layer.settled.push({ k, x: ((k % m.gw) + rnd(0.2, 0.8)) * cw, y: ((k / m.gw | 0) + rnd(0.3, 0.7)) * ch, r: Math.max(cw * 0.5, p.r), a: 0, born: layer.t });
-  if (layer.settled.length > layer.cap) melt(layer);
-  return true;
+function paintBlankets(layer, g) {
+  const u = layer.u;
+  for (const cap of [...(layer.caps || []), ...(layer.tops || [])]) {
+    const n = cap.xs.length; let most = 0; for (let i = 0; i < n; i++) if (cap.h[i] > most) most = cap.h[i];
+    if (most < 0.35 * u) continue;
+    const flat = cap.ground ? 0.85 : 1, show = Math.min(1, most / (1.2 * u)); // ground drifts are seen at a slant
+    // its own shadow first: a soft dark line under the overhang
+    g.globalAlpha = 0.32 * show; g.strokeStyle = '#000'; g.lineWidth = 1.4 * u; g.lineCap = 'round'; g.beginPath();
+    for (let i = 0; i < n; i++) if (cap.h[i] > 0.3 * u) { const y = cap.base[i] + (cap.ground ? cap.h[i] * 0.3 : 0) + 1.1 * u; g.moveTo(cap.xs[i] - 2 * u, y); g.lineTo(cap.xs[i] + 2 * u, y); }
+    g.stroke();
+    const shade = g.createLinearGradient(0, cap.top - most * flat, 0, cap.foot + 1.5 * u);
+    shade.addColorStop(0, 'rgb(250,252,255)'); shade.addColorStop(0.55, 'rgb(232,240,250)'); shade.addColorStop(1, 'rgb(158,176,202)');
+    g.globalAlpha = 0.97 * show; g.fillStyle = shade; g.beginPath();
+    g.moveTo(cap.xs[0] - 1.5 * u, cap.base[0] + 0.8 * u);
+    for (let i = 0; i < n; i++) { // a smooth rounded top through the heights
+      const x = cap.xs[i], y = cap.base[i] - cap.h[i] * flat, nx = i < n - 1 ? cap.xs[i + 1] : x + 1.5 * u, ny = i < n - 1 ? cap.base[i + 1] - cap.h[i + 1] * flat : cap.base[i] + 0.8 * u;
+      if (i === 0) g.quadraticCurveTo(x - 1.5 * u, y, x, y);
+      g.quadraticCurveTo(x, y, (x + nx) / 2, (y + ny) / 2);
+    }
+    g.lineTo(cap.xs[n - 1] + 1.5 * u, cap.base[n - 1] + 0.8 * u);
+    for (let i = n - 1; i >= 0; i--) g.lineTo(cap.xs[i], cap.base[i] + (cap.ground ? cap.h[i] * 0.3 : cap.h[i] > 0.3 * u ? 0.9 * u : 0)); // a drift's near edge curves toward us; a cap bulges a little over its ledge
+    g.closePath(); g.shadowColor = 'rgba(236,243,252,0.9)'; g.shadowBlur = 2.5 * u * layer.ratio; g.fill(); g.shadowBlur = 0; g.shadowColor = 'transparent';
+  }
 }
 
 const KINDS = {
   snow: {
     count: (area, u) => clamp(area / (4200 * u * u), 44, 180),
-    init(layer) { layer.settled = []; layer.cap = 420; layer.heaps = {}; layer.topsAt = -9; layer.floor = null; [layer.cover, layer.coverG] = sheet(layer); },
+    init(layer) { layer.caps = null; layer.onLetters = {}; layer.tops = []; layer.topsAt = -9; layer.trickle = 0; },
     birth: (layer, p, first) => fallBirth(layer, p, first, SNOW_OPTS),
-    tick(layer) { // the finer snow, too small to see falling, whitens the floor as well
-      if (!(layer.map || layer.groundBoxes) || (layer.lain = (layer.lain || 0) + layer.dt * 9) < 1) return;
-      layer.floor ||= floorOf(layer);
-      for (; layer.lain >= 1; layer.lain--) { const x = rnd(layer.w), top = layer.floor[clamp((x / layer.w) * GW | 0, 0, GW - 1)]; if (top < layer.h) { const deep = Math.random() ** 1.5; lie(layer, x, top + (layer.h - top) * deep, deep); } }
-    },
     move(layer, p, dt, t) {
       fallMove(layer, p, dt, t, SNOW_OPTS);
-      // The ground: each flake comes down somewhere on the floor that is painted in the picture, the
-      // near ones toward the front and the far ones toward the back, and leaves a flat patch of
-      // white there. Patch on patch, the floor whitens and the snow lies where it would.
-      if (p.land === undefined && p.y > layer.h * 0.45 && (layer.map || layer.groundBoxes)) {
-        layer.floor ||= floorOf(layer);
-        const top = layer.floor[clamp((p.x / layer.w) * GW | 0, 0, GW - 1)];
-        p.land = top < layer.h ? top + (layer.h - top) * clamp((p.z - 0.25) / 0.75 * rnd(0.3, 1.3) + rnd(0.2), 0.02, 1) : Infinity;
-        p.deep = top < layer.h ? (p.land - top) / (layer.h - top) : 0;
+      if (!layer.caps) { if (!layer.map && !layer.groundBoxes) return; buildBlankets(layer); }
+      // The ground: each flake is bound for one of the drifts lying under it, and adds to it.
+      if (p.land === undefined && p.y > layer.h * 0.4) {
+        const under = layer.caps.filter(cap => cap.ground && p.x > cap.xs[0] && p.x < cap.xs[cap.xs.length - 1]);
+        p.drift = under.length && p.z > 0.35 ? under[rnd(under.length) | 0] : null; p.land = p.drift ? p.drift.base[0] : Infinity;
       }
-      if (p.y >= p.land && p.x >= 0 && p.x <= layer.w) {
-        lie(layer, p.x, p.land, p.deep);
-        fallBirth(layer, p, false, SNOW_OPTS); return;
-      }
-      if (settle(layer, p)) fallBirth(layer, p, false, SNOW_OPTS);
+      if (p.drift && p.y >= p.land - p.drift.h[0]) { addSnow(p.drift, p.x, (0.9 + p.z * 1.1) * layer.u); fallBirth(layer, p, false, SNOW_OPTS); return; }
+      if (landOn(layer, p)) fallBirth(layer, p, false, SNOW_OPTS);
+    },
+    tick(layer) { // the fine snow, too small to see falling, settles everywhere as well
+      if (!layer.caps || (layer.trickle += layer.dt * 30) < 1) return;
+      const all = [...layer.caps, ...layer.tops];
+      for (; layer.trickle >= 1; layer.trickle--) { const cap = all[rnd(all.length) | 0]; if (cap) addSnow(cap, rnd(cap.xs[0], cap.xs[cap.xs.length - 1]), (cap.ground ? 1 : 0.35) * layer.u); }
     },
     paint(layer, g) {
-      g.globalAlpha = 0.9; g.drawImage(layer.cover, 0, 0, layer.w, layer.h);
-      for (const s of layer.settled) { s.a = Math.min(s.round ? 0.95 : 0.65, s.a + 0.02); if (s.round) stamp(g, SNOW, s.x, s.y, s.r, s.a); else { g.globalAlpha = s.a; g.drawImage(SNOW, s.x - s.r * 1.6, s.y - s.r * 0.8, s.r * 3.2, s.r * 1.6); } }
+      paintBlankets(layer, g); g.globalAlpha = 1;
       for (const p of layer.parts) stamp(g, SNOW, p.x, p.y, p.r, p.a);
     },
   },
