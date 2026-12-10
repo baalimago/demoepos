@@ -371,7 +371,7 @@ KINDS.frost = {
   init(layer) {
     const { w, h, u } = layer, reach = Math.min(w, h);
     [layer.ice, layer.iceG] = sheet(layer); layer.age = 0; layer.tips = [];
-    const seed = (x, y, angle) => { const corner = 1 - Math.min(Math.min(x, w - x) / w, Math.min(y, h - y) / h) * 2; layer.tips.push({ x, y, angle: angle + rnd(-0.45, 0.45), left: reach * rnd(0.025, 0.07) * (0.5 + 1.3 * corner * corner), full: 1, wait: rnd(18) }); };
+    const seed = (x, y, angle) => { const corner = 1 - Math.min(Math.min(x, w - x) / w, Math.min(y, h - y) / h) * 2; layer.tips.push({ x, y, angle: angle + rnd(-0.45, 0.45), left: reach * rnd(0.025, 0.07) * (0.5 + 1.3 * corner * corner), full: 1, wait: rnd(5) }); };
     for (let x = rnd(8) * u; x < w; x += rnd(14, 38) * u) { seed(x, 0, Math.PI / 2); seed(x, h, -Math.PI / 2); }
     for (let y = rnd(8) * u; y < h; y += rnd(14, 38) * u) { seed(0, y, 0); seed(w, y, Math.PI); }
     for (const tip of layer.tips) tip.full = tip.left;
@@ -381,7 +381,7 @@ KINDS.frost = {
     g.strokeStyle = 'rgb(226,240,255)'; g.lineCap = 'round';
     for (let i = layer.tips.length - 1; i >= 0; i--) {
       const tip = layer.tips[i]; if ((tip.wait -= layer.dt) > 0) continue;
-      const step = 9 * u * layer.dt * rnd(0.4, 1.6), x = tip.x + Math.cos(tip.angle) * step, y = tip.y + Math.sin(tip.angle) * step;
+      const step = 16 * u * layer.dt * rnd(0.4, 1.6), x = tip.x + Math.cos(tip.angle) * step, y = tip.y + Math.sin(tip.angle) * step;
       g.globalAlpha = 0.07 + 0.3 * (tip.left / tip.full); g.lineWidth = (0.4 + 0.7 * (tip.left / tip.full)) * u;
       g.beginPath(); g.moveTo(tip.x, tip.y); g.lineTo(x, y); g.stroke();
       tip.x = x; tip.y = y; tip.left -= step; tip.angle += rnd(-0.015, 0.015); // ice grows straight
@@ -393,7 +393,7 @@ KINDS.frost = {
   birth(layer, p) { const { w, h } = layer, edge = rnd(4) | 0, depth = rnd(0.02, 0.13) * Math.min(w, h); p.x = edge === 0 ? depth : edge === 1 ? w - depth : rnd(w); p.y = edge === 2 ? depth : edge === 3 ? h - depth : rnd(h); p.ph = rnd(TAU); p.fq = rnd(0.4, 1.3); p.r = rnd(1.5, 3.2) * layer.u; },
   move() {},
   paint(layer, g) {
-    const { w, h } = layer, grown = Math.min(1, layer.age / 22), band = Math.min(w, h) * 0.13 * grown;
+    const { w, h } = layer, grown = Math.min(1, 0.35 + layer.age / 9) // some rime at once, the rest creeps in, band = Math.min(w, h) * 0.13 * grown;
     g.globalAlpha = 0.26 * grown; // a pale rime along the frame, under the crystals
     for (const [x0, y0, x1, y1, rx, ry, rw, rh] of [[0, 0, 0, band, 0, 0, w, band], [0, h, 0, h - band, 0, h - band, w, band], [0, 0, band, 0, 0, 0, band, h], [w, 0, w - band, 0, w - band, 0, band, h]]) {
       const fade = g.createLinearGradient(x0, y0, x1, y1); fade.addColorStop(0, 'rgba(214,232,250,1)'); fade.addColorStop(1, 'rgba(214,232,250,0)'); g.fillStyle = fade; g.fillRect(rx, ry, rw, rh);
