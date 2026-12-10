@@ -60,10 +60,41 @@ export function admitVoter(id, n, mark, reader, limit) {
   return true;
 }
 
+// The readers (voting ids) whose free vote in one poll went to `option`.
+export function votersFor(id, n, option) {
+  let files = [];
+  try { files = readdirSync(votesDir(id, n)).filter(name => /^[0-9a-f]{32}\.json$/.test(name)); } catch {}
+  return files.filter(name => readJson(join(votesDir(id, n), name))?.option === option).map(name => name.slice(0, 32));
+}
+
 // Throws away every vote of one poll (the director rewrote the chapter it belonged to).
 export function clearVotes(id, n) { try { rmSync(votesDir(id, n), { recursive: true, force: true }); } catch {} }
 
-// Votes per option index, for a ballot with `size` options.
+// Super votes: votes a signed-in reader bought (server/support.mjs). One file per payment, beside
+// the free votes, so a payment counted twice is still one file. Nothing says who bought it.
+const superDir = (id, n) => join(storyDir(id), 'supervotes', String(n));
+const PAYMENT = /^[0-9a-f-]{36}$/;
+export function castSuperVote(id, n, payment, option, votes) {
+  if (!PAYMENT.test(payment)) throw new Error('bad payment id');
+  writeJson(join(superDir(id, n), `${payment}.json`), { option, votes, at: new Date().toISOString() });
+}
+export function removeSuperVote(id, n, payment) {
+  if (!PAYMENT.test(String(payment))) return;
+  try { rmSync(join(superDir(id, n), `${payment}.json`), { force: true }); } catch {}
+}
+// Per option: how many votes super votes added, and how many super votes that was.
+export function superTally(id, n, size) {
+  const votes = Array(size).fill(0), count = Array(size).fill(0);
+  let files = [];
+  try { files = readdirSync(superDir(id, n)).filter(name => name.endsWith('.json')); } catch {}
+  for (const name of files) {
+    const item = readJson(join(superDir(id, n), name));
+    if (item && Number.isInteger(item.option) && item.option >= 0 && item.option < size && Number.isInteger(item.votes) && item.votes > 0) { votes[item.option] += item.votes; count[item.option] += 1; }
+  }
+  return { votes, count };
+}
+
+// Votes per option index, for a ballot with `size` options: the free votes plus the super votes.
 export function tally(id, n, size) {
   const counts = Array(size).fill(0);
   let files = [];
@@ -72,6 +103,7 @@ export function tally(id, n, size) {
     const vote = readJson(join(votesDir(id, n), name));
     if (vote && Number.isInteger(vote.option) && vote.option >= 0 && vote.option < size) counts[vote.option] += 1;
   }
+  superTally(id, n, size).votes.forEach((extra, index) => { counts[index] += extra; });
   return counts;
 }
 

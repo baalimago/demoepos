@@ -560,7 +560,20 @@ body.reading .cover { padding-top: 24px; margin-top: 28px; }
 .step-bar button[hidden] { display: none; }
 .step-replay { opacity: .8; }
 .step-replay:hover { opacity: 1; }
-/* The support page (/support): open books and the supporter pass. One quiet link in the footer leads here. */
+/* Votes as a currency: the line under a poll, the mark on an option, the sheet, and the page that explains it (/support). */
+.tag.super { background: var(--lamp); color: var(--ink); }
+.super-line { margin: 10px 0 0; font-size: 14px; color: #44505c; }
+.super-line .link, .super-line a { padding: 0; border: 0; background: none; color: inherit; font: inherit; font-weight: 700; text-decoration: underline; text-underline-offset: 3px; cursor: pointer; }
+.votes-note { max-width: 980px; margin: 14px auto; padding: 10px 14px; border-left: 3px solid var(--lamp); background: rgba(255, 200, 87, .12); }
+.sheet fieldset { margin: 0 0 12px; padding: 0; border: 0; }
+.sheet fieldset legend { padding: 0; margin-bottom: 6px; font-size: 13.5px; font-weight: 700; }
+.sheet .votes-options label, .sheet .votes-amounts label { display: flex; gap: 8px; align-items: baseline; font-weight: 400; margin: 0 0 6px; }
+.sheet .votes-options input, .sheet .votes-amounts input[type="radio"] { display: inline; width: auto; margin: 0; }
+.sheet .votes-amounts { display: flex; flex-wrap: wrap; gap: 6px 16px; align-items: center; }
+.sheet .votes-amounts legend { float: none; width: 100%; }
+.sheet .votes-amounts input[type="number"] { width: 110px; margin: 0; }
+.sheet .votes-small { margin: 10px 0; font-size: 13px; color: #44505c; }
+.sheet .votes-buy { margin-top: 14px; padding-top: 14px; border-top: 1px solid #c9c2b0; }
 .foot .support-link { color: var(--muted); font-size: 13px; text-underline-offset: 3px; align-self: center; }
 .foot .support-link:hover { color: var(--lamp); }
 .support { max-width: 680px; margin: 0 auto; padding: 28px clamp(14px, 4vw, 24px) 60px; }
@@ -568,7 +581,8 @@ body.reading .cover { padding-top: 24px; margin-top: 28px; }
 .support-lead { margin: 18px 0 22px; font-size: 18px; }
 .support-card { margin: 16px 0; padding: 18px 20px; background: rgba(18, 38, 58, .72); border: 1px solid #24384d; border-radius: 10px; }
 .support-card h2 { margin: 0 0 10px; font-size: 13px; letter-spacing: .12em; text-transform: uppercase; color: var(--muted); }
-.support-card p { margin: 0 0 10px; }
+.support-card p, .support-card ul { margin: 0 0 10px; }
+.support-card ul { padding-left: 20px; }
 .support-small, .support-card.terms p { color: var(--muted); font-size: 14px; }
 .support-card a, .support-back a { color: var(--lamp); }
 .support-note { margin: 12px 0; padding: 10px 14px; border-left: 3px solid var(--sea); background: rgba(57, 192, 200, .1); }
@@ -576,19 +590,4 @@ body.reading .cover { padding-top: 24px; margin-top: 28px; }
 .books { display: flex; flex-wrap: wrap; gap: 12px 40px; margin: 0 0 10px; }
 .books dt { color: var(--muted); font-size: 13px; }
 .books dd { margin: 2px 0 0; font-size: 24px; font-weight: 700; }
-.pass { display: grid; gap: 12px; margin-top: 14px; }
-.pass .amounts { display: flex; flex-wrap: wrap; gap: 10px; margin: 0; padding: 0; border: 0; }
-.pass .amounts legend { padding: 0; margin-bottom: 6px; color: var(--muted); font-size: 13px; }
-.pass .amounts label { padding: 8px 16px; border: 1px solid #3b526a; border-radius: 999px; cursor: pointer; }
-.pass .amounts label:has(input:checked) { border-color: var(--lamp); color: var(--lamp); }
-.pass .amounts input { position: absolute; opacity: 0; }
-.pass .amounts label:has(input:focus-visible) { outline: 2px solid var(--sea); outline-offset: 2px; }
-.pass .tick { display: flex; gap: 8px; align-items: center; }
-.pass input[type="text"], .pass #name { width: 100%; margin-top: 4px; padding: 9px 10px; border: 1px solid #3b526a; border-radius: 6px; background: var(--night); color: var(--paper); font: inherit; }
-.pass .sheet-error:empty { display: none; }
-.pass-go { justify-self: start; padding: 10px 20px; border: 1px solid var(--lamp); border-radius: 999px; background: transparent; color: var(--lamp); font: inherit; font-weight: 700; cursor: pointer; }
-.pass-go:hover { background: var(--lamp); color: var(--ink); }
-.pass-go:disabled { opacity: .5; cursor: wait; }
-.supporters { display: flex; flex-wrap: wrap; gap: 6px 18px; margin: 0; padding: 0; list-style: none; }
 .support-back { margin-top: 24px; }
-.pass .sheet-error { color: #ff9b8a; }

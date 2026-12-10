@@ -18,6 +18,7 @@ import { makeCopy, makeVariants } from './images.mjs';
 import { ROLES, QUALITIES, modelOf, setChooser, catalogue, checkChoices, painterAbilities } from './models.mjs';
 import {
   admitVoter, appendCost, appendCostNote, readCostNotes, castVote, claim, loadChapter, readCosts, loadStory, readJson, readVote, saveChapter, saveStory, storyDir, tally, writeBytes, writeJson, clearVotes,
+  castSuperVote, removeSuperVote, superTally, votersFor,
 } from './store.mjs';
 
 const STORY_ID = seed.id;
@@ -296,7 +297,7 @@ function closePoll(story, chapter, forced = null) {
   // Order matters for a crash in between: queue the next chapter, close this one, then move on.
   // advance() finishes the last step if it is missing.
   saveChapter(STORY_ID, next);
-  saveChapter(STORY_ID, { ...chapter, state: 'closed', closedAt: iso(), result: { counts, winner, by, tieBroken: by === 'readers' && tied.length > 1 } });
+  saveChapter(STORY_ID, { ...chapter, state: 'closed', closedAt: iso(), result: { counts, supers: superTally(STORY_ID, chapter.n, options.length).votes, winner, by, tieBroken: by === 'readers' && tied.length > 1 } });
   saveStory({ ...loadStory(STORY_ID), current: next.n });
   tallyCache.delete(chapter.n);
   return next;
@@ -335,7 +336,7 @@ function closeAsks(story, chapter, forced = null) {
     chosen = { label: picks.map(pick => pick.label).join(' '), detail: '', picks, by, votes: null, total, d20, outcome: fortuneOf(d20) };
   }
   saveChapter(STORY_ID, { n: chapter.n + 1, state: 'generating', attempts: 0, errors: [], createdAt: iso(), chosen });
-  saveChapter(STORY_ID, { ...chapter, state: 'closed', closedAt: iso(), result: { counts, winners, winner: null, by, tieBroken: by === 'readers' && tieBroken } });
+  saveChapter(STORY_ID, { ...chapter, state: 'closed', closedAt: iso(), result: { counts, supers: asks.map((ask, index) => superTally(STORY_ID, askKey(chapter.n, index), ask.options.length).votes), winners, winner: null, by, tieBroken: by === 'readers' && tieBroken } });
   saveStory({ ...loadStory(STORY_ID), current: chapter.n + 1 });
   asks.forEach((_, index) => tallyCache.delete(askKey(chapter.n, index)));
   return loadChapter(STORY_ID, chapter.n + 1);
@@ -723,6 +724,7 @@ export function moderate(id, verdict) {
   } else throw bad('Nothing to do for that suggestion.');
   saveStory({ ...story, genesis: { ...story.genesis, questions, suggestions: all.map(entry => (entry.id === id ? next : entry)) } });
   genesisCache.at = 0;
+  return next;
 }
 
 // The founding ballot for the page (and, with every count, for the director).
@@ -1805,6 +1807,68 @@ export function vote(reader, n, option, label, address = null, question = undefi
   tallyCache.delete(n);
 }
 
+// ---- super votes ---------------------------------------------------------------------------
+// A signed-in reader can add votes from their balance to an option of the open poll
+// (server/support.mjs keeps the balance). They count like any other votes, are shown on the
+// option, and carry no name.
+// `superTarget` checks, before any money moves, that the option exists in the open poll and
+// says what the reader saw; `addSuperVote` counts a paid one, and answers false when the poll
+// closed meanwhile (the payment is then given back).
+function openPollFor(n, question, option) {
+  const story = loadStory(STORY_ID);
+  const chapter = story && loadChapter(STORY_ID, story.current);
+  if (!chapter || chapter.n !== n || chapter.state !== 'open' || now() >= Date.parse(chapter.closesAt)) return null;
+  const asks = asksOf(chapter);
+  const options = asks ? (Number.isInteger(question) ? asks[question]?.options : null) : (question == null ? chapter.script.options : null);
+  if (!options || !Number.isInteger(option) || option < 0 || option >= options.length) return null;
+  return { story, chapter, key: asks ? askKey(n, question) : n, label: options[option].label };
+}
+export function superTarget(n, question, option, label) {
+  if (typeof n !== 'number' || typeof option !== 'number') throw Object.assign(new Error('Send the chapter and option as numbers.'), { status: 400 });
+  const found = openPollFor(n, question ?? null, option);
+  if (!found) throw Object.assign(new Error('This poll is closed.'), { status: 409 });
+  if (label !== undefined && label !== found.label) throw Object.assign(new Error('The options changed. Have another look and try again.'), { status: 409 });
+  return { story: storyKey(found.story), chapter: n, question: question ?? null, option, label: found.label, closesAt: found.chapter.closesAt };
+}
+export function addSuperVote(payment, target, votes) {
+  const found = openPollFor(target.chapter, target.question, target.option);
+  // The same poll, the same wording, the same story as when it was bought.
+  if (!found || found.label !== target.label || storyKey(found.story) !== target.story) return false;
+  castSuperVote(STORY_ID, found.key, payment, target.option, votes);
+  tallyCache.delete(found.key);
+  return true;
+}
+// A payment that was refunded or disputed: its votes go, if the poll is still open.
+export function dropSuperVote(payment, target) {
+  const found = openPollFor(target.chapter, target.question, target.option);
+  if (!found || storyKey(found.story) !== target.story) return false;
+  removeSuperVote(STORY_ID, found.key, payment);
+  tallyCache.delete(found.key);
+  return true;
+}
+
+// Closed polls whose winners have not been thanked yet (server/support.mjs gives each reader who
+// voted for a winning option a couple of votes). Only the last few chapters are looked at.
+export function unawardedWins() {
+  const story = loadStory(STORY_ID);
+  if (!story?.current) return [];
+  const owed = [];
+  for (let n = Math.max(1, story.current - 5); n <= story.current; n += 1) {
+    const chapter = loadChapter(STORY_ID, n);
+    if (!chapter?.result || chapter.awarded || chapter.state !== 'closed') continue;
+    const asks = asksOf(chapter), key = storyKey(story);
+    const wins = asks
+      ? asks.map((_, index) => ({ winner: chapter.result.winners?.[index], poll: askKey(n, index), ref: `${key}:${n}:q${index + 1}` }))
+      : [{ winner: chapter.result.winner, poll: n, ref: `${key}:${n}` }];
+    owed.push({ chapter: n, wins: wins.filter(win => Number.isInteger(win.winner)).map(win => ({ ref: win.ref, readers: votersFor(STORY_ID, win.poll, win.winner) })) });
+  }
+  return owed;
+}
+export function markAwarded(n) {
+  const chapter = loadChapter(STORY_ID, n);
+  if (chapter && !chapter.awarded) saveChapter(STORY_ID, { ...chapter, awarded: iso() });
+}
+
 // The reader page asks for the tally on every refresh; counting means reading every vote file.
 // Cache it for two seconds per chapter. Closing a poll always counts afresh.
 const tallyCache = new Map();
@@ -1928,10 +1992,10 @@ export function publicView(reader, id = STORY_ID) {
       chosen: chapter.chosen ? { picks: chapter.chosen.picks?.map(pick => ({ about: pick.about, label: pick.label })) || null, label: chapter.chosen.label, by: chapter.chosen.by || 'readers', votes: chapter.chosen.votes, total: chapter.chosen.total, d20: chapter.chosen.d20, outcome: chapter.chosen.outcome } : null,
       // How this chapter's own poll went, once it is closed: every option with its count.
       poll: chapter.result && asksOf(chapter) ? {
-        questions: chapter.script.questions.map((ask, index) => { const row = chapter.result.counts[index] || []; return { about: ask.about, options: ask.options.map((option, at) => ({ label: option.label, votes: row[at] || 0 })), total: row.reduce((a, b) => a + b, 0), winner: chapter.result.winners[index] }; }),
+        questions: chapter.script.questions.map((ask, index) => { const row = chapter.result.counts[index] || []; return { about: ask.about, options: ask.options.map((option, at) => ({ label: option.label, votes: row[at] || 0, superVotes: chapter.result.supers?.[index]?.[at] || 0 })), total: row.reduce((a, b) => a + b, 0), winner: chapter.result.winners[index] }; }),
         total: Math.max(0, ...chapter.result.counts.map(row => row.reduce((a, b) => a + b, 0))), winner: null, by: chapter.result.by, tieBroken: Boolean(chapter.result.tieBroken),
       } : chapter.result ? {
-        options: chapter.script.options.map((option, index) => ({ label: option.label, votes: chapter.result.counts[index] || 0 })),
+        options: chapter.script.options.map((option, index) => ({ label: option.label, votes: chapter.result.counts[index] || 0, superVotes: chapter.result.supers?.[index] || 0 })),
         total: chapter.result.counts.reduce((a, b) => a + b, 0), winner: chapter.result.winner, by: chapter.result.by, tieBroken: Boolean(chapter.result.tieBroken),
       } : null,
     });
@@ -1939,15 +2003,15 @@ export function publicView(reader, id = STORY_ID) {
       ballot = {
         chapter: n, closesAt: chapter.closesAt, extended: chapter.extended || 0,
         questions: chapter.script.questions.map((ask, index) => {
-          const row = quickTally(askKey(n, index), ask.options.length);
-          return { id: index, title: ask.about, prompt: '', options: ask.options.map((option, at) => ({ label: option.label, votes: row[at] })), total: row.reduce((a, b) => a + b, 0), myVote: reader ? readVote(STORY_ID, askKey(n, index), reader) : null };
+          const row = quickTally(askKey(n, index), ask.options.length), sup = superTally(STORY_ID, askKey(n, index), ask.options.length);
+          return { id: index, title: ask.about, prompt: '', options: ask.options.map((option, at) => ({ label: option.label, votes: row[at], superVotes: sup.votes[at], supers: sup.count[at] })), total: row.reduce((a, b) => a + b, 0), myVote: reader ? readVote(STORY_ID, askKey(n, index), reader) : null };
         }),
       };
     } else if (chapter.state === 'open' && !archived) {
-      const counts = quickTally(n, chapter.script.options.length);
+      const counts = quickTally(n, chapter.script.options.length), sup = superTally(STORY_ID, n, chapter.script.options.length);
       ballot = {
         chapter: n, closesAt: chapter.closesAt, extended: chapter.extended || 0, dilemma: chapter.script.dilemma || '',
-        options: chapter.script.options.map((option, index) => ({ label: option.label, detail: option.detail, votes: counts[index] })),
+        options: chapter.script.options.map((option, index) => ({ label: option.label, detail: option.detail, votes: counts[index], superVotes: sup.votes[index], supers: sup.count[index] })),
         total: counts.reduce((a, b) => a + b, 0),
         myVote: reader ? readVote(STORY_ID, n, reader) : null,
       };

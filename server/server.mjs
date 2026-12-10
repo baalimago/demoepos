@@ -306,7 +306,6 @@ const DESK = {
   'soundtrack/remove': 'story.direct', 'genesis/close': 'story.direct', 'pitch/count': 'story.direct', 'pitch/proceed': 'story.direct', 'pitch/reroll': 'story.direct',
   generate: 'story.generate', 'draft/rewrite': 'story.generate', repaint: 'story.generate', 'cast/sheets': 'story.generate', soundtrack: 'story.generate', 'chapter/rewrite': 'story.generate', relayout: 'story.generate',
   restart: 'story.restart', letters: 'story.letter', effect: 'story.letter',
-  'support/name': 'comment.moderate',
   'comment/remove': 'comment.moderate', 'box/status': 'suggestion.moderate', 'box/remove': 'suggestion.moderate', 'suggestion/approve': 'suggestion.moderate', 'suggestion/reject': 'suggestion.moderate',
   role: 'iam.manage', 'users/role': 'iam.manage', 'users/status': 'iam.manage',
   'users/signout': 'user.ban', 'users/ban': 'user.ban', 'users/unban': 'user.ban', 'users/content/remove': 'user.ban', 'users/delete': 'user.delete',
@@ -402,7 +401,6 @@ async function admin(req, res, pathname) {
       if (body.removeContent) changed.removed = await removeContentOf(user, changed.id);
       break;
     }
-    case 'support/name': await support.hideName(body.id, body.hidden); return send(res, 200, { ok: true, ...(await support.list()) });
     case 'box/status': await box.setStatus(body.id, body.status); return send(res, 200, { ok: true, ...(await box.list()) });
     case 'box/remove': { const removed = await box.remove(body.id, { sameAddress: body.sameAddress === true }); return send(res, 200, { ok: true, removed, ...(await box.list()) }); }
     case 'users/unban': changed = await iam.unbanUser(user, body.user); break;
@@ -441,7 +439,7 @@ async function admin(req, res, pathname) {
     case 'pitch/count': job = engine.settlePitch(null); break;
     case 'pitch/proceed': job = engine.settlePitch('proceed'); break;
     case 'pitch/reroll': job = engine.settlePitch('reroll'); break;
-    case 'suggestion/approve': engine.moderate(body.id, 'approve'); break;
+    case 'suggestion/approve': { const idea = engine.moderate(body.id, 'approve'); support.awardIdea(idea?.reader, `idea:${idea?.id}`).catch(() => {}); break; }
     case 'suggestion/reject': engine.moderate(body.id, 'reject'); break;
     default: return send(res, 404, { error: 'Not found' });
   }
@@ -461,10 +459,12 @@ export function createServer() {
       if (pathname === '/api/tick') {
         if (req.method !== 'POST') return send(res, 405, { error: 'POST only' }, { allow: 'POST' });
         iam.housekeep().catch(() => {});
+        support.awardWins({ force: true }).catch(() => {});
         return send(res, 202, await tick({ source: req.headers['user-agent'] || 'unknown' }));
       }
       if (pathname === '/api/story' && req.method === 'GET') {
         nudge();
+        support.awardWins().catch(() => {});
         return send(res, 200, publicView(await readerOf(req, res, false)));
       }
       if (pathname === '/api/view') {
@@ -501,16 +501,20 @@ export function createServer() {
         if (!voteBudget(address)) return send(res, 429, { error: 'Too many requests. Try again in a minute.' }, { 'retry-after': '60' });
         return send(res, 200, await box.submit(await readBody(req, 4096), { address, user: await iam.sessionOf(req) }));
       }
-      // Support: the open books, starting a supporter pass at Stripe, and Stripe telling us it was paid.
+      // Votes as a currency: how it works and the reader's balance, adding votes to an option,
+      // buying a pack at Stripe, and Stripe telling us it was paid.
       if (pathname === '/api/support' && req.method === 'GET') return send(res, 200, await supportView(req));
-      if (pathname === '/api/support/checkout' || pathname === '/api/support/confirm') {
+      if (pathname === '/api/votes/spend' || pathname === '/api/votes/buy' || pathname === '/api/support/confirm') {
         if (req.method !== 'POST') return send(res, 405, { error: 'POST only' }, { allow: 'POST' });
         if (sameOrigin(req)) return send(res, 403, { error: 'Cross-site request refused' });
-        const address = clientOf(req);
-        if (!voteBudget(`support:${address}`)) return send(res, 429, { error: 'Too many requests. Try again in a minute.' }, { 'retry-after': '60' });
+        // A guard against a script hammering the endpoint. How many votes a reader adds, and how often, is not limited.
+        if (!voteBudget(`votes:${clientOf(req)}`)) return send(res, 429, { error: 'Too many requests. Try again in a minute.' }, { 'retry-after': '60' });
         const body = await readBody(req, 2048);
         if (pathname.endsWith('/confirm')) return send(res, 200, { payment: await support.confirm(body.session), ...(await supportView(req)) });
-        return send(res, 200, await support.checkout(body, { user: await iam.sessionOf(req).catch(() => null), origin: originOf(req), address, story: engine.currentStoryKey() }));
+        const user = await iam.sessionOf(req, { strict: true });
+        if (pathname.endsWith('/buy')) return send(res, 200, await support.buy(body, { user, origin: originOf(req) }));
+        const spent = await support.spend(body, { user });
+        return send(res, 200, { ...spent, story: publicView(user.reader) });
       }
       if (pathname === '/api/stripe/webhook') {
         if (req.method !== 'POST') return send(res, 405, { error: 'POST only' }, { allow: 'POST' });
