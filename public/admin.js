@@ -26,7 +26,8 @@ async function api(path, body) {
     ? { cache: 'no-store' }
     : { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
   const json = await response.json().catch(() => ({}));
-  if (response.status === 401 && path !== 'login') { showLogin(); throw new Error('signed out'); }
+  // Signed out, or signed in with an account that has no desk access: the sign-in form.
+  if ((response.status === 401 || (response.status === 403 && path === 'state')) && path !== 'login') { showLogin(); throw new Error('signed out'); }
   if (!response.ok) throw new Error(json.error || `Request failed (${response.status})`);
   return json;
 }
@@ -514,17 +515,21 @@ function costs(story) {
   );
 }
 
-// Who may use the desk: reader accounts with the admin role, next to the desk's own sign-ins.
+// Who may use the desk. Everyone is one kind of user; a role decides what they may do. Only an
+// owner (permission iam.manage) sees the controls.
+const ROLE_NOTES = { moderator: 'removes comments, handles suggestions', admin: 'everything on the desk', owner: 'everything, and decides who has which role' };
 function adminsCard() {
-  const email = h('input', { type: 'email', placeholder: 'email of a registered reader', 'aria-label': 'Email of the account', autocomplete: 'off' });
-  const grant = role => act('role', { email: email.value, role }, role === 'admin' ? 'That account can now use the desk.' : 'That account is a reader again.');
+  const manage = (S.permissions || []).includes('iam.manage');
+  const who = h('input', { type: 'text', placeholder: 'email or username of an account', 'aria-label': 'Email or username of the account', autocomplete: 'off' });
+  const role = h('select', { 'aria-label': 'Role' }, Object.keys(ROLE_NOTES).map(id => h('option', { value: id, selected: id === 'admin' }, `${id}: ${ROLE_NOTES[id]}`)));
+  const change = on => act('users/role', { user: who.value, role: role.value, on }, on ? `That account now has the ${role.value} role.` : `That account no longer has the ${role.value} role.`);
   return h('section', { class: 'card' },
     h('h2', {}, 'Who can use the desk'),
-    h('p', { class: 'muted' }, 'A reader account with the admin role signs in on the reader page and can open the desk and arrange lettering. Desk sign-ins from auth.json keep working.'),
-    (S.admins || []).length ? h('ul', { class: 'looks' }, S.admins.map(user => h('li', {}, h('b', {}, `${user.name} `), user.email || ''))) : h('p', { class: 'muted' }, 'No reader account has the admin role yet.'),
-    h('div', { class: 'row' }, email,
-      h('button', { type: 'button', onclick: () => grant('admin') }, 'Make admin'),
-      h('button', { type: 'button', onclick: () => grant('reader') }, 'Remove admin')));
+    h('p', { class: 'muted' }, 'People sign in once, on the reader page or here, and their roles decide what they may do. A change holds from their next click.'),
+    (S.admins || []).length ? h('ul', { class: 'looks' }, S.admins.map(user => h('li', {}, h('b', {}, `${user.username || user.name} `), `${user.email || ''} `, (user.roles || []).filter(id => id !== 'reader').map(id => h('span', { class: 'chip ok' }, id))))) : h('p', { class: 'muted' }, 'Nobody yet.'),
+    manage ? h('div', { class: 'row' }, who, role,
+      h('button', { type: 'button', onclick: () => change(true) }, 'Give role'),
+      h('button', { type: 'button', onclick: () => change(false) }, 'Take role away')) : h('p', { class: 'muted' }, 'Only an owner can change roles.'));
 }
 function engineRoom(story) {
   const paused = story.status === 'paused';

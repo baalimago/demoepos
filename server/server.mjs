@@ -5,8 +5,8 @@ import { config } from './config.mjs';
 import { tick, lastTick, nudge } from './tick.mjs';
 import { randomBytes } from 'node:crypto';
 import * as engine from './engine.mjs';
-import { sessionOf, signIn, signOut } from './auth.mjs';
-import * as accounts from './accounts.mjs';
+import * as iam from './iam/iam.mjs';
+import { bootstrap, seedStatus } from './iam/seed.mjs';
 const { archiveView, engineStatus, genesisVote, heroVote, listArchive, pitchVote, publicView, shareView, suggest, vote } = engine;
 import { storyDir } from './store.mjs';
 import { activeJobs, getJob, recentJobs } from './jobs.mjs';
@@ -108,6 +108,9 @@ function servePage(req, res, n, plain = false) {
   res.end(page);
 }
 
+// Once per instance, after the schema is in place: the one-time import and the auth.json seed.
+db.onReady(bootstrap);
+
 // The last unexpected error, shown on /api/status: there is no log access on the edge.
 let lastServerError = null;
 
@@ -121,6 +124,7 @@ export function status() {
     engine: engineStatus(),
     lastServerError,
     db: db.dbStatus(),
+    iam: seedStatus(),
     runtime,
     openrouter: { keyConfigured: Boolean(config.openrouterKey), textModel: config.textModel || null, imageModel: config.imageModel || null },
   };
@@ -128,9 +132,9 @@ export function status() {
 
 // Voting identity for the proof of concept: an anonymous id in a cookie (architecture, open
 // decision 4). One vote per id per poll, changeable until the poll closes.
-function readerOf(req, res, create) {
+async function readerOf(req, res, create) {
   // A signed-in reader votes as their account, on any device.
-  const user = accounts.userOf(req);
+  const user = await iam.sessionOf(req);
   if (user) return user.reader;
   const found = /(?:^|;\s*)reader=([0-9a-f]{32})(?:;|$)/.exec(req.headers.cookie || '');
   if (found) return found[1];
@@ -194,102 +198,150 @@ const originOf = req => {
   const host = String(String(req.headers['x-forwarded-host'] || '').split(',')[0].trim() || req.headers.host || 'localhost').replace(/[^a-zA-Z0-9.:\-\[\]]/g, '');
   return config.publicUrl || `${/^(localhost|127\.|\[::1\])/.test(host) ? 'http' : 'https'}://${host}`;
 };
+const contextOf = req => ({ address: clientOf(req), userAgent: req.headers['user-agent'] || '' });
 function sessionCookies(session) {
   return [
-    `account=${session.token}; Path=/; Max-Age=${session.maxAge}; HttpOnly; SameSite=Lax; Secure`,
+    iam.sessionCookie(session),
     `reader=${session.user.reader}; Path=/; Max-Age=31536000; HttpOnly; SameSite=Lax; Secure`,
+    // Cookies from before the single session cookie.
+    'account=; Path=/; Max-Age=0; HttpOnly; SameSite=Lax; Secure', 'admin=; Path=/; Max-Age=0; HttpOnly; SameSite=Strict; Secure',
   ];
 }
-const meView = user => ({ user: accounts.publicUser(user), providers: accounts.providers(), story: engine.currentStoryKey(), votes: user ? engine.voteHistory(user.reader) : [] });
+const signedOutCookies = () => [...iam.clearCookies(), 'reader=; Path=/; Max-Age=0; HttpOnly; SameSite=Lax; Secure'];
+// A write must come from one of our own pages: the Origin header (which a page cannot forge)
+// has to name this host. Behind the edge proxy a custom domain can arrive with the proxy's own
+// Host and the visitor's in X-Forwarded-Host. This is the CSRF defence, on top of SameSite.
+function sameOrigin(req) {
+  const origin = req.headers.origin;
+  let host = null;
+  try { host = origin ? new URL(origin).host : req.headers.host; } catch {}
+  const ours = [req.headers.host, ...String(req.headers['x-forwarded-host'] || '').split(',').map(item => item.trim()), config.publicUrl ? new URL(config.publicUrl).host : null].filter(Boolean);
+  return ours.includes(host) ? null : `Cross-site request refused (this page is ${host}, the server answers as ${ours.join(', ')}).`;
+}
+const meView = async user => ({ user: await iam.publicUser(user), providers: iam.providers(), accounts: iam.enabled(), story: engine.currentStoryKey(), votes: user ? engine.voteHistory(user.reader) : [] });
 async function account(req, res, pathname) {
   const anonymous = /(?:^|;\s*)reader=([0-9a-f]{32})(?:;|$)/.exec(req.headers.cookie || '')?.[1] || null;
   const oauth = pathname.match(/^\/auth\/(google|github)(\/callback)?$/);
   if (oauth && req.method === 'GET') {
     const redirectUri = `${originOf(req)}/auth/${oauth[1]}/callback`;
     try {
-      if (!oauth[2]) { res.writeHead(302, { location: accounts.startOAuth(oauth[1], redirectUri), 'cache-control': 'no-store' }); return res.end(); }
+      if (!oauth[2]) { res.writeHead(302, { location: await iam.startOAuth(oauth[1], redirectUri), 'cache-control': 'no-store' }); return res.end(); }
       const query = new URL(req.url, 'http://localhost').searchParams;
-      const session = await accounts.finishOAuth(oauth[1], { code: query.get('code'), state: query.get('state') }, anonymous);
+      const session = await iam.finishOAuth(oauth[1], { code: query.get('code'), state: query.get('state') }, anonymous, contextOf(req));
       res.writeHead(302, { location: '/', 'set-cookie': sessionCookies(session), 'cache-control': 'no-store' });
       return res.end();
     } catch (error) {
-      res.writeHead(302, { location: `/?signin=${encodeURIComponent(String(error.message || 'Sign-in failed.').slice(0, 120))}`, 'cache-control': 'no-store' });
+      if (!error.status) console.error('oauth failed', error);
+      res.writeHead(302, { location: `/?signin=${encodeURIComponent(String(error.status ? error.message : 'Sign-in failed.').slice(0, 120))}`, 'cache-control': 'no-store' });
       return res.end();
     }
   }
-  if (pathname === '/api/me' && req.method === 'GET') return send(res, 200, meView(accounts.userOf(req)));
-  if (req.method !== 'POST') return send(res, 405, { error: 'POST only' }, { allow: 'POST' });
-  // Writes must come from our own pages.
-  const origin = req.headers.origin;
-  if (origin) {
-    let host = null;
-    try { host = new URL(origin).host; } catch {}
-    const ours = [req.headers.host, ...String(req.headers['x-forwarded-host'] || '').split(',').map(item => item.trim()), config.publicUrl ? new URL(config.publicUrl).host : null].filter(Boolean);
-    if (!ours.includes(host)) return send(res, 403, { error: 'Cross-site request refused' });
+  if (pathname === '/api/me' && req.method === 'GET') return send(res, 200, await meView(await iam.sessionOf(req)));
+  if (pathname === '/api/account/sessions' && req.method === 'GET') {
+    const user = await iam.sessionOf(req, { strict: true });
+    return user ? send(res, 200, { sessions: await iam.listSessions(user) }) : send(res, 401, { error: 'Sign in first.' });
   }
+  if (req.method !== 'POST') return send(res, 405, { error: 'POST only' }, { allow: 'POST' });
+  if (req.headers.origin && sameOrigin(req)) return send(res, 403, { error: 'Cross-site request refused' });
   const client = clientOf(req);
   if (!voteBudget(client)) return send(res, 429, { error: 'Too many requests. Try again in a minute.' }, { 'retry-after': '60' });
   const body = await readBody(req, 4096);
   if (pathname === '/api/account/register' || pathname === '/api/account/login') {
-    const session = pathname.endsWith('register') ? await accounts.register({ ...body, reader: anonymous }, client) : await accounts.login(body, client);
+    const session = pathname.endsWith('register') ? await iam.register({ ...body, reader: anonymous }, contextOf(req)) : await iam.login({ identifier: body.email ?? body.username ?? body.name, password: body.password }, contextOf(req));
     res.setHeader('set-cookie', sessionCookies(session));
-    return send(res, 200, meView(session.user));
+    return send(res, 200, await meView(session.user));
   }
   if (pathname === '/api/account/logout') {
-    accounts.endSession(req);
+    await iam.signOut(req);
     // The voting id goes with the account; this browser starts afresh as an anonymous reader.
-    res.setHeader('set-cookie', ['account=; Path=/; Max-Age=0; HttpOnly; SameSite=Lax; Secure', 'reader=; Path=/; Max-Age=0; HttpOnly; SameSite=Lax; Secure']);
-    return send(res, 200, meView(null));
+    res.setHeader('set-cookie', signedOutCookies());
+    return send(res, 200, await meView(null));
   }
-  const user = accounts.userOf(req);
+  const user = await iam.sessionOf(req, { strict: true });
   if (!user) return send(res, 401, { error: 'Sign in first.' });
-  if (pathname === '/api/favorite') return send(res, 200, meView(accounts.setFavorite(user, engine.favoriteTarget(body.chapter), body.on !== false)));
-  if (pathname === '/api/comment') { engine.addComment(user, body.chapter, body); return send(res, 200, publicView(user.reader)); }
+  if (pathname === '/api/account/password') {
+    const session = await iam.changePassword(user, body, contextOf(req));
+    res.setHeader('set-cookie', sessionCookies(session));
+    return send(res, 200, await meView(session.user));
+  }
+  if (pathname === '/api/account/sessions/revoke') return send(res, 200, { sessions: await iam.revokeSessions(user, { id: body.id, others: body.others === true }) });
+  if (pathname === '/api/favorite') {
+    if (!iam.can(user, 'favorite.write')) return send(res, 403, { error: 'Your account cannot do that.' });
+    await iam.setFavorite(user, engine.favoriteTarget(body.chapter), body.on !== false);
+    return send(res, 200, await meView(user));
+  }
+  if (pathname === '/api/comment') {
+    if (!iam.can(user, 'comment.write')) return send(res, 403, { error: 'Your account cannot do that.' });
+    engine.addComment(user, body.chapter, body);
+    return send(res, 200, publicView(user.reader));
+  }
   if (pathname === '/api/comment/remove') { engine.removeComment(body.chapter, String(body.id), user); return send(res, 200, publicView(user.reader)); }
   return send(res, 404, { error: 'Not found' });
 }
 
-// The director's API. Everything but sign-in needs a session; writes must also come from our
-// own pages (same origin), on top of the SameSite=Strict cookie.
+// The director's API. What each action needs, as a permission: roles are sets of these
+// (db/migrations/001_iam.sql), so who may do what is data, not code.
+const DESK = {
+  dials: 'story.direct', 'draft/save': 'story.direct', 'draft/publish': 'story.direct', option: 'story.direct', pause: 'story.direct', resume: 'story.direct',
+  'soundtrack/remove': 'story.direct', 'genesis/close': 'story.direct', 'pitch/count': 'story.direct', 'pitch/proceed': 'story.direct', 'pitch/reroll': 'story.direct',
+  generate: 'story.generate', 'draft/rewrite': 'story.generate', repaint: 'story.generate', 'cast/sheets': 'story.generate', soundtrack: 'story.generate', 'chapter/rewrite': 'story.generate', relayout: 'story.generate',
+  restart: 'story.restart', letters: 'story.letter', effect: 'story.letter',
+  'comment/remove': 'comment.moderate', 'suggestion/approve': 'suggestion.moderate', 'suggestion/reject': 'suggestion.moderate',
+  role: 'iam.manage', 'users/role': 'iam.manage', 'users/status': 'iam.manage', 'users/signout': 'iam.manage',
+};
+const staffView = async () => (await iam.listStaff()).map(user => ({ name: user.name, username: user.username, email: user.email || null, roles: user.roles }));
 async function admin(req, res, pathname) {
   const action = pathname.slice('/api/admin/'.length);
   const post = req.method === 'POST';
   if (post) {
-    const origin = req.headers.origin;
-    let host = null;
-    try { host = origin ? new URL(origin).host : req.headers.host; } catch {}
-    // Behind the edge proxy a custom domain can arrive with the proxy's own Host and the
-    // visitor's in X-Forwarded-Host; a page cannot set either header on a cross-site request.
-    const ours = [req.headers.host, ...String(req.headers['x-forwarded-host'] || '').split(',').map(item => item.trim()), config.publicUrl ? new URL(config.publicUrl).host : null].filter(Boolean);
-    if (!ours.includes(host)) return send(res, 403, { error: `Cross-site request refused (this page is ${host}, the server answers as ${ours.join(', ')}).` });
+    const refused = sameOrigin(req);
+    if (refused) return send(res, 403, { error: refused });
   }
   if (action === 'login' && post) {
     const body = await readBody(req);
-    const session = await signIn(body.key ?? body.password, clientOf(req), body.name ?? body.username);
-    if (!session) return send(res, 401, { error: 'That username and password do not match.' });
-    res.setHeader('set-cookie', `admin=${session.token}; Path=/; Max-Age=${session.maxAge}; HttpOnly; SameSite=Strict; Secure`);
-    return send(res, 200, { name: session.name });
+    // The same sign-in as the reader page (a username or an email), but only for people who may open the desk.
+    const session = await iam.login({ identifier: body.name ?? body.username ?? body.email, password: body.key ?? body.password, require: 'desk.view' }, contextOf(req));
+    res.setHeader('set-cookie', sessionCookies(session));
+    return send(res, 200, { name: session.user.username || session.user.name });
   }
-  // Two ways in: a desk sign-in (auth.json), or a reader account that has the admin role.
-  const account = accounts.userOf(req);
-  const name = sessionOf(req) || accounts.deskName(account);
-  if (!name) return send(res, 401, { error: 'Sign in first.' });
-  // How this request reached us, for checking which address the limits see (admin only).
-  if (action === 'whoami' && req.method === 'GET') return send(res, 200, { client: clientOf(req), forwardedFor: req.headers['x-forwarded-for'] || null, realIp: req.headers['x-real-ip'] || null, socket: req.socket.remoteAddress || null, headers: Object.keys(req.headers).filter(name => /forward|real-ip|client|via|cf-|fly-|true-/.test(name)) });
-  if (action === 'state' && req.method === 'GET') return send(res, 200, { admin: name, admins: accounts.listAdmins(), ...engine.directorView(), jobs: recentJobs(8), lastTick: lastTick() });
-  if (!post) return send(res, 405, { error: 'POST only' }, { allow: 'POST' });
-  const body = await readBody(req, 32_768);
-  let job = null;
-  switch (action) {
-    case 'logout': {
-      signOut(req);
-      const cookies = ['admin=; Path=/; Max-Age=0; HttpOnly; SameSite=Strict; Secure'];
-      // An admin account signed out at the desk is signed out altogether, or the desk would let them straight back in.
-      if (accounts.isAdmin(account)) { accounts.endSession(req); cookies.push('account=; Path=/; Max-Age=0; HttpOnly; SameSite=Lax; Secure'); }
-      res.setHeader('set-cookie', cookies);
-      return send(res, 200, { ok: true });
+  const user = await iam.sessionOf(req, { strict: true });
+  if (!user) return send(res, 401, { error: 'Sign in first.' });
+  if (action === 'logout' && post) {
+    await iam.signOut(req);
+    res.setHeader('set-cookie', iam.clearCookies());
+    return send(res, 200, { ok: true });
+  }
+  if (!iam.can(user, 'desk.view')) return send(res, 403, { error: 'Your account has no access to the desk.' });
+  const name = user.username || user.name;
+  const mine = { admin: name, roles: user.roles, permissions: [...user.permissions] };
+  if (req.method === 'GET') {
+    // How this request reached us, for checking which address the limits see.
+    if (action === 'whoami') return send(res, 200, { client: clientOf(req), forwardedFor: req.headers['x-forwarded-for'] || null, realIp: req.headers['x-real-ip'] || null, socket: req.socket.remoteAddress || null, headers: Object.keys(req.headers).filter(name => /forward|real-ip|client|via|cf-|fly-|true-/.test(name)) });
+    if (action === 'state') return send(res, 200, { ...mine, admins: await staffView(), ...engine.directorView(), jobs: recentJobs(8), lastTick: lastTick() });
+    if (action === 'users' || action === 'roles' || action === 'audit') {
+      if (!iam.can(user, 'iam.view')) return send(res, 403, { error: 'Your role does not allow that.' });
+      const query = new URL(req.url, 'http://localhost').searchParams;
+      if (action === 'roles') return send(res, 200, { roles: await iam.listRoles() });
+      if (action === 'audit') return send(res, 200, { entries: await iam.recentAudit(query.get('limit')) });
+      return send(res, 200, { users: await iam.listUsers({ search: query.get('search') || '', role: query.get('role') || null, before: query.get('before') || null, limit: query.get('limit') }) });
     }
-    case 'role': return send(res, 200, { ok: true, ...accounts.setRole(body.email, body.role), admins: accounts.listAdmins() });
+  }
+  if (!post) return send(res, 405, { error: 'POST only' }, { allow: 'POST' });
+  const needs = DESK[action];
+  if (!needs) return send(res, 404, { error: 'Not found' });
+  if (!iam.can(user, needs)) return send(res, 403, { error: `Your role does not allow that (it needs "${needs}").` });
+  const body = await readBody(req, 32_768);
+  let job = null, changed = null;
+  switch (action) {
+    // The desk's "Who can use the desk" form: an email (or username) and 'admin' or 'reader'.
+    case 'role': {
+      if (body.role !== 'admin' && body.role !== 'reader') return send(res, 400, { error: 'The role is "admin" or "reader".' });
+      const result = await iam.setRole(user, body.email, 'admin', body.role === 'admin');
+      return send(res, 200, { ok: true, name: result.name, role: body.role, admins: await staffView() });
+    }
+    case 'users/role': changed = await iam.setRole(user, body.user, String(body.role), body.on !== false); break;
+    case 'users/status': changed = await iam.setStatus(user, body.user, body.status); break;
+    case 'users/signout': changed = await iam.signOutUser(user, body.user); break;
     case 'dials': engine.setDials(body); break;
     case 'generate': job = engine.generateNow(body); break;
     case 'draft/save': engine.saveDraft(body.script); break;
@@ -317,7 +369,8 @@ async function admin(req, res, pathname) {
     default: return send(res, 404, { error: 'Not found' });
   }
   console.log(`admin ${name}: ${action}`);
-  return send(res, 200, { ok: true, job, admin: name, ...engine.directorView(), jobs: recentJobs(8), lastTick: lastTick() });
+  if (!changed) iam.audit(`desk.${action}`, { actor: user.uid }).catch(() => {});
+  return send(res, 200, { ok: true, job, changed, ...mine, admins: await staffView(), ...engine.directorView(), jobs: recentJobs(8), lastTick: lastTick() });
 }
 
 export function createServer() {
@@ -330,18 +383,19 @@ export function createServer() {
       if (pathname === '/api/status' && req.method === 'GET') return send(res, 200, status());
       if (pathname === '/api/tick') {
         if (req.method !== 'POST') return send(res, 405, { error: 'POST only' }, { allow: 'POST' });
+        iam.housekeep().catch(() => {});
         return send(res, 202, await tick({ source: req.headers['user-agent'] || 'unknown' }));
       }
       if (pathname === '/api/story' && req.method === 'GET') {
         nudge();
-        return send(res, 200, publicView(readerOf(req, res, false)));
+        return send(res, 200, publicView(await readerOf(req, res, false)));
       }
       if (pathname === '/api/vote') {
         if (req.method !== 'POST') return send(res, 405, { error: 'POST only' }, { allow: 'POST' });
         const address = clientOf(req);
         if (!voteBudget(address)) return send(res, 429, { error: 'Too many requests. Try again in a minute.' }, { 'retry-after': '60' });
         const body = await readBody(req);
-        const reader = readerOf(req, res, true);
+        const reader = await readerOf(req, res, true);
         if (body.hero !== undefined) heroVote(reader, body.hero, body.option, body.label, address);
         else if (body.pitch !== undefined) pitchVote(reader, body.pitch, address);
         else if (body.genesis !== undefined) genesisVote(reader, body.genesis, body.option, body.label, address);
@@ -357,7 +411,7 @@ export function createServer() {
         const address = clientOf(req);
         if (!voteBudget(address)) return send(res, 429, { error: 'Too many requests. Try again in a minute.' }, { 'retry-after': '60' });
         const body = await readBody(req);
-        const reader = readerOf(req, res, true);
+        const reader = await readerOf(req, res, true);
         suggest(reader, body.genesis, body.label, body.detail, address);
         return send(res, 200, publicView(reader));
       }

@@ -6,6 +6,9 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import bcrypt from '../server/vendor/bcryptjs.mjs';
 import { startStub } from './stub-openrouter.mjs';
+import { startDatabase } from './pg.mjs';
+
+const database = await startDatabase();
 
 const stub = await startStub();
 const dataDir = mkdtempSync(join(tmpdir(), 'demoepos-casting-'));
@@ -83,4 +86,5 @@ try {
   server.close();
   stub.close();
   rmSync(dataDir, { recursive: true, force: true });
+  await database.stop();
 }

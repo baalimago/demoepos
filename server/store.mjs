@@ -1,5 +1,5 @@
-// JSON files on the volume. The architecture's Postgres schema (db/schema.sql) replaces this
-// after the proof of concept; the shapes here follow it loosely (story, turn, ballot, vote).
+// The story as JSON files on the volume (users, roles and sessions are in Postgres: db.mjs, iam/).
+// The architecture's Postgres schema (db/schema.sql) replaces this after the proof of concept; the shapes here follow it loosely (story, turn, ballot, vote).
 // Each vote is its own file, so two instances can never overwrite each other's votes.
 import { appendFileSync, closeSync, mkdirSync, openSync, readFileSync, readdirSync, renameSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';

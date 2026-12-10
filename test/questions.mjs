@@ -5,6 +5,9 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { startStub } from './stub-openrouter.mjs';
+import { startDatabase } from './pg.mjs';
+
+const database = await startDatabase();
 
 const stub = await startStub();
 const dataDir = mkdtempSync(join(tmpdir(), 'demoepos-q-'));
@@ -48,7 +51,7 @@ try {
   assert.equal((await call('/api/vote', { chapter: 1, question: 1, option: 3 }, first.cookie)).status, 400);
 
   // The director closes the poll, overriding the unanswered question; the others go to the readers.
-  const admin = await call('/api/admin/login', { key: 'questions-test-key' });
+  const admin = await call('/api/admin/login', { name: 'tester', key: 'questions-test-key' });
   assert.equal((await call('/api/admin/option', { question: 0, index: 1, label: 'Changed after the fact.' }, admin.cookie)).status, 409); // has votes
   assert.equal((await call('/api/admin/option', { question: 1, index: 0, label: 'The shape below sinks out of sight.' }, admin.cookie)).status, 200);
   const state = (await call('/api/admin/state', undefined, admin.cookie)).body;
@@ -99,4 +102,5 @@ try {
   server.close();
   stub.close();
   rmSync(dataDir, { recursive: true, force: true });
+  await database.stop();
 }

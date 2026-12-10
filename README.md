@@ -49,16 +49,67 @@ the next call. The ledger sits beside the stories, so restarting a story does no
 
 `/admin` is the director's desk: live votes, ballot edits, closing a poll with your own storyline,
 standing direction and one-off notes for the narrator, holding chapters for review (edit, repaint,
-rewrite, publish), costs and budget, pause, resume, restart. Sign-in checks a key against bcrypt
-hashes in `auth.json` (`{ "users": [{ "name", "hash" }] }`), read from the `AUTH_JSON` secret,
-`AUTH_FILE`, `/data/auth.json`, or the file in this repo, in that order.
+rewrite, publish), costs and budget, pause, resume, restart.
+
+## Users, roles and sessions
+
+Everyone is one kind of user, in Postgres (`db/migrations/001_iam.sql`, `server/iam/`). Readers and
+the people at the desk sign in the same way and differ only in their roles. The story itself
+(chapters, votes, pictures, the cost ledger) is still files on the volume.
+
+- **Database.** Wasmer Edge attaches a managed Postgres to the app (`capabilities.database` in
+  `app.yaml`) and injects `DB_HOST`, `DB_PORT`, `DB_NAME`, `DB_USERNAME`, `DB_PASSWORD`.
+  `DATABASE_URL` wins when set. Migrations in `db/migrations` run by themselves when an instance
+  starts, each once, under a lock. `/api/status` shows `db` and `iam` (there are no logs on the edge).
+- **Roles and permissions.** A role is a set of permissions and the server only ever checks
+  permissions (`DESK` in `server/server.mjs` maps each desk action to one), so a new role is rows
+  in the database, not code. Shipped: `reader` (comment, favourites), `moderator` (opens the desk,
+  removes comments, handles suggestions), `admin` (everything on the desk), `owner` (admin, and
+  decides who has which role). Rights are read on every request, so a change holds at once.
+- **Signing in.** An email or a username with a password, or Google or GitHub once their keys are
+  set (`GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `GITHUB_CLIENT_ID`, `GITHUB_CLIENT_SECRET`;
+  callbacks `/auth/google/callback` and `/auth/github/callback`). The provider round trip uses
+  state, PKCE and, for Google, a nonce. An address a provider vouches for joins the account that
+  holds it; if that account never proved the address, its password and sessions are dropped.
+- **Passwords.** Argon2id (19 MiB, 2 passes) where the runtime has it, else scrypt (N = 2^17), as
+  PHC strings. Older bcrypt hashes still verify and are upgraded at the next sign-in. At least 8
+  characters, no composition rules, the most common passwords refused.
+- **Sessions.** A random 256-bit token in the `__Host-session` cookie (Secure, HttpOnly,
+  SameSite=Lax); the database stores only its SHA-256. A session lasts 30 days at most and ends
+  after 14 unused days. Signing out, a new password, a disabled account or a session revoked from
+  the list end it on the server. Every write must come from one of our own pages (Origin check).
+- **Throttles and audit.** Sign-in and registration are limited per network address in Postgres,
+  so the limit holds across instances; addresses are stored only as a keyed hash. Sign-ins,
+  failures, role changes and desk actions are rows in `audit_log` (`GET /api/admin/audit`).
+- **auth.json** names the people who can always reach the desk:
+  `{ "users": [{ "name", "hash", "role", "emailSha256" }] }`, read from the `AUTH_JSON` secret,
+  `AUTH_FILE`, `/data/auth.json`, or the file in this repo, in that order. It is applied when an
+  instance starts: a new entry becomes a user with that role (`admin` unless it says otherwise), a
+  changed hash replaces the password, a removed entry loses its role, password and sessions.
+  `emailSha256` (SHA-256 of a lower-case address) attaches the entry to the account holding that
+  address when the entry is first applied.
 
 Add a user, or give one a new password, with `make user <username>`: it asks for the password
 (Enter invents one), updates `auth.json` in place and prints the credential plus a ready
 `AUTH_JSON` line for the app secret. Plain `make user` asks for the username too, and
 `make user <username> <password>` or `make user <username> undefined` ask nothing.
+`node tools/make-user.mjs <username> --role owner` sets the role.
 
-Not yet (see the architecture doc): Postgres, Pi as the harness, the continuity check, speech
+| Account and access API | |
+|---|---|
+| `GET /api/me` | The signed-in user: roles, permissions, favourites, votes |
+| `POST /api/account/register`, `/login`, `/logout` | Email (or username) and password |
+| `POST /api/account/password` | `{ current, password }`; ends every other session |
+| `GET /api/account/sessions`, `POST /api/account/sessions/revoke` | Your sessions; `{ id }` or `{ others: true }` |
+| `GET /api/admin/users?search=&role=&before=` | Users, newest first (needs `iam.view`) |
+| `GET /api/admin/roles`, `GET /api/admin/audit` | Roles with their permissions; the audit trail |
+| `POST /api/admin/users/role` | `{ user, role, on }`; `user` is an id, email or username (needs `iam.manage`) |
+| `POST /api/admin/users/status`, `/users/signout` | Disable or enable a user; end their sessions |
+
+Tests need a Postgres: `npm test` starts a throwaway one from the local binaries, or uses
+`TEST_DATABASE_URL` (see `test/pg.mjs`).
+
+Not yet (see the architecture doc): the story in Postgres, email verification and password reset (no mail service yet), Pi as the harness, the continuity check, speech
 bubbles inside the art, crews and proposals, verified voters.
 
 | Route | What it does |

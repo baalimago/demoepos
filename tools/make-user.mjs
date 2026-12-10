@@ -5,10 +5,12 @@
 //   make user <username> <password>     no questions
 //   make user <username> undefined      no questions, invents a password
 //
-// or directly: node tools/make-user.mjs [username] [password] [--generate] [--file auth.json]
+// or directly: node tools/make-user.mjs [username] [password] [--generate] [--role owner|admin|moderator] [--file auth.json]
 //
 // An existing user gets a new hash, everyone else in the file is left alone. The password is
-// hashed on your machine and only the bcrypt hash is written. Commit auth.json to ship it, or
+// hashed on your machine and only the hash is written. The server puts auth.json in place when
+// it starts: a new entry becomes a user with that role (admin unless --role says otherwise), a
+// changed hash replaces the password, a removed entry loses its access. Commit auth.json to ship it, or
 // put the printed AUTH_JSON line in the app secret, which wins over the file:
 //   wasmer app secrets create AUTH_JSON '<the line>'
 import { randomBytes } from 'node:crypto';
@@ -16,12 +18,14 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { createInterface } from 'node:readline';
 import { fileURLToPath } from 'node:url';
-import bcrypt from '../server/vendor/bcryptjs.mjs';
+import { hash as hashPassword } from '../server/iam/passwords.mjs';
 
 const MIN = 8;
 const args = process.argv.slice(2);
 const fileAt = args.indexOf('--file');
 const file = fileAt >= 0 ? args.splice(fileAt, 2)[1] : join(dirname(fileURLToPath(import.meta.url)), '..', 'auth.json');
+const roleAt = args.indexOf('--role');
+const role = roleAt >= 0 ? args.splice(roleAt, 2)[1] : null;
 const genAt = args.indexOf('--generate');
 const generate = genAt >= 0 && args.splice(genAt, 1).length > 0;
 const interactive = process.stdin.isTTY && process.stdout.isTTY;
@@ -78,8 +82,9 @@ if (!password && !generate && interactive) {
 if (!password) { password = randomBytes(18).toString('base64url'); invented = true; }
 if (password.length < MIN) fail(`The password must be at least ${MIN} characters.`);
 
-const hash = bcrypt.hashSync(password, 10);
-if (entry) entry.hash = hash; else users.push({ name, hash });
+// Argon2id where this Node has it (24.7 and later), else scrypt; the server reads both.
+const hash = await hashPassword(password);
+if (entry) { entry.hash = hash; if (role) entry.role = role; } else users.push({ name, hash, ...(role ? { role } : {}) });
 mkdirSync(dirname(file), { recursive: true });
 writeFileSync(file, JSON.stringify({ users }, null, 2) + '\n');
 

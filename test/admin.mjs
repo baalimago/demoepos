@@ -1,12 +1,14 @@
 // The director's desk against a stub OpenRouter: sign-in from bcrypt hashes, session checks,
 // manual generation with the director's own storyline, the review gate, ballot edit rules.
 import assert from 'node:assert/strict';
-import { createHash } from 'node:crypto';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import bcrypt from '../server/vendor/bcryptjs.mjs';
 import { startStub } from './stub-openrouter.mjs';
+import { startDatabase } from './pg.mjs';
+
+const database = await startDatabase();
 
 const stub = await startStub();
 const dataDir = mkdtempSync(join(tmpdir(), 'demoepos-admin-'));
@@ -14,7 +16,7 @@ const KEY = 'correct-horse-battery';
 Object.assign(process.env, {
   VOTE_REQUESTS_PER_MINUTE: '80',
   DATA_DIR: dataDir, OPENROUTER_API_KEY: 'test-key', OPENROUTER_BASE_URL: stub.url, POLL_MINUTES: '60', POLL_STYLE: 'decision', FOUNDING_OPTIONS: 'fixed', HERO_PICKS: 'off',
-  AUTH_JSON: JSON.stringify({ users: [{ name: 'tester', hash: bcrypt.hashSync(KEY, 4), emailSha256: createHash('sha256').update('tester@example.test').digest('hex') }, { name: 'broken', hash: 'not-a-hash' }] }),
+  AUTH_JSON: JSON.stringify({ users: [{ name: 'tester', hash: bcrypt.hashSync(KEY, 4), role: 'owner' }, { name: 'broken', hash: 'not-a-hash' }] }),
 });
 const { createServer } = await import('../server/server.mjs');
 const server = createServer().listen(0);
@@ -39,8 +41,10 @@ try {
   assert.equal((await call('/api/admin/state')).status, 401);
   assert.equal((await call('/api/admin/generate', {})).status, 401);
   assert.equal((await call('/api/admin/restart', {})).status, 401);
-  assert.equal((await call('/api/admin/login', { key: 'wrong-key-123' })).status, 401);
-  assert.equal((await call('/api/admin/login', { key: '' })).status, 401);
+  assert.equal((await call('/api/admin/login', { name: 'tester', key: 'wrong-key-123' })).status, 401);
+  assert.equal((await call('/api/admin/login', { name: 'tester', key: '' })).status, 401);
+  assert.equal((await call('/api/admin/login', { key: KEY })).status, 401); // a password without a name signs nobody in
+  assert.equal((await call('/api/admin/login', { name: 'broken', key: 'not-a-hash' })).status, 401); // a malformed entry in auth.json is no user
   cookie = `admin=${'0'.repeat(64)}`;
   assert.equal((await call('/api/admin/state')).status, 401); // a made-up session token
   cookie = '';
@@ -48,10 +52,10 @@ try {
   assert.equal((await call('/api/admin/login', { name: 'nobody', key: KEY })).status, 401); // the right password under another name
   assert.equal((await call('/api/admin/login', { name: 'Tester', key: 'wrong-key-123' })).status, 401);
   assert.equal((await call('/api/admin/login', { name: ' Tester ', key: KEY })).body.name, 'tester'); // the username is not case-sensitive
-  const login = await call('/api/admin/login', { key: KEY });
+  const login = await call('/api/admin/login', { name: 'tester', key: KEY });
   assert.equal(login.status, 200);
   assert.equal(login.body.name, 'tester');
-  assert.match(login.setCookie, /Max-Age=2592000; HttpOnly; SameSite=Strict; Secure/); // 30 days
+  assert.match(login.setCookie, /^__Host-session=[0-9a-f]{64}; Path=\/; Max-Age=2592000; HttpOnly; SameSite=Lax; Secure/); // 30 days
   cookie = login.setCookie.split(';')[0];
   assert.equal((await call('/api/admin/dials', { review: true }, { origin: 'https://evil.example' })).status, 403); // cross-site write
   assert.equal((await fetch(`${base}/api/admin/pause`, { method: 'POST', headers: { cookie, 'content-type': 'text/plain' }, body: '{}' })).status, 415);
@@ -320,9 +324,9 @@ try {
   assert.ok(!JSON.stringify(page).includes('"look"')); // the painter's notes stay behind
 
   // A stranger's wrong keys lock out the stranger, not the director.
-  for (let i = 0; i < 12; i += 1) await call('/api/admin/login', { key: 'x' }, { 'x-forwarded-for': '203.0.113.9' });
-  assert.equal((await call('/api/admin/login', { key: KEY }, { 'x-forwarded-for': '203.0.113.9' })).status, 429);
-  assert.equal((await call('/api/admin/login', { key: KEY }, { 'x-forwarded-for': '198.51.100.7' })).status, 200);
+  for (let i = 0; i < 12; i += 1) await call('/api/admin/login', { name: 'tester', key: 'x' }, { 'x-forwarded-for': '203.0.113.9' });
+  assert.equal((await call('/api/admin/login', { name: 'tester', key: KEY }, { 'x-forwarded-for': '203.0.113.9' })).status, 429);
+  assert.equal((await call('/api/admin/login', { name: 'tester', key: KEY }, { 'x-forwarded-for': '198.51.100.7' })).status, 200);
   // The soundtrack: one music call, kept beside the pictures, offered to readers as story.audio.
   const scored = await call('/api/admin/soundtrack', { note: 'slow fiddle' });
   assert.equal(scored.status, 200, JSON.stringify(scored.body));
@@ -340,7 +344,7 @@ try {
     const made = await post('/api/account/register', { name: 'Ada', email: 'ada@example.test', password: 'a long password' });
     assert.equal(made.status, 200);
     const jar = made.headers.getSetCookie().map(item => item.split(';')[0]).join('; ');
-    assert.equal((await fetch(`${base}/api/admin/state`, { headers: { cookie: jar } })).status, 401);
+    assert.equal((await fetch(`${base}/api/admin/state`, { headers: { cookie: jar } })).status, 403); // signed in, but no desk
     assert.equal((await call('/api/admin/role', { email: 'nobody@example.test', role: 'admin' })).status, 404);
     assert.equal((await call('/api/admin/role', { email: 'ada@example.test', role: 'owner' })).status, 400);
     assert.equal((await call('/api/admin/role', { email: 'Ada@Example.test', role: 'admin' })).body.role, 'admin');
@@ -348,16 +352,12 @@ try {
     assert.equal(asAda.status, 200);
     const seen = await asAda.json();
     assert.equal(seen.admin, 'Ada');
-    assert.deepEqual(seen.admins, [{ name: 'Ada', email: 'ada@example.test' }]);
+    assert.deepEqual(seen.admins, [{ name: 'tester', username: 'tester', email: null, roles: ['owner', 'reader'] }, { name: 'Ada', username: null, email: 'ada@example.test', roles: ['admin', 'reader'] }]);
+    assert.equal((await post('/api/admin/role', { email: 'ada@example.test', role: 'reader' }, jar)).status, 403); // an admin directs the story but does not hand out roles
     assert.equal((await (await fetch(`${base}/api/me`, { headers: { cookie: jar } })).json()).user.role, 'admin');
     assert.equal((await post('/api/admin/dials', {}, jar)).status, 200);
     assert.equal((await call('/api/admin/role', { email: 'ada@example.test', role: 'reader' })).status, 200);
-    assert.equal((await fetch(`${base}/api/admin/state`, { headers: { cookie: jar } })).status, 401);
-    // A desk user linked by the SHA-256 of an email: that reader account is that desk user.
-    const linked = await post('/api/account/register', { name: 'Tess', email: 'Tester@Example.test', password: 'another long password' });
-    const linkedJar = linked.headers.getSetCookie().map(item => item.split(';')[0]).join('; ');
-    assert.equal((await (await fetch(`${base}/api/admin/state`, { headers: { cookie: linkedJar } })).json()).admin, 'tester');
-    assert.equal((await (await fetch(`${base}/api/me`, { headers: { cookie: linkedJar } })).json()).user.role, 'admin');
+    assert.equal((await fetch(`${base}/api/admin/state`, { headers: { cookie: jar } })).status, 403);
   }
   // The director drags lettering into place: one pair per caption and line, kept with the panel.
   {
@@ -395,4 +395,5 @@ try {
   server.close();
   stub.close();
   rmSync(dataDir, { recursive: true, force: true });
+  await database.stop();
 }

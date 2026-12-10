@@ -6,6 +6,9 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { startStub } from './stub-openrouter.mjs';
+import { startDatabase } from './pg.mjs';
+
+const database = await startDatabase();
 
 const stub = await startStub();
 // A stand-in for both providers: any code is accepted, and the profile depends on the code.
@@ -135,4 +138,5 @@ try {
 } finally {
   server.close(); stub.close(); provider.close();
   rmSync(dataDir, { recursive: true, force: true });
+  await database.stop();
 }

@@ -127,7 +127,7 @@ export function ready() {
       const began = Date.now();
       const applied = await migrate();
       const row = (await send('select version() as version', [])).rows[0];
-      for (const hook of afterReady) await hook({ applied });
+      for (const hook of afterReady) await hook({ applied, tx: within });
       Object.assign(state, { ready: true, error: null, at: new Date().toISOString(), server: String(row.version).split(' ').slice(0, 2).join(' '), startMs: Date.now() - began });
     } catch (error) {
       lastFailure = Date.now();
