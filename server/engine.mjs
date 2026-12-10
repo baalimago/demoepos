@@ -10,7 +10,7 @@ import { existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync } 
 import { join } from 'node:path';
 import { config } from './config.mjs';
 import { seed } from './seed.mjs';
-import { QUESTIONS, builderPrompt, validateBible } from './genesis.mjs';
+import { QUESTIONS, builderPrompt, validateBible, cleanSheet, sheetLine, SHEET_SHAPE, SHEET_RULES } from './genesis.mjs';
 import { startJob } from './jobs.mjs';
 import { chatJson, paint, setMeter, compose } from './openrouter.mjs';
 import { makeCopy, makeVariants } from './images.mjs';
@@ -155,7 +155,7 @@ export function costSummary(recent = 0) {
     const cost = entry.costUsd || 0;
     sum.totalUsd += cost;
     if (String(entry.at).startsWith(month)) sum.monthUsd += cost;
-    const kind = { write: 'text', check: 'text', plan: 'text', judge: 'text', genesis: 'text', music: 'music', sheet: 'art', paint: 'art', repaint: 'art', look: 'vision' }[entry.step] || 'other';
+    const kind = { write: 'text', check: 'text', plan: 'text', judge: 'text', genesis: 'text', cast: 'text', music: 'music', sheet: 'art', paint: 'art', repaint: 'art', look: 'vision' }[entry.step] || 'other';
     sum.byStep[kind] = round((sum.byStep[kind] || 0) + cost);
     sum.byModel[entry.model || 'unknown'] = round((sum.byModel[entry.model || 'unknown'] || 0) + cost);
     // The per-chapter table covers the story that is running now, not archived ones.
@@ -737,9 +737,9 @@ function publish(story, chapter) {
 }
 
 // Paints every panel of the current chapter again without touching its state (admin: "repaint").
-async function runRepaint({ owner, log }) {
+async function runRepaint({ owner, log }, n = null) {
   const story = await ensureSheet(owner, log);
-  const chapter = loadChapter(STORY_ID, story.current);
+  const chapter = loadChapter(STORY_ID, n || story.current);
   if (!chapter?.script) return { skipped: true };
   const images = chapter.script.panels.map(() => null);
   const looked = chapter.script.panels.map(() => null);
@@ -932,7 +932,7 @@ export function cleanAnatomy(raw) {
 
 // ---- prompts and validators --------------------------------------------------------------
 
-const castLines = story => story.cast.map(c => `- ${c.name} (${c.role}): ${c.look}. ${c.nature}`).join('\n');
+const castLines = story => story.cast.map(c => `- ${c.name} (${c.role}): ${c.look}. ${c.nature}${c.sheet ? `\n  Sheet: ${sheetLine(c.sheet)}` : ''}`).join('\n');
 
 function sheetPrompt(story) {
   return [
@@ -1084,6 +1084,7 @@ function narratorPrompt(story, chapter) {
     [
       'HOW THINGS TURN OUT. This is not a fairy tale, and it is not a morality play either. What happens follows from the state of the world (given in the user message: the hour, the weather and temperature, the place, the supplies, what unseen forces are doing, and each person\'s condition), from what the readers decided, and from the dice.',
       '- Work it out from the state. Before deciding what an action leads to, look at the conditions: how cold it is and for how long, how hungry and tired each person is, what they have with them, how far things are, what time it is, what the magic or the gods of this world are doing. The same act has different results in different conditions.',
+      '- Work from the character sheets. Each hero has a sheet in the cast list: abilities from 3 to 18 (10 is an ordinary adult), trained skills, weaknesses and what they carry. What a hero attempts and how it goes follows from it: the one with strength 8 does not force the door, the expert does the skilled thing well unless hurt or the dice say otherwise, a weakness gets in the way when it applies. Let the right person do each job, and let it show when the wrong one has to. Their condition in the state (cold, injured, exhausted) lowers what the sheet allows.',
       '- Proportion. Size every effect by what would really follow in the time that has actually passed, for people who use the obvious remedies they have. An hour of cold gives numb, clumsy fingers, not frostbite; a missed meal gives a bad temper, not starvation. Serious harm needs a serious cause that is on the page.',
       '- Often nothing much happens. Many actions have no notable consequence at all, and that is a true outcome: say so plainly and move on. Never inflate or invent a consequence to make a choice matter.',
       '- Some effects are diffuse. A choice may only shift a mood, cost a little time, use up a little of something, or make a later thing slightly more or less likely. Show that lightly; do not turn it into an event.',
@@ -1530,7 +1531,7 @@ const storyCard = (story, id = STORY_ID) => ({
   audio: story.audio ? { src: media(story.audio, id) } : null,
   id: story.id, title: story.title, tagline: story.tagline, status: story.status, totalChapters: story.totalChapters, pollMinutes: story.pollMinutes,
   objective: story.objective || null, stakes: story.stakes || null, premise: story.premise || null, backstory: story.coldOpen ? null : story.backstory || null,
-  cast: (story.cast || []).map(member => ({ name: member.name, nature: member.nature })),
+  cast: (story.cast || []).map(member => ({ name: member.name, nature: member.nature, sheet: member.sheet || null })),
   // The founding vote in full, once it has made the story: every question, option and count.
   founding: story.genesis?.result && story.status !== 'genesis' ? foundingOf(story) : null,
 });
@@ -1903,12 +1904,58 @@ export function removeComment(n, id, user = null) {
   writeJson(file, { comments: comments.filter(item => item.id !== id) });
 }
 
-export function repaint() {
+export function repaint(n = null) {
   idle();
   const story = loadStory(STORY_ID);
-  const chapter = currentOf(story);
-  if (!chapter?.script || !['review', 'open'].includes(chapter.state)) throw bad('Only the newest chapter can be repainted.');
-  return dispatch('repaint', { chapter: chapter.n }, runRepaint);
+  const chapter = n ? loadChapter(STORY_ID, Number(n)) : currentOf(story);
+  if (!chapter?.script || !['review', 'open', 'closed'].includes(chapter.state)) throw bad('That chapter has no script to paint from.');
+  return dispatch('repaint', { chapter: chapter.n }, job => runRepaint(job, chapter.n));
+}
+
+// Director: write (or rewrite) the heroes' character sheets for a story that is already under
+// way, and their looks from the sheets. The cast's model sheet is painted again afterwards.
+async function runCast({ owner, log }, note) {
+  const story = loadStory(STORY_ID);
+  if (!story?.cast?.length) return { skipped: true };
+  const reply = await chatJson({
+    step: 'cast', maxTokens: 6000, temperature: 0.4, reasoning: 'low',
+    system: [
+      'You write character sheets for the heroes of a comic that is already being told. Keep who they are: names, natures, what they have done and what has happened to them all stand.',
+      'Reply with one JSON object only: { "cast": [ one entry per hero, same names, same order: { "name": "...", "sheet": ' + SHEET_SHAPE + ', "look": "what the painter needs, at most 45 words: kind and age first, then build, skin, hair, clothes and the one unmistakable item" } ] }',
+      SHEET_RULES,
+      'Keep each hero recognisable from the look they have now (hair, colours, clothes, the unmistakable item); change only what the sheet or the director\'s note requires. "gear" is what they carry at the start of the story, not what they have lost since.',
+    ].join('\n'),
+    user: [
+      `STORY: ${story.title}. ${story.tagline}`,
+      `WORLD:\n${story.world.map(line => `- ${line}`).join('\n')}`,
+      `THE HEROES NOW:\n${story.cast.map(c => `- ${c.name} (${c.role}). Look: ${c.look} Nature: ${c.nature}`).join('\n')}`,
+      story.facts?.length ? `FACTS SO FAR:\n${story.facts.map(fact => `- ${fact}`).join('\n')}` : '',
+      note ? `THE DIRECTOR'S NOTE (follow it):\n${note}` : '',
+    ].filter(Boolean).join('\n\n'),
+  });
+  fence(owner);
+  const written = Array.isArray(reply.value?.cast) ? reply.value.cast : [];
+  const fresh = loadStory(STORY_ID);
+  let changed = 0;
+  const cast = fresh.cast.map(member => {
+    const mine = written.find(item => text(item?.name, 50).split(' ')[0].toLowerCase() === member.name.split(' ')[0].toLowerCase());
+    const sheet = cleanSheet(mine?.sheet);
+    if (!sheet) return member;
+    changed += 1;
+    const look = text(mine.look, 400);
+    return { ...member, sheet, look: look.length >= 20 ? look : member.look };
+  });
+  if (!changed) throw new Error('The sheets came back unusable; the cast is unchanged.');
+  saveStory({ ...fresh, cast, sheet: null, sheetWanted: true });
+  log({ step: 'cast', ok: true, sheets: changed });
+  await ensureSheet(owner, log);
+  return { sheets: changed, costUsd: reply.cost };
+}
+export function writeSheets(note) {
+  idle();
+  const story = loadStory(STORY_ID);
+  if (!story?.cast?.length) throw bad('There is no cast yet.');
+  return dispatch('cast', {}, job => runCast(job, text(note, 600)));
 }
 
 // Look at the art again for every chapter whose picture was never analysed (or failed), so

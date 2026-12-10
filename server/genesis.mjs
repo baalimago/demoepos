@@ -85,6 +85,42 @@ export const QUESTIONS = [
 const text = (value, max) => String(value ?? '').replace(/\s+/g, ' ').trim().slice(0, max);
 
 // choices: [{ title, prompt, label, detail }] in question order.
+// A hero's character sheet, in the manner of a tabletop role-playing game. It is written once,
+// when the story is built, and everything else follows from it: what the hero can and cannot
+// do in a chapter, and what the painter draws.
+export const ABILITIES = ['strength', 'agility', 'endurance', 'wits', 'charm', 'nerve'];
+export const SHEET_SHAPE = '{ "kind": "woman | man | or what else they are, e.g. hound, automaton", "age": number, "abilities": { "strength": n, "agility": n, "endurance": n, "wits": n, "charm": n, "nerve": n }, "skills": [ 3 to 5: { "name": "a trained skill in 1 to 3 words", "level": "trained | expert | master" } ], "weaknesses": [ 1 or 2 short plain limits: a fear, an old injury, something they are bad at ], "gear": [ up to 5 things they carry at the start ] }';
+export const SHEET_RULES = [
+  'CHARACTER SHEETS. Give every cast member a sheet like a tabletop role-playing character, and write it BEFORE their "look", because the look follows from the sheet.',
+  '- Abilities run from 3 to 18; 10 is an ordinary adult, 14 is notably good, 17 is rare, 6 is plainly poor. Nobody is good at everything: each hero has at least one ability of 14 or more and at least one of 8 or less, and the scores add up to between 60 and 72. The heroes differ from each other, so that each is needed.',
+  '- Skills are things they have trained, fitting their past; weaknesses are real limits that will get in the way.',
+  '- The "look" must show the sheet: it starts with the kind and age ("A woman of thirty-eight, ..."), the build follows strength and endurance, the bearing follows nerve and charm, and the gear they carry is visible. Never write a look that contradicts the sheet.',
+].join('\n');
+
+const score = value => Math.min(18, Math.max(3, Math.round(Number(value)) || 10));
+export function cleanSheet(raw) {
+  if (!raw || typeof raw !== 'object') return null;
+  const list = (value, max, size) => (Array.isArray(value) ? value : []).map(item => text(typeof item === 'string' ? item : item?.name, size)).filter(Boolean).slice(0, max);
+  const sheet = {
+    kind: text(raw.kind, 30).toLowerCase(), age: Math.min(999, Math.max(0, Math.round(Number(raw.age)) || 0)) || null,
+    abilities: Object.fromEntries(ABILITIES.map(key => [key, score(raw.abilities?.[key])])),
+    skills: (Array.isArray(raw.skills) ? raw.skills : []).map(item => ({ name: text(typeof item === 'string' ? item : item?.name, 40), level: ['trained', 'expert', 'master'].includes(String(item?.level).toLowerCase()) ? String(item.level).toLowerCase() : 'trained' })).filter(item => item.name).slice(0, 5),
+    weaknesses: list(raw.weaknesses, 2, 120), gear: list(raw.gear, 5, 60),
+  };
+  return sheet.kind && raw.abilities && typeof raw.abilities === 'object' ? sheet : null;
+}
+// One line a narrator, a judge or a reader of the desk can take in at a glance.
+export function sheetLine(sheet) {
+  if (!sheet) return '';
+  return [
+    `${sheet.kind}${sheet.age ? `, ${sheet.age}` : ''}`,
+    ABILITIES.map(key => `${key} ${sheet.abilities[key]}`).join(', '),
+    sheet.skills.length ? `skills: ${sheet.skills.map(skill => `${skill.name} (${skill.level})`).join(', ')}` : '',
+    sheet.weaknesses.length ? `weaknesses: ${sheet.weaknesses.join('; ')}` : '',
+    sheet.gear.length ? `carries: ${sheet.gear.join(', ')}` : '',
+  ].filter(Boolean).join(' | ');
+}
+
 export function builderPrompt(choices, note = '', rejected = []) {
   const style = choices.find(choice => choice.id === 'style');
   const wanted = choices.find(choice => choice.id === 'character' && choice.label !== 'Surprise us');
@@ -103,7 +139,8 @@ export function builderPrompt(choices, note = '', rejected = []) {
       : '  "look": "the art style for the painter: line, colour palette, lighting, mood, at most 45 words; a comic style that suits the age and tone",',
     '  "world": [ 3 to 5 sentences; the first describes the setting as a painter would see it, the others what a narrator must know: who holds power, how people live, what is dangerous ],',
     '  "rules": [ 4 to 6 short rules of this world that every chapter must obey: the technology of the age, how hard the physics are, exactly what magic can and cannot do and what it costs (or that there is none), what cannot be done ],',
-    '  "cast": [ the heroes, as many as the readers chose (2 or 3): { "name": "full name", "role": "lead" or "companion", "look": "what the painter needs, starting with A woman or A man (or what else they are): age, build, skin, hair, clothes, one unmistakable item, at most 45 words", "nature": "who they are and what they want, at most 30 words" } ],',
+    '  "cast": [ the heroes, as many as the readers chose (2 or 3): { "name": "full name", "role": "lead" or "companion", "look": "what the painter needs, starting with A woman or A man (or what else they are): age, build, skin, hair, clothes, one unmistakable item, at most 45 words", "nature": "who they are and what they want, at most 30 words", "sheet": ' + SHEET_SHAPE + ' } ],',
+    SHEET_RULES,
     '  "opposition": "who or what stands in the way, one sentence",',
     '  "backstory": "the prologue a reader sees before chapter one: 2 or 3 plain sentences on how the world came to be this way, who the heroes are and why the objective matters to them. Only things that were true long before the adventure. It must NOT contain anything the heroes did to start this adventure: no heist already pulled, no ship already stolen, no escape already made, no crew already gathered for the job. Those are chapters, and readers want to play them.",',
     '  "opening": "the situation the first chapter opens on, 2 or 3 sentences. The story starts at its true beginning: the day the trouble arrives or the plan is first spoken, with the heroes where they ordinarily are and holding none of what the adventure will win them (no ship, map, key or ally they would have had to earn). Their very first step toward the objective is still ahead and is what the first vote decides."',
@@ -140,7 +177,7 @@ export function validateBible(raw) {
     const first = name.split(' ')[0].toLowerCase();
     if (!name || look.length < 20 || names.has(first)) continue;
     names.add(first);
-    bible.cast.push({ name, role: member?.role === 'companion' ? 'companion' : 'lead', look, nature: text(member?.nature, 260) });
+    bible.cast.push({ name, role: member?.role === 'companion' ? 'companion' : 'lead', look, nature: text(member?.nature, 260), sheet: cleanSheet(member?.sheet) });
   }
   if (bible.cast.length < 2) problems.push('"cast" needs at least 2 members with different first names, each with a "look"');
   if (problems.length) throw new Error(`bible rejected: ${problems.join('; ')}`);

@@ -234,7 +234,7 @@ function bible(story) {
     story.stakes && h('p', {}, h('b', {}, 'If they fail: '), story.stakes),
     story.opposition && h('p', {}, h('b', {}, 'In their way: '), story.opposition),
     story.rules?.length ? h('details', {}, h('summary', {}, `Rules of the world (${story.rules.length})`), h('ul', { class: 'looks' }, story.rules.map(rule => h('li', {}, rule)))) : null,
-    story.cast?.length ? h('details', {}, h('summary', {}, `Cast (${story.cast.length})`), h('ul', { class: 'looks' }, story.cast.map(member => h('li', {}, h('b', {}, `${member.name}: `), `${member.nature} ${member.look}`)))) : null,
+    story.cast?.length ? h('details', {}, h('summary', {}, `Cast (${story.cast.length})`), h('ul', { class: 'looks' }, story.cast.map(member => h('li', {}, h('b', {}, `${member.name}: `), `${member.nature} ${member.look}`, member.sheet && h('div', { class: 'muted' }, sheetWords(member.sheet))))), sheetsForm(story)) : null,
     story.premise?.length ? h('details', {}, h('summary', {}, 'What the readers chose'), h('ul', { class: 'looks' }, story.premise.map(item => h('li', {}, h('b', {}, `${item.title}: `), item.label, item.by === 'chance' ? ' (by chance)' : item.by === 'default' ? ' (default)' : '')))) : null,
   );
 }
@@ -590,3 +590,15 @@ async function loop() {
 await refresh(true);
 if (!S) showLogin();
 loop();
+
+// A hero's sheet in one line, and the form that writes sheets for a story that has none.
+function sheetWords(sheet) {
+  return [`${sheet.kind}${sheet.age ? `, ${sheet.age}` : ''}`, Object.entries(sheet.abilities || {}).map(([key, value]) => `${key} ${value}`).join(', '), sheet.skills?.length && `skills: ${sheet.skills.map(skill => `${skill.name} (${skill.level})`).join(', ')}`, sheet.weaknesses?.length && `weak spots: ${sheet.weaknesses.join('; ')}`, sheet.gear?.length && `carries: ${sheet.gear.join(', ')}`].filter(Boolean).join(' | ');
+}
+function sheetsForm(story) {
+  const note = h('input', { type: 'text', id: 'sheets-note', placeholder: 'Optional note, e.g. Maren is a woman', 'aria-label': 'Note for the character sheets' });
+  const has = story.cast.some(member => member.sheet);
+  return h('div', { class: 'row' }, note,
+    h('button', { type: 'button', onclick: () => act('cast/sheets', { note: note.value }, 'Writing the sheets and painting the cast again. It takes about a minute.') }, has ? 'Write the sheets again' : 'Write character sheets'),
+    h('p', { class: 'muted' }, 'New stories get their sheets when they are built. This writes them for the story that is running: looks are rewritten to match and the cast picture is painted again (about $0.10). Earlier chapters keep their art.'));
+}

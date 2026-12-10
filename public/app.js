@@ -275,6 +275,8 @@ function render() {
     $('backstory').textContent = story.backstory || '';
     $('goal').hidden = !story.objective;
     if (story.objective) $('goal').replaceChildren(el('b', '', 'The goal'), el('span', '', story.objective));
+    $('crew').hidden = !story.cast?.some(member => member.sheet);
+    if (!$('crew').hidden && $('crew').dataset.for !== JSON.stringify(story.cast)) { $('crew').dataset.for = JSON.stringify(story.cast); $('crew-cards').replaceChildren(...story.cast.map(crewCard)); }
     $('premise').hidden = !story.premise?.length || chapters.length > 1 && shown > 1;
     if (story.premise?.length) $('premise').replaceChildren(...story.premise.map(item => { const li = el('li'); li.append(el('small', '', item.title), el('span', '', item.label)); return li; }));
     $('founded').hidden = !story.founding;
@@ -779,7 +781,7 @@ function drawPitch(box, pitch, story) {
   }
   if (story.cast?.length) {
     const cast = el('ul', 'cast');
-    for (const member of story.cast) { const li = el('li'); li.append(el('b', '', member.name), el('span', '', member.nature)); cast.append(li); }
+    cast.append(...story.cast.map(crewCard));
     parts.push(cast);
   }
   const share = pitch.total ? Math.round((pitch.roll / pitch.total) * 100) : 0;
@@ -985,3 +987,27 @@ setInterval(refreshStatus, 30_000);
 
 loadMe();
 { const why = new URLSearchParams(location.search).get('signin'); if (why) { history.replaceState(null, '', location.pathname); loadMe().then(() => openSignin(why)); } }
+
+// One hero's card: who they are and, when the story has them, the numbers of their sheet.
+const ABILITY_NAMES = [['strength', 'Strength'], ['agility', 'Agility'], ['endurance', 'Endurance'], ['wits', 'Wits'], ['charm', 'Charm'], ['nerve', 'Nerve']];
+function crewCard(member) {
+  const li = el('li');
+  li.append(el('b', '', member.name));
+  const sheet = member.sheet;
+  if (sheet) li.append(el('small', 'kind', [sheet.kind, sheet.age && `${sheet.age} years`].filter(Boolean).join(', ')));
+  li.append(el('span', '', member.nature));
+  if (!sheet) return li;
+  const scores = el('dl', 'scores');
+  for (const [key, label] of ABILITY_NAMES) {
+    const value = sheet.abilities?.[key] ?? 10;
+    const row = el('div', value >= 14 ? 'high' : value <= 8 ? 'low' : '');
+    row.append(el('dt', '', label), el('dd', '', String(value)));
+    scores.append(row);
+  }
+  li.append(scores);
+  const line = (label, words) => { if (!words) return; const p = el('p', 'sheet-line'); p.append(el('b', '', label), document.createTextNode(` ${words}`)); li.append(p); };
+  line('Skills', sheet.skills?.map(skill => `${skill.name} (${skill.level})`).join(', '));
+  line('Weak spots', sheet.weaknesses?.join('; '));
+  line('Carries', sheet.gear?.join(', '));
+  return li;
+}

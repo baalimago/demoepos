@@ -154,3 +154,8 @@ Readers can register with an email and password, and sign in with Google or GitH
 - Google and GitHub buttons appear by themselves when `GOOGLE_CLIENT_ID` + `GOOGLE_CLIENT_SECRET` or `GITHUB_CLIENT_ID` + `GITHUB_CLIENT_SECRET` are set. Register the callback URLs `https://<host>/auth/google/callback` and `https://<host>/auth/github/callback` with the providers.
 - Not there yet: email verification, password reset. Comments appear at once; the director removes them from the desk.
 - Users carry an unused `role` and `credits` field as the hook for later reader content, overrule and paid features.
+
+## Readable chapters and character sheets (0.15.1, 0.16.0)
+
+- Clarity rules for the narrator (one scene, nobody acts from off the page, a bluff is said outright), a written look for every non-hero (`script.extras`, kept as `story.extras`), and a who-is-who check on every picture.
+- Every hero has a character sheet (`cast[].sheet`: kind, age, six abilities from 3 to 18, skills, weaknesses, gear), written by the world-builder before the look, which must follow from it. Planner, judge and narrator read the sheets; readers see them under "The crew". The desk can write sheets for a story that predates them (Story tab, Cast).

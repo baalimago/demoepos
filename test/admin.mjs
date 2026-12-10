@@ -333,6 +333,15 @@ try {
   assert.equal(tune.headers.get('content-type'), 'audio/wav');
   assert.equal((await tune.arrayBuffer()).byteLength, 2044);
   assert.match(stub.calls.findLast(item => item.body.modalities).body.messages[0].content, /no vocals[^]*slow fiddle|slow fiddle[^]*no vocals/);
+  // Character sheets for a story under way: one text call, looks rewritten, cast picture repainted.
+  assert.equal((await call('/api/admin/state')).body.story.cast[0].sheet.abilities.nerve, 18); // built with the story, scores kept in range
+  assert.equal((await call('/api/admin/cast/sheets', { note: 'Ines is a woman' })).status, 200);
+  const sheeted = await until(state => state.story.cast[0].sheet?.abilities.strength === 15 && !state.jobRunning, 'the character sheets');
+  assert.equal(sheeted.story.cast[0].sheet.abilities.strength, 15);
+  assert.match(sheeted.story.cast[0].look, /^A woman of thirty/);
+  assert.deepEqual(sheeted.story.cast[1].sheet.skills, [{ name: 'Rowing', level: 'expert' }, { name: 'Knots', level: 'trained' }]);
+  assert.match(stub.calls.findLast(item => /You write character sheets/.test(item.body.messages?.[0]?.content || '')).body.messages[1].content, /Ines is a woman/);
+  assert.equal((await story()).story.cast[1].sheet.kind, 'clockwork heron');
   // A custom domain: the edge keeps its own Host and passes the visitor's along.
   assert.equal((await call('/api/admin/dials', {}, { origin: 'https://story.example', 'x-forwarded-host': 'story.example' })).status, 200);
   assert.equal((await call('/api/admin/dials', {}, { origin: 'https://evil.example' })).status, 403);

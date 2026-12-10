@@ -74,7 +74,7 @@ export function startStub({ fail = () => false, anatomy = () => false } = {}) {
           world: ['Orrery City rises in tiers of iron and glass under a permanent haze.', 'The Chronometers Guild sells time by the hour.', 'The undercity floods at every bell.'],
           rules: ['Steam and clockwork only; no electricity.', 'Falls and burns are real.', 'Magic is rare and always costs the user a memory.', 'Nobody can stop the bells.'],
           cast: [
-            { name: 'Ines Varga', role: 'lead', look: 'wiry woman in her thirties, olive skin, cropped silver hair, long plum coat, one brass glove', nature: 'A thief with a conscience who wants one last job.' },
+            { name: 'Ines Varga', role: 'lead', look: 'wiry woman in her thirties, olive skin, cropped silver hair, long plum coat, one brass glove', nature: 'A thief with a conscience who wants one last job.', sheet: { kind: 'Woman', age: 34, abilities: { strength: 9, agility: 16, endurance: 11, wits: 14, charm: 12, nerve: 25 }, skills: [{ name: 'Lockpicking', level: 'Expert' }, 'Climbing'], weaknesses: ['Cannot swim'], gear: ['one brass glove'] } },
             { name: 'Pilot', role: 'companion', look: 'a clockwork heron of tarnished copper, as tall as a child, with one glass eye that glows amber', nature: 'Loyal, literal, afraid of rain.' },
           ],
           opposition: 'The Chronometers Guild and its Warden.', backstory: 'The Guild has sold the city its hours for a century. Ines stole one back.', opening: 'Ines hangs from the Guild tower as the noon bell starts. Pilot has the wrong key.',
@@ -88,6 +88,11 @@ export function startStub({ fail = () => false, anatomy = () => false } = {}) {
         lines.push(`data: ${JSON.stringify({ id: 'gen-music', model: body.model, choices: [], usage: { prompt_tokens: 100, completion_tokens: 0, total_tokens: 100, cost: 0.04 } })}`, 'data: [DONE]');
         res.writeHead(200, { 'content-type': 'text/event-stream' });
         return res.end(lines.join('\n\n') + '\n\n');
+      }
+      if (/You write character sheets/.test(body.messages[0].content)) {
+        const sheet = (kind, strength) => ({ kind, age: 30, abilities: { strength, agility: 12, endurance: 11, wits: 14, charm: 9, nerve: 8 }, skills: [{ name: 'Rowing', level: 'expert' }, 'Knots'], weaknesses: ['Afraid of deep water'], gear: ['a lantern'] });
+        const cast = { cast: [{ name: 'Ines Varga', sheet: sheet('woman', 15), look: 'A woman of thirty, wiry, cropped silver hair, long plum coat and one brass glove.' }, { name: 'Pilot', sheet: sheet('clockwork heron', 7) }] };
+        return reply(200, { id: 'gen-cast', model: body.model, choices: [{ message: { content: JSON.stringify(cast) } }], usage: { prompt_tokens: 500, completion_tokens: 300, total_tokens: 800, cost: 0.004 } });
       }
       if (/You plan one chapter/.test(body.messages[0].content)) {
         const courses = { courses: [{ summary: 'Mara drops the lantern and it sinks; Odo rows for the tower.' }, { summary: 'Mara sets the lantern on the thwart and they sit very still until the shape passes.' }, { summary: 'The lantern explodes for no reason.' }] };

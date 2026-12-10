@@ -273,7 +273,8 @@ async function admin(req, res, pathname) {
     case 'draft/save': engine.saveDraft(body.script); break;
     case 'draft/publish': engine.publishDraft(); break;
     case 'draft/rewrite': job = engine.rewriteDraft(body.note); break;
-    case 'repaint': job = engine.repaint(); break;
+    case 'repaint': job = engine.repaint(body.chapter); break;
+    case 'cast/sheets': job = engine.writeSheets(body.note); break;
     case 'comment/remove': engine.removeComment(body.chapter, body.id); break;
     case 'soundtrack': job = engine.makeSoundtrack(body.note); break;
     case 'soundtrack/remove': engine.removeSoundtrack(); break;
