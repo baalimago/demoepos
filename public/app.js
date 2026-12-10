@@ -232,15 +232,17 @@ function drawChapter(chapter) {
   // Each panel is a picture with its lettering on it, like a printed comic: the caption in a
   // corner, the speech bubbles beside their speakers. letter() puts them there once the panel
   // is on the page and its size is known.
-  const strip = el('div', 'panels');
+  const strip = el('div', `panels lay-${chapter.layout || 'wide-top'}`);
+  const beside = chapter.layout === 'tall-left' || chapter.layout === 'tall-right'; // strips at half the page's width
   chapter.panels.forEach((panel, index) => {
-    const figure = el('figure', `panel ${index === 0 ? 'wide' : 'tall'}`);
+    const shape = panel.shape || (index === 0 ? 'wide' : 'tall');
+    const figure = el('figure', `panel ${shape}${shape === 'wide' && beside ? ' half' : ''}`);
     const frame = el('div', 'frame');
     if (panel.image) {
       const img = el('img');
       if (panel.image.srcset) {
         img.srcset = panel.image.srcset;
-        img.sizes = index === 0 ? '(max-width: 1000px) 100vw, 950px' : '(max-width: 620px) 100vw, 470px';
+        img.sizes = shape === 'wide' && !beside ? '(max-width: 1000px) 100vw, 950px' : '(max-width: 620px) 100vw, 500px';
       }
       if (panel.image.w) { img.width = panel.image.w; img.height = panel.image.h; }
       img.src = panel.image.src;
@@ -285,7 +287,7 @@ function letter(figure) {
   figure.querySelectorAll('.lettering').forEach(node => node.remove());
   const W = frame.clientWidth, H = frame.clientHeight;
   figure.dataset.w = String(W);
-  const wide = figure.classList.contains('wide');
+  const wide = figure.classList.contains('wide') && !(figure.classList.contains('half') && W < 620);
   const size = Math.max(11.5, Math.min(wide ? 16 : 15.5, W * (wide ? 0.0165 : 0.031)));
   frame.style.setProperty('--fs', `${size.toFixed(1)}px`);
 

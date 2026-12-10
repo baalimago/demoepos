@@ -133,3 +133,7 @@ Admin writes are accepted when the page's origin matches `Host`, `X-Forwarded-Ho
 ## Three questions about what happens next (0.11.0)
 
 The default poll style (`POLL_STYLE`, or the desk dial "What readers vote on") is now `questions`: the narrator ends each chapter with three small questions, each with three one-sentence alternatives stating what happens. Readers answer any of them; every question's winner happens in the next chapter, and the d20 decides how kindly. Alternatives must be independent, so any of the 27 combinations can happen together. `decision` keeps the older single dilemma. The sceptical reader now reads each chapter's vote once, not twice.
+
+## Page layouts (0.12.0)
+
+A chapter's three panels no longer always sit as one strip over two portraits. `LAYOUTS` in the engine holds five arrangements (strip on top, portrait on the left of two strips, strip at the bottom, portrait on the right, three strips) and the code steps through them, so consecutive chapters differ. The narrator is told each panel's format and the painter gets the matching aspect ratio. On a phone every layout is one column.

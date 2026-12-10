@@ -768,14 +768,14 @@ const artReference = image => {
 };
 // Saves the painter's original (kept as the reference for later panels) and, when it is a JPEG,
 // copies cropped to the panel's shape at the widths the page shows. Returns the image record.
-function saveArt(n, index, art) {
+function saveArt(n, index, art, wide = index === 0) {
   const base = `c${String(n).padStart(4, '0')}-p${index + 1}-${randomBytes(3).toString('hex')}`;
   const dir = join(storyDir(STORY_ID), 'img');
   const file = `${base}.${art.ext}`;
   writeBytes(join(dir, file), art.bytes);
   let variants = [];
   try {
-    variants = (makeVariants(art.bytes, index === 0 ? 16 / 9 : 4 / 5) || []).map(variant => {
+    variants = (makeVariants(art.bytes, wide ? 16 / 9 : 4 / 5) || []).map(variant => {
       const name = `${base}-w${variant.w}.jpg`;
       writeBytes(join(dir, name), variant.bytes);
       return { file: name, w: variant.w, h: variant.h, bytes: variant.bytes.length };
@@ -823,7 +823,7 @@ async function paintChecked(story, chapter, index, first, fail, log, step = 'pai
     if (!art) break;
     panelStage(index, 'checking');
     paints += 1;
-    const image = saveArt(chapter.n, index, art);
+    const image = saveArt(chapter.n, index, art, shapesOf(chapter.script)[index] === 'wide');
     const vision = await look(story, { ...chapter, images: chapter.script.panels.map((_, i) => (i === index ? image : null)) }, index, log);
     const flaws = vision.failed ? 0 : vision.anatomy.length;
     if (!best || flaws < best.flaws) { if (best) dropArt(best.image); best = { image, vision, flaws }; } else dropArt(image);
@@ -838,7 +838,7 @@ async function paintChecked(story, chapter, index, first, fail, log, step = 'pai
 
 // One panel's picture: with references first, then a plainer prompt without them. Null if both fail.
 async function paintOne(story, chapter, index, first, fail, complaint = [], step = 'paint') {
-  const wide = index === 0;
+  const wide = shapesOf(chapter.script)[index] === 'wide';
   const sheet = sheetReference(story);
   const panel = chapter.script.panels[index];
   const picture = panel.picture;
@@ -999,6 +999,22 @@ const TEMPO_BRIEF = {
   free: 'TEMPO IS YOURS TO CHOOSE ("tempo": "quiet", "rising" or "peak"). Use "peak" (open danger, a confrontation, something breaks) only if the story so far has earned it and the voted action leads straight into it; otherwise "rising".',
 };
 
+// The page: which panels are landscape (16:9) and which portrait (4:5), and how they sit.
+// Code rotates through them so no two chapters in a row look alike.
+export const LAYOUTS = {
+  'wide-top': ['wide', 'tall', 'tall'],      // one strip, then two side by side
+  'tall-left': ['tall', 'wide', 'wide'],     // a tall panel on the left, two strips stacked beside it
+  'wide-bottom': ['tall', 'tall', 'wide'],   // two side by side, then one strip
+  'tall-right': ['wide', 'wide', 'tall'],    // two strips stacked, a tall panel on the right
+  strips: ['wide', 'wide', 'wide'],          // three strips
+};
+const layoutOf = script => (LAYOUTS[script?.layout] ? script.layout : 'wide-top');
+const shapesOf = script => LAYOUTS[layoutOf(script)];
+function layoutFor(earlier) {
+  const names = Object.keys(LAYOUTS);
+  return earlier.length ? names[(names.indexOf(layoutOf(earlier.at(-1).script)) + 1) % names.length] : names[0];
+}
+
 // How readers steer. 'questions': three small questions about what happens next, each with three
 // one-sentence alternatives; every winner happens. 'decision': one dilemma with a few plans.
 const styleOf = story => (story.pollStyle === 'decision' || story.pollStyle === 'questions' ? story.pollStyle : config.pollStyle);
@@ -1026,6 +1042,7 @@ function narratorPrompt(story, chapter) {
   const note = [story.nextNote, chapter.directorNote].filter(Boolean).join('\n');
   const tempo = last ? 'free' : tempoFor(earlier);
   const asking = styleOf(story) === 'questions';
+  const layout = layoutFor(earlier);
   const system = [
     'You are the narrator of a community-voted adventure comic. Readers vote on what the heroes do, a d20 decides how well it goes, and you write the next chapter.',
     'Write tight, concrete comic writing in plain words: short captions, dialogue that sounds spoken. One chapter is one scene in one place, in which one thing happens and one problem comes to a head. Do not cram: introduce at most one new name (person, place, creature or thing) per chapter and say in plain words what it is the moment it appears. A reader who knows only this chapter must be able to follow it. Keep it suitable for a general audience (adventure peril is fine, nothing graphic).',
@@ -1052,7 +1069,7 @@ function narratorPrompt(story, chapter) {
     '  "facts": [ up to 3 short new facts about the world that later chapters must respect ]',
     '}',
     'Each panel has its own picture, and a caption, lines, or both; at most 2 lines per panel, because the lines become speech bubbles inside the picture and must leave it visible. Whoever speaks in a panel must be in its picture, face visible.',
-    'CINEMATOGRAPHY. You are also the director of photography; plan the three shots like a good comic artist. The three panels must use three different shot sizes and should not all share one angle. Panel 1 is landscape format and places the reader in the scene, but it does not have to be a vista: a wide or full shot of the people where they are is usually better than scenery. Panels 2 and 3 are portrait format and move in: a medium shot, a close-up of a face, a detail of hands or an object, an over-the-shoulder look at what someone sees. Match the mood to the beat. Most beats are small (talking, waiting, looking, deciding) and must be staged small, still and plain. Allow at most one dramatic picture per chapter, and only where something dramatic actually happens in that panel. Never ask for storms, crashing waves, epic vistas or heroic poses as decoration. Each picture shows one moment and one action.',
+    'CINEMATOGRAPHY. You are also the director of photography; plan the three shots like a good comic artist. The three panels must use three different shot sizes and should not all share one angle. The page layout changes from chapter to chapter, and the user message says which panels are landscape and which portrait this time; compose each picture for its format. Landscape suits a place, a group, or movement across the frame; portrait suits one or two figures, a face, height, or a look down or up. One panel places the reader in the scene, but it does not have to be the first and it does not have to be a vista: a wide or full shot of the people where they are is usually better than scenery. The others move in: a medium shot, a close-up of a face, a detail of hands or an object, an over-the-shoulder look at what someone sees. Vary which panel carries the widest shot. Match the mood to the beat. Most beats are small (talking, waiting, looking, deciding) and must be staged small, still and plain. Allow at most one dramatic picture per chapter, and only where something dramatic actually happens in that panel. Never ask for storms, crashing waves, epic vistas or heroic poses as decoration. Each picture shows one moment and one action.',
     last ? 'This is the final chapter: bring the story to a satisfying end and leave "dilemma", "questions" and "options" empty.'
       : asking ? [
         'THE VOTE. Readers do not choose a plan for the heroes. They decide what happens next, in three small separate questions, and the winner of every question will happen in the next chapter. Write the three questions after the panels:',
@@ -1092,23 +1109,24 @@ function narratorPrompt(story, chapter) {
         ? `${story.backstory ? `BACKSTORY (readers have NOT seen this; let it surface over later chapters): ${story.backstory}\n\n` : ''}OPENING SITUATION: ${story.opening}\n\nThis is the first chapter and the readers chose a cold open: start in the middle of the action, no narrated history and no introductions. Let names and what the heroes are after come out in what they say and do under pressure. End on the first decision.`
         : `${story.backstory ? `BACKSTORY (readers have seen this): ${story.backstory}\n\n` : ''}OPENING SITUATION: ${story.opening}\n\nThis is the first chapter, and the reader knows nothing yet. Panel 1 establishes the world. Introduce each hero by name, show who they are to each other, and make what they are after and what it will cost unmistakable in a caption or a line. The adventure has not begun yet: nothing has been stolen, won or escaped from off the page. Show the trouble or the chance arriving, and end on the first decision, which is the heroes' first step.`,
     last ? '' : TEMPO_BRIEF[tempo],
+    `PAGE LAYOUT FOR THIS CHAPTER: ${LAYOUTS[layout].map((shape, index) => `panel ${index + 1} is ${shape === 'wide' ? 'landscape (16:9)' : 'portrait (4:5)'}`).join(', ')}.`,
     story.direction ? `DIRECTOR'S STANDING DIRECTION (follow it, never mention it):\n${story.direction}` : '',
     note ? `DIRECTOR'S NOTE FOR THIS CHAPTER (work it in, never mention it):\n${note}` : '',
     story.totalChapters
       ? `Write chapter ${chapter.n} of ${story.totalChapters}.${!last && left <= 2 ? ' The end is near: steer toward the finale.' : ''}`
       : `Write chapter ${chapter.n}. The story is open-ended: keep it moving and deepening, and do not wrap it up.`,
   ].filter(Boolean).join('\n\n');
-  return { system, user, last, tempo, asking, note: story.nextNote || '' };
+  return { system, user, last, tempo, asking, layout, note: story.nextNote || '' };
 }
 
 const text = (value, max) => String(value ?? '').replace(/\s+/g, ' ').trim().slice(0, max);
 
 // Returns a cleaned script or throws with a message the narrator can act on.
-export function validateScript(raw, { last = false, strict = false, known = '', tempo = 'free', asking = false } = {}) {
+export function validateScript(raw, { last = false, strict = false, known = '', tempo = 'free', asking = false, layout = null } = {}) {
   const problems = [];
   const script = {
     title: text(raw?.title, 80), recap: text(raw?.recap, 500), dilemma: last ? '' : text(raw?.dilemma, 220),
-    panels: [], options: [], facts: [],
+    panels: [], options: [], facts: [], layout: layoutOf({ layout: layout || raw?.layout }),
     tempo: ['quiet', 'rising', 'peak'].includes(String(raw?.tempo).toLowerCase().trim()) ? String(raw.tempo).toLowerCase().trim() : (tempo === 'free' ? 'rising' : tempo),
     consequences: (Array.isArray(raw?.consequences) ? raw.consequences : []).map(item => text(item, 220)).filter(Boolean).slice(0, 3),
   };
@@ -1224,7 +1242,7 @@ async function critique(story, script) {
 }
 
 async function writeScript(story, chapter) {
-  const { system, user, last, note, tempo, asking } = narratorPrompt(story, chapter);
+  const { system, user, last, note, tempo, asking, layout } = narratorPrompt(story, chapter);
   let cost = 0, complaint = '';
   const checks = [];
   const known = `${story.title} ${story.cast.map(c => c.name).join(' ')}`;
@@ -1233,7 +1251,7 @@ async function writeScript(story, chapter) {
     cost += reply.cost;
     try {
       // The last round only has to be well-formed, so a fussy check never stalls the story.
-      const script = validateScript(reply.value, { last, strict: round < 2, known, tempo, asking });
+      const script = validateScript(reply.value, { last, strict: round < 2, known, tempo, asking, layout });
       // One sceptical read per chapter: it may send the narrator back once.
       if (!last && !checks.length) {
         const check = await critique(story, script);
@@ -1339,6 +1357,7 @@ function imageOf(chapter, index, id = STORY_ID) {
 // `keep` is what the page must not cover (faces) or should spare (figures, objects), as
 // fractions of the picture; the page places the bubbles itself, at the size it shows them.
 const withLayout = (chapter, id = STORY_ID) => chapter.script.panels.map((panel, index) => ({
+  shape: shapesOf(chapter.script)[index] || 'tall',
   caption: panel.caption, lines: panel.lines, image: imageOf(chapter, index, id),
   keep: chapter.images?.[index] && !chapter.visions?.[index]?.failed ? chapter.visions?.[index]?.subjects || null : null,
 }));
@@ -1416,7 +1435,7 @@ export function publicView(reader, id = STORY_ID) {
     const chapter = loadChapter(id, n);
     if (!chapter?.script || chapter.state === 'generating' || chapter.state === 'review') continue;
     chapters.push({
-      n, title: chapter.script.title, panels: withLayout(chapter, id), artLate: Boolean(chapter.artLate),
+      n, title: chapter.script.title, layout: layoutOf(chapter.script), panels: withLayout(chapter, id), artLate: Boolean(chapter.artLate),
       publishedAt: chapter.publishedAt,
       consequences: chapter.script.consequences || [],
       chosen: chapter.chosen ? { picks: chapter.chosen.picks?.map(pick => ({ about: pick.about, label: pick.label })) || null, label: chapter.chosen.label, by: chapter.chosen.by || 'readers', votes: chapter.chosen.votes, total: chapter.chosen.total, d20: chapter.chosen.d20, outcome: chapter.chosen.outcome } : null,
@@ -1624,7 +1643,7 @@ export function saveDraft(script) {
   idle();
   const { story, chapter } = draftOf();
   const panels = Array.isArray(script?.panels) ? script.panels.map((panel, index) => ({ ...panel, shot: panel?.shot || chapter.script.panels[index]?.shot })) : script?.panels;
-  const clean = validateScript({ ...script, panels, dilemma: script?.dilemma ?? chapter.script.dilemma, questions: script?.questions ?? chapter.script.questions, tempo: script?.tempo ?? chapter.script.tempo, consequences: script?.consequences ?? chapter.script.consequences, recap: script?.recap || chapter.script.recap, facts: script?.facts ?? chapter.script.facts }, { last: isLast(story, chapter.n) });
+  const clean = validateScript({ ...script, panels, dilemma: script?.dilemma ?? chapter.script.dilemma, questions: script?.questions ?? chapter.script.questions, layout: chapter.script.layout, tempo: script?.tempo ?? chapter.script.tempo, consequences: script?.consequences ?? chapter.script.consequences, recap: script?.recap || chapter.script.recap, facts: script?.facts ?? chapter.script.facts }, { last: isLast(story, chapter.n) });
   saveChapter(STORY_ID, { ...chapter, script: clean, editedAt: iso() });
 }
 

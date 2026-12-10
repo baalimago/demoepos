@@ -60,6 +60,15 @@ h1 { margin: 0; font-family: var(--display); font-weight: 400; text-transform: u
 .panels { display: grid; grid-template-columns: 1fr 1fr; gap: clamp(12px, 2vw, 20px); align-items: start; }
 .panel { margin: 0; min-width: 0; display: flex; flex-direction: column; background: #101e2e; border: 3px solid var(--ink); box-shadow: 8px 8px 0 rgba(0, 0, 0, .45); }
 .panel.wide { grid-column: 1 / -1; }
+/* A tall panel beside two stacked strips: 9 to 10 makes the two sides the same height. */
+.panels.lay-tall-left { grid-template-columns: 9fr 10fr; }
+.panels.lay-tall-right { grid-template-columns: 10fr 9fr; }
+.panels.lay-tall-left .panel.wide, .panels.lay-tall-right .panel.wide { grid-column: auto; }
+.panels.lay-tall-left .panel.tall { grid-row: span 2; }
+.panels.lay-tall-right .panel.wide { grid-column: 1; }
+.panels.lay-tall-right .panel.tall { grid-column: 2; grid-row: 1 / span 2; }
+.panel.wide.half .frame .caption { max-width: 62%; }
+.panel.wide.half .frame .bubble { max-width: 52%; }
 .frame { position: relative; overflow: hidden; background: linear-gradient(135deg, #1a2b3d, #14283c); outline: 2px solid var(--paper); outline-offset: -6px; }
 .panel.wide .frame { aspect-ratio: 16 / 9; }
 .panel.tall .frame { aspect-ratio: 4 / 5; }
@@ -210,7 +219,8 @@ a.jump { display: inline-block; color: inherit; font-weight: 800; }
 .powered:hover { border-color: var(--lamp); }
 
 @media (max-width: 620px) {
-  .panels { grid-template-columns: 1fr; }
+  .panels, .panels.lay-tall-left, .panels.lay-tall-right { grid-template-columns: 1fr; }
+  .panels .panel.wide, .panels .panel.tall { grid-column: auto; grid-row: auto; }
   .panel.wide .frame .caption { max-width: 62%; }
   .panel.wide .frame .bubble { max-width: 52%; }
   .tally li { grid-template-columns: 30px 1fr; } .tally .count { grid-column: 2; }

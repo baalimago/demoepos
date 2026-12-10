@@ -56,6 +56,12 @@ try {
   assert.equal(state.story.pollStyle, 'questions');
   assert.equal((await call('/api/admin/generate', { picks: [null, 2, null] }, admin.cookie)).status, 200);
   view = await until(v => v.chapters.length === 2 && v.ballot, 'chapter 2');
+  // The page layout rotates: chapter 1 is a strip over two portraits, chapter 2 a portrait beside two strips.
+  assert.deepEqual([view.chapters[0].layout, view.chapters[0].panels.map(panel => panel.shape)], ['wide-top', ['wide', 'tall', 'tall']]);
+  assert.deepEqual([view.chapters[1].layout, view.chapters[1].panels.map(panel => panel.shape)], ['tall-left', ['tall', 'wide', 'wide']]);
+  const paints = stub.calls.filter(item => item.path.endsWith('/images') && /One panel of a comic/.test(item.body.prompt)).slice(-3).map(item => item.body);
+  assert.deepEqual(paints.map(body => body.aspect_ratio).sort(), ['16:9', '16:9', '4:5']);
+  assert.match(paints.find(body => body.aspect_ratio === '4:5').prompt, /portrait-format/);
   const chosen = view.chapters[1].chosen;
   assert.deepEqual(chosen.picks, [{ about: 'The lantern', label: 'Mara throws the lantern overboard.' }, { about: 'The water', label: 'A cutter comes round the bell tower.' }, { about: 'Odo', label: 'Odo laughs at the whole thing.' }]);
   assert.equal(chosen.by, 'director');
@@ -63,6 +69,7 @@ try {
   assert.deepEqual(view.chapters[0].poll.questions[0].options.map(option => option.votes), [0, 2, 0]);
   const narrator = stub.calls.filter(item => item.path.endsWith('/chat/completions') && /narrator of a community-voted/.test(item.body.messages[0].content)).at(-1).body;
   assert.match(narrator.messages[0].content, /THE VOTE\. Readers do not choose a plan/);
+  assert.match(narrator.messages.at(-1).content, /PAGE LAYOUT FOR THIS CHAPTER: panel 1 is portrait \(4:5\), panel 2 is landscape \(16:9\), panel 3 is landscape/);
   assert.match(narrator.messages.at(-1).content, /THE READERS DECIDED WHAT HAPPENS NEXT[^]*1\. \(The lantern\) Mara throws the lantern overboard\.[^]*3\. \(Odo\) Odo laughs at the whole thing\.[^]*FORTUNE: d20 = \d+/);
   assert.equal((await call('/api/vote', { chapter: 1, question: 0, option: 0 }, first.cookie)).status, 409); // that poll is closed
 
