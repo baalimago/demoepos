@@ -191,7 +191,7 @@ function fallBirth(layer, p, first, opts) {
   p.z = Math.random() ** 1.6 * 0.75 + 0.25; // most flakes are far, a few are near
   p.x = rnd(-0.1 * w, 1.1 * w); p.y = first ? rnd(-0.05 * h, h) : -8 - rnd(h * 0.08);
   p.r = (opts.r0 + p.z * opts.r1) * layer.u; p.fall = (opts.v0 + p.z * opts.v1) * layer.u * rnd(0.85, 1.15);
-  p.a = opts.a0 + p.z * opts.a1; p.wx = 0; p.ph = rnd(TAU); p.fq = rnd(0.5, 1.5); p.sway = rnd(4, 13) * layer.u * opts.sway; p.spin = rnd(0.6, 1.4);
+  p.a = opts.a0 + p.z * opts.a1; p.wx = 0; p.land = undefined; p.ph = rnd(TAU); p.fq = rnd(0.5, 1.5); p.sway = rnd(4, 13) * layer.u * opts.sway; p.spin = rnd(0.6, 1.4);
 }
 function fallMove(layer, p, dt, t, opts) {
   const { u } = layer;
@@ -204,6 +204,30 @@ function fallMove(layer, p, dt, t, opts) {
 const SNOW_OPTS = { r0: 0.8, r1: 2.5, v0: 16, v1: 46, a0: 0.36, a1: 0.6, sway: 1, wind: 60, swirl: 16, churn: 0.5 };
 const ASH_OPTS = { r0: 0.6, r1: 1.7, v0: 7, v1: 20, a0: 0.3, a1: 0.45, sway: 1.5, wind: 34, swirl: 26, churn: 0.7 };
 
+// Where the floor is in the picture, as the height it starts at for every column across. The
+// picture check marks it for new chapters; for the rest it is read off the picture: the floor
+// begins at the highest level edge in the bottom quarter, evened out along the picture.
+function floorOf(layer) {
+  const cols = GW, floor = new Float32Array(cols), { h } = layer, m = layer.map;
+  if (layer.groundBoxes?.length) {
+    for (let c = 0; c < cols; c++) { const x = (c + 0.5) / cols; let top = Infinity; for (const [x0, y0, x1] of layer.groundBoxes) if (x >= x0 && x <= x1) top = Math.min(top, y0 * h); floor[c] = top; }
+    return floor;
+  }
+  const raw = new Float32Array(cols).fill(0.9);
+  if (m) for (let c = 0; c < cols; c++) { const ys = m.columns[c].filter(y => y > m.gh * 0.76 && y < m.gh * 0.97); if (ys.length) raw[c] = Math.min(...ys) / m.gh; }
+  for (let c = 0; c < cols; c++) { const near = Array.from(raw.slice(Math.max(0, c - 8), c + 9)).sort(); floor[c] = near[near.length >> 1] * h; }
+  return floor;
+}
+// A flake come to rest on the floor: a flat patch of white, small far back and broad up front.
+function lie(layer, x, y, deep) {
+  for (const subject of layer.keep || []) { // not across the people standing on it
+    if (subject.kind !== 'figure' && subject.kind !== 'face') continue;
+    const [x0, y0, x1, y1] = subject.box, fx = x / layer.w, fy = y / layer.h, slim = (x1 - x0) * 0.08;
+    if (fx > x0 + slim && fx < x1 - slim && fy > y0 && fy < y1 + 0.01) return;
+  }
+  const g = layer.coverG, wide = (6 + 20 * deep) * layer.u * rnd(0.7, 1.4);
+  g.globalAlpha = 0.13 + 0.12 * deep; g.drawImage(SNOW, x - wide, y - wide * 0.2, wide * 2, wide * 0.4);
+}
 // Snow that meets a ledge may stay there: on the tops of the captions and speech bubbles lying over
 // the picture, where it builds a small cap, and on ledges in the picture itself, where it draws a
 // line of white that thickens a little. The oldest flakes melt.
@@ -252,28 +276,32 @@ function settleAt(layer, k, p) {
 const KINDS = {
   snow: {
     count: (area, u) => clamp(area / (4200 * u * u), 44, 180),
-    init(layer) { layer.settled = []; layer.cap = 420; layer.heaps = {}; layer.topsAt = -9; layer.ground = new Float32Array(Math.ceil(layer.w / 4) + 1).fill(layer.u); },
+    init(layer) { layer.settled = []; layer.cap = 420; layer.heaps = {}; layer.topsAt = -9; layer.floor = null; [layer.cover, layer.coverG] = sheet(layer); },
     birth: (layer, p, first) => fallBirth(layer, p, first, SNOW_OPTS),
+    tick(layer) { // the finer snow, too small to see falling, whitens the floor as well
+      if (!(layer.map || layer.groundBoxes) || (layer.lain = (layer.lain || 0) + layer.dt * 9) < 1) return;
+      layer.floor ||= floorOf(layer);
+      for (; layer.lain >= 1; layer.lain--) { const x = rnd(layer.w), top = layer.floor[clamp((x / layer.w) * GW | 0, 0, GW - 1)]; if (top < layer.h) { const deep = Math.random() ** 1.5; lie(layer, x, top + (layer.h - top) * deep, deep); } }
+    },
     move(layer, p, dt, t) {
       fallMove(layer, p, dt, t, SNOW_OPTS);
-      // The ground: every flake that reaches the foot of the picture adds to a drift there, which
-      // slumps sideways when it gets steep, so it lies in soft uneven banks.
-      const ground = layer.ground, bin = clamp(p.x / 4 | 0, 0, ground.length - 1);
-      if (p.y >= layer.h - ground[bin] && p.x >= 0 && p.x <= layer.w) {
-        const most = layer.h * (0.05 + 0.03 * Math.sin(bin * 0.21 + layer.seed) + 0.02 * Math.sin(bin * 0.057 + layer.seed * 3));
-        let at = bin; for (let hop = 0; hop < 6; hop++) { const next = at + (Math.random() < 0.5 ? -1 : 1); if (next >= 0 && next < ground.length && ground[next] < ground[at] - 1.2 * layer.u) at = next; else break; }
-        if (ground[at] < most) { const add = (0.9 + p.z * 1.6) * layer.u; ground[at] += add; if (at > 0) ground[at - 1] += add * 0.5; if (at < ground.length - 1) ground[at + 1] += add * 0.5; }
+      // The ground: each flake comes down somewhere on the floor that is painted in the picture, the
+      // near ones toward the front and the far ones toward the back, and leaves a flat patch of
+      // white there. Patch on patch, the floor whitens and the snow lies where it would.
+      if (p.land === undefined && p.y > layer.h * 0.45 && (layer.map || layer.groundBoxes)) {
+        layer.floor ||= floorOf(layer);
+        const top = layer.floor[clamp((p.x / layer.w) * GW | 0, 0, GW - 1)];
+        p.land = top < layer.h ? top + (layer.h - top) * clamp((p.z - 0.25) / 0.75 * rnd(0.3, 1.3) + rnd(0.2), 0.02, 1) : Infinity;
+        p.deep = top < layer.h ? (p.land - top) / (layer.h - top) : 0;
+      }
+      if (p.y >= p.land && p.x >= 0 && p.x <= layer.w) {
+        lie(layer, p.x, p.land, p.deep);
         fallBirth(layer, p, false, SNOW_OPTS); return;
       }
       if (settle(layer, p)) fallBirth(layer, p, false, SNOW_OPTS);
     },
     paint(layer, g) {
-      const ground = layer.ground, { w, h } = layer;
-      g.globalAlpha = 0.92; g.fillStyle = 'rgb(238,244,252)'; g.shadowColor = 'rgba(238,244,252,0.9)'; g.shadowBlur = 5 * layer.u * layer.ratio;
-      g.beginPath(); g.moveTo(-8, h + 8); g.lineTo(-8, h - ground[0]);
-      for (let bin = 0; bin < ground.length; bin++) g.lineTo(bin * 4 + 2, h - (ground[Math.max(0, bin - 2)] + ground[Math.max(0, bin - 1)] * 2 + ground[bin] * 3 + ground[Math.min(ground.length - 1, bin + 1)] * 2 + ground[Math.min(ground.length - 1, bin + 2)]) / 9);
-      g.lineTo(w + 8, h - ground[ground.length - 1]); g.lineTo(w + 8, h + 8); g.closePath(); g.fill();
-      g.shadowBlur = 0; g.shadowColor = 'transparent';
+      g.globalAlpha = 0.9; g.drawImage(layer.cover, 0, 0, layer.w, layer.h);
       for (const s of layer.settled) { s.a = Math.min(s.round ? 0.95 : 0.65, s.a + 0.02); if (s.round) stamp(g, SNOW, s.x, s.y, s.r, s.a); else { g.globalAlpha = s.a; g.drawImage(SNOW, s.x - s.r * 1.6, s.y - s.r * 0.8, s.r * 3.2, s.r * 1.6); } }
       for (const p of layer.parts) stamp(g, SNOW, p.x, p.y, p.r, p.a);
     },
@@ -539,11 +567,11 @@ KINDS.dark = {
       p.y = fx.at ? fx.at[1] * h + rnd(-1, 1) * 0.1 * reach : side === 2 ? 0 : side === 3 ? h : rnd(h);
       const out = fx.at ? rnd(TAU) : Math.atan2(h / 2 - p.y, w / 2 - p.x) + rnd(-0.7, 0.7);
       p.vx = Math.cos(out) * rnd(5, 16) * layer.u; p.vy = Math.sin(out) * rnd(5, 16) * layer.u;
-      p.r = rnd(0.05, 0.12) * reach; p.span = rnd(5, 11); p.life = first ? rnd(p.span) : 0; p.a = rnd(0.25, 0.45); p.ph = rnd(TAU);
+      p.r = rnd(0.05, 0.12) * reach; p.span = rnd(5, 11); p.life = first ? rnd(p.span) : 0; p.a = rnd(0.1, 0.2); p.ph = rnd(TAU);
       return;
     }
-    if (fx.at) { p.hx = fx.at[0] * w + rnd(-1, 1) * 0.1 * reach; p.hy = fx.at[1] * h + rnd(-1, 1) * 0.12 * reach; p.r = rnd(0.2, 0.36) * reach; p.a = rnd(0.42, 0.62); }
-    else { const side = rnd(4) | 0; p.hx = side === 0 ? 0 : side === 1 ? w : rnd(w); p.hy = side === 2 ? 0 : side === 3 ? h : rnd(h); p.r = rnd(0.32, 0.5) * reach; p.a = rnd(0.45, 0.65); }
+    if (fx.at) { p.hx = fx.at[0] * w + rnd(-1, 1) * 0.1 * reach; p.hy = fx.at[1] * h + rnd(-1, 1) * 0.12 * reach; p.r = rnd(0.2, 0.36) * reach; p.a = rnd(0.11, 0.17); }
+    else { const side = rnd(4) | 0; p.hx = side === 0 ? 0 : side === 1 ? w : rnd(w); p.hy = side === 2 ? 0 : side === 3 ? h : rnd(h); p.r = rnd(0.32, 0.5) * reach; p.a = rnd(0.12, 0.2); }
     p.x = p.hx; p.y = p.hy; p.ph = rnd(TAU); p.fq = rnd(0.12, 0.3);
   },
   move(layer, p, dt, t) {
@@ -559,15 +587,15 @@ KINDS.dark = {
   },
   paint(layer, g) {
     // One slow breath runs through all of it: the dark swells, holds, and eases back, never fully letting go.
-    const { w, h } = layer, breath = 0.5 + 0.5 * Math.sin(layer.t * 0.62 + layer.seed), swell = breath * breath * (3 - 2 * breath);
+    const { w, h } = layer, breath = 0.5 + 0.5 * Math.sin(layer.t * 0.95 + layer.seed), swell = breath * breath * (3 - 2 * breath);
     const band = Math.min(w, h) * (0.3 + 0.16 * swell);
-    g.globalAlpha = 0.5 + 0.3 * swell; // the frame closes in
+    g.globalAlpha = 0.18 + 0.22 * swell; // the frame closes in
     for (const [x0, y0, x1, y1, rx, ry, rw, rh] of [[0, 0, 0, band, 0, 0, w, band], [0, h, 0, h - band, 0, h - band, w, band], [0, 0, band, 0, 0, 0, band, h], [w, 0, w - band, 0, w - band, 0, band, h]]) {
       const fade = g.createLinearGradient(x0, y0, x1, y1); fade.addColorStop(0, 'rgba(0,0,0,1)'); fade.addColorStop(0.5, 'rgba(0,0,0,.35)'); fade.addColorStop(1, 'rgba(0,0,0,0)'); g.fillStyle = fade; g.fillRect(rx, ry, rw, rh);
     }
     for (const p of layer.parts) {
       if (p.wisp) { const age = p.life / p.span; stamp(g, SHADE, p.x, p.y, p.r * (0.6 + age * 1.3), p.a * Math.sin(Math.PI * age) * (0.6 + 0.4 * swell)); }
-      else stamp(g, SHADE, p.x, p.y, p.r * (1 + 0.14 * swell), Math.min(0.9, p.a * (0.7 + 0.5 * swell)));
+      else stamp(g, SHADE, p.x, p.y, p.r * (1 + 0.14 * swell), p.a * (0.3 + 0.8 * swell)); // a pulse: nearly lifted, then heavy, never solid
     }
   },
 };
@@ -626,11 +654,11 @@ document.addEventListener('visibilitychange', wake);
 // Put a live layer over a picture: the glow of its lights always, and the weather when the
 // effect is one drawn here. Returns false when the kind is one the style sheet draws
 // (glare, flicker, flash, shake), so the caller adds that layer too.
-export function weather(art, fx, img, keep = null) {
+export function weather(art, fx, img, keep = null, ground = null) {
   const drawn = CANVAS_KINDS.includes(fx?.kind);
   fx = drawn ? fx : { kind: null, at: null, wind: null };
   const canvas = document.createElement('canvas'); canvas.className = `fx fx-canvas fx-live-${fx.kind || 'lights'}`; canvas.setAttribute('aria-hidden', 'true');
-  const layer = { canvas, g: canvas.getContext('2d'), kind: fx.kind, fx, img, art, keep, panel: art.closest('.panel'), w: 0, h: 0, u: 1, t: rnd(50), dt: 0.016, seed: rnd(TAU), parts: [], air: makeAir(), seen: false, slow: 0, thin: 1, map: null, tried: false };
+  const layer = { canvas, g: canvas.getContext('2d'), kind: fx.kind, fx, img, art, keep, groundBoxes: ground, panel: art.closest('.panel'), w: 0, h: 0, u: 1, t: rnd(50), dt: 0.016, seed: rnd(TAU), parts: [], air: makeAir(), seen: false, slow: 0, thin: 1, map: null, tried: false };
   if (fx.kind === 'frost') { // the clouded pane itself: it blurs and whitens what is behind it, least in the middle
     layer.glass = document.createElement('i'); layer.glass.className = 'fx fx-glass'; layer.glass.setAttribute('aria-hidden', 'true'); art.append(layer.glass);
   }
