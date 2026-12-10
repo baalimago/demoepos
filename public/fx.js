@@ -85,9 +85,10 @@ function readPicture(img, w, h) {
     const gw = GW, gh = Math.max(8, Math.round((GW * h) / w));
     const c = document.createElement('canvas'); c.width = gw; c.height = gh;
     const g = c.getContext('2d', { willReadFrequently: true });
-    // The page shows the picture with object-fit: cover, so cut the same window out of it.
-    const scale = Math.max(w / img.naturalWidth, h / img.naturalHeight), sw = w / scale, sh = h / scale;
-    g.drawImage(img, (img.naturalWidth - sw) / 2, (img.naturalHeight - sh) / 2, sw, sh, 0, 0, gw, gh);
+    // The page shows the picture with object-fit: cover, so lay it over the small copy the same way.
+    // Only the picture's proportions are used: its size in pixels is not what a srcset image reports.
+    const shape = img.naturalWidth / img.naturalHeight, dw = shape > gw / gh ? gh * shape : gw, dh = shape > gw / gh ? gh : gw / shape;
+    g.drawImage(img, (gw - dw) / 2, (gh - dh) / 2, dw, dh);
     const px = g.getImageData(0, 0, gw, gh).data, lum = new Float32Array(gw * gh);
     for (let k = 0; k < gw * gh; k++) lum[k] = (0.2126 * px[k * 4] + 0.7152 * px[k * 4 + 1] + 0.0722 * px[k * 4 + 2]) / 255;
     const lights = findLights(px, gw, gh);
@@ -107,7 +108,7 @@ function readPicture(img, w, h) {
       if (edge[k - 1] < bar * 0.6 || edge[k + 1] < bar * 0.6) continue; // a ledge runs sideways; a speck of texture is not one
       ledge[k] = 1; columns[x].push(y);
     }
-    return { gw, gh, lum, ledge, columns, lights, pile: new Uint8Array(gw * gh) };
+    return { gw, gh, lum, ledge, columns, lights, shadows: findShadows(lum, gw, gh, lights), pile: new Uint8Array(gw * gh) };
   } catch { return null; } // a picture from elsewhere cannot be read; the weather still falls
 }
 // The lights in a picture: small, very bright patches (a lamp, a weld, a glowing eye), each with its own colour.
@@ -115,6 +116,8 @@ function findLights(px, gw, gh) {
   const size = gw * gh, value = new Float32Array(size); let mean = 0;
   for (let k = 0; k < size; k++) { value[k] = Math.max(px[k * 4], px[k * 4 + 1], px[k * 4 + 2]) / 255; mean += value[k]; }
   mean /= size;
+  // A dimmer patch still counts as a light when it is strongly coloured: a lit window, a lamp down a corridor.
+  for (let k = 0; k < size; k++) { const low = Math.min(px[k * 4], px[k * 4 + 1], px[k * 4 + 2]) / 255; if (value[k] >= Math.max(0.55, mean + 0.3) && value[k] < 0.8 && (value[k] - low) / value[k] > 0.45) value[k] = 0.8; }
   const bar = Math.max(0.8, mean + 0.3), seen = new Uint8Array(size), found = [], stack = [];
   for (let start = 0; start < size; start++) {
     if (seen[start] || value[start] < bar) continue;
@@ -129,15 +132,39 @@ function findLights(px, gw, gh) {
   }
   return found.sort((a, b) => b.weight - a.weight).slice(0, 7);
 }
+// The deepest shadows of a dark picture: the darkest patches, well apart and away from the lights.
+function findShadows(lum, gw, gh, lights) {
+  let mean = 0; for (let k = 0; k < gw * gh; k++) mean += lum[k]; mean /= gw * gh;
+  if (mean > 0.38) return []; // a bright picture has no darkness to deepen
+  const cols = 8, rows = Math.max(3, Math.round((cols * gh) / gw)), cells = [];
+  for (let row = 0; row < rows; row++) for (let col = 0; col < cols; col++) {
+    let sum = 0, count = 0;
+    for (let y = Math.floor((row * gh) / rows); y < Math.floor(((row + 1) * gh) / rows); y++) for (let x = Math.floor((col * gw) / cols); x < Math.floor(((col + 1) * gw) / cols); x++) { sum += lum[x + gw * y]; count++; }
+    const x = (col + 0.5) / cols, y = (row + 0.5) / rows;
+    if (lights.every(light => Math.hypot(light.x - x, light.y - y) > 0.22)) cells.push({ x, y, dark: sum / count });
+  }
+  const picked = [];
+  for (const cell of cells.sort((a, b) => a.dark - b.dark)) { if (cell.dark > mean) break; if (picked.every(p => Math.hypot(p.x - cell.x, p.y - cell.y) > 0.3)) picked.push({ ...cell, ph: rnd(TAU), fq: rnd(0.12, 0.26) }); if (picked.length === 4) break; }
+  return picked;
+}
+// ...and those shadows slowly deepen and lift, drifting a little, so what stands in them is half lost.
+function paintShadows(layer, g) {
+  const shadows = layer.map?.shadows; if (!shadows?.length) return;
+  const reach = Math.min(layer.w, layer.h);
+  for (const shade of shadows) {
+    curl(shade.x * 3 + shade.ph, shade.y * 3, layer.t * 0.15, tmp);
+    stamp(g, SHADE, shade.x * layer.w + tmp[0] * 0.03 * reach, shade.y * layer.h + tmp[1] * 0.03 * reach, reach * 0.3, 0.26 + 0.2 * Math.sin(layer.t * shade.fq + shade.ph));
+  }
+}
 // Every light breathes a soft glow of its own colour, a little unevenly, as a lamp does.
 function paintLights(layer, g) {
   const lights = layer.map?.lights; if (!lights?.length) return;
   g.globalCompositeOperation = 'lighter';
   for (const light of lights) {
-    const beat = 0.8 + 0.2 * (0.6 * Math.sin(layer.t * light.f1 + light.ph) + 0.4 * Math.sin(layer.t * light.f2 + light.ph * 2.3));
-    const r = (light.size * layer.w * 3.2 + 10 * layer.u) * (0.97 + 0.06 * beat);
-    stamp(g, dot(light.rgb, 0.08), light.x * layer.w, light.y * layer.h, r, 0.2 * beat);
-    stamp(g, dot(light.rgb, 0.02), light.x * layer.w, light.y * layer.h, r * 2.4, 0.07 * beat);
+    const beat = 0.72 + 0.28 * (0.6 * Math.sin(layer.t * light.f1 + light.ph) + 0.4 * Math.sin(layer.t * light.f2 + light.ph * 2.3));
+    const r = (light.size * layer.w * 3.6 + 14 * layer.u) * (0.9 + 0.14 * beat);
+    stamp(g, dot(light.rgb, 0.08), light.x * layer.w, light.y * layer.h, r, 0.34 * beat);
+    stamp(g, dot(light.rgb, 0.02), light.x * layer.w, light.y * layer.h, r * 2.6, 0.13 * beat);
   }
   g.globalCompositeOperation = 'source-over';
 }
@@ -438,9 +465,9 @@ KINDS.wet = {
   },
 };
 
+const SHADE = dot('0,0,0', 0.35);
 // Dark: shadow that gathers over one thing in the picture (or presses in from the edges) and
 // slowly thickens and thins, so what it hides is half seen. The picture's lights still glow through it.
-const SHADE = dot('0,0,0', 0.35);
 KINDS.dark = {
   under: true,
   count: (area, u, layer) => (layer.fx.at ? 7 : 10),
@@ -495,6 +522,7 @@ function tick(now) {
     if (kind) for (const p of layer.parts) kind.move(layer, p, dt, layer.t);
     g.setTransform(layer.ratio, 0, 0, layer.ratio, 0, 0); g.globalCompositeOperation = 'source-over'; g.globalAlpha = 1;
     g.clearRect(0, 0, layer.w, layer.h);
+    paintShadows(layer, g); g.globalAlpha = 1;
     if (kind?.under) { kind.paint(layer, g); g.globalAlpha = 1; paintLights(layer, g); }
     else { paintLights(layer, g); g.globalAlpha = 1; kind?.paint(layer, g); }
     // A phone that cannot keep up carries fewer particles; it never stutters to keep them all.
