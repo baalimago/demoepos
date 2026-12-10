@@ -344,6 +344,7 @@ function render() {
     article.dataset.n = String(chapter.n);
     article.replaceChildren(...drawChapter(chapter));
     article.querySelectorAll('.panel').forEach(letter);
+    steppedAt = 0; focusPanel(article.querySelector('.panel'), false); steppedAt = 0;
     article.querySelectorAll('.die').forEach(die => rollWatch.observe(die));
   }
 
@@ -484,6 +485,8 @@ function drawChapter(chapter) {
       // The picture sits in its own clipped box so it can drift and carry weather without
       // moving the lettering, which may hang over the frame's edge.
       const art = el('div', `art drift-${index % 3}`);
+      figure.classList.add(`energy-${panel.energy || 'calm'}`);
+      figure.addEventListener('click', event => { if (!arranging && !figure.classList.contains('now') && !event.target.closest('button, a, select')) { event.stopPropagation(); focusPanel(figure, false); } }, true);
       art.append(img);
       if (!calm) addFx(figure, art, panel.fx);
       frame.append(art);
@@ -650,6 +653,34 @@ const rollWatch = new IntersectionObserver(entries => {
     roll(entry.target);
   }
 }, { threshold: 0.9 });
+
+// One panel is being read at a time: it moves, the others hold still and dim. Scrolling picks
+// the panel nearest the middle of the screen; Space, S and W (or a click) step through them.
+let steppedAt = 0;
+const figures = () => [...document.querySelectorAll('#chapter .panel')];
+function focusPanel(figure, scroll = true) {
+  for (const other of figures()) other.classList.toggle('now', other === figure);
+  if (figure && scroll) { steppedAt = Date.now(); figure.scrollIntoView({ block: 'center', behavior: calm ? 'auto' : 'smooth' }); }
+  else if (figure) steppedAt = Date.now();
+}
+function stepPanel(by) {
+  const all = figures(), at = all.findIndex(figure => figure.classList.contains('now'));
+  const next = all[at + by];
+  if (next) return focusPanel(next);
+  if (by < 0) return;
+  // Past the last panel: on to what follows the chapter, then to the next chapter.
+  const after = [$('onward'), $('ballot')].find(node => node && !node.hidden);
+  if (after && after.getBoundingClientRect().top > innerHeight * 0.6) { focusPanel(null); steppedAt = Date.now(); after.scrollIntoView({ block: 'center', behavior: calm ? 'auto' : 'smooth' }); }
+  else if (view && shown < view.chapters.length) go(shown + 1);
+}
+function nearestPanel() {
+  if (Date.now() - steppedAt < 900) return;
+  const middle = innerHeight / 2;
+  let best = null, gap = Infinity;
+  for (const figure of figures()) { const box = figure.getBoundingClientRect(); if (box.bottom < 0 || box.top > innerHeight) continue; const d = Math.abs((box.top + box.bottom) / 2 - middle); if (d < gap - 4) { gap = d; best = figure; } }
+  if (best && !best.classList.contains('now')) for (const other of figures()) other.classList.toggle('now', other === best);
+}
+{ let queued = false; addEventListener('scroll', () => { if (queued) return; queued = true; requestAnimationFrame(() => { queued = false; nearestPanel(); }); }, { passive: true }); }
 
 const seenWatch = new IntersectionObserver(entries => {
   for (const entry of entries) {
@@ -1097,6 +1128,8 @@ document.addEventListener('keydown', event => {
   else if (key === 'Home' && last && shown !== 1) { event.preventDefault(); go(1); }
   else if (key === 'End' && last && shown !== last) { event.preventDefault(); go(last); }
   else if (key === 'f') { if (document.fullscreenElement) document.exitFullscreen(); else document.documentElement.requestFullscreen?.().catch(() => {}); }
+  else if (key === ' ' || key === 's' || key === 'j') { event.preventDefault(); stepPanel(event.shiftKey ? -1 : 1); }
+  else if (key === 'w' || key === 'k') { event.preventDefault(); stepPanel(-1); }
   else if (key === '?') $('keys').open = !$('keys').open;
 });
 // A sideways swipe turns the chapter on a touch screen.

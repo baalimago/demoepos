@@ -1018,12 +1018,14 @@ async function look(story, chapter, index, log) {
         '  "people": [ { "name": "who", "arms": number, "hands": number, "legs": number, "heads": number } ],',
         '  "problems": [ "short description of each anatomy mistake" ],',
         '  "mixups": [ "short description of each casting mistake" ],',
+        '  "energy": "calm | tense | frantic",',
         '  "effect": { "kind": "none | rain | snow | fog | dust | sparks | embers | glare | flicker | shake | flash", "at": [x, y], "wind": "left | right | still" } }',
         'Coordinates are fractions of the image from 0 to 1: x0,y0 is the top-left corner of the box, x1,y1 the bottom-right; x runs left to right, y top to bottom.',
         '"subjects": every visible face (kind "face", a tight box around the head), every main character\'s whole body (kind "figure") and the few objects the scene is about (kind "object"). At most 10 entries. Do not list sky, water or background.',
         '"people": for every person in the foreground, trace each limb from the shoulder or hip and count what is actually drawn as belonging to that person: arms, hands, legs and heads you can see. Limbs hidden behind something are simply not counted. Count carefully: a hand resting on a ledge, rope or shoulder belongs to somebody.',
         '"problems": list only clear painting mistakes a reader would notice: a person with more than two arms, hands or legs; a hand with six or more fingers or a mangled hand in plain view; a limb that belongs to nobody or bends impossibly; two bodies fused together; a duplicated face or character. Each entry names the person and the mistake in under 20 words. An empty list when the anatomy is fine. Do not report style, costume, props (a wooden hand is intended) or things merely out of frame.',
         '"mixups": compare the picture with its description and the character looks, person by person. List only clear mistakes that would confuse a reader about who is who: a named person who is missing; the same character drawn twice; a person wearing another character\'s signature clothes or hair; two different people who look alike; the action done by the wrong person (for example the weapon is in the wrong hands, or it points at the wrong person). Each entry under 25 words, naming the people. An empty list when everyone is who and where the description says.',
+        '"energy": how the moment in this picture feels, judged from faces, bodies and what is happening, so the page can move the picture to match: calm (rest, talk, routine work), tense (worry, waiting, threat nearby, pain) or frantic (people in immediate danger, fleeing, fighting, things breaking right now).',
         '"effect": the page can lay ONE light moving effect over this picture. Pick the kind that is plainly painted in it, or "none" (the right answer for most calm indoor pictures): rain or snow that is falling in the picture; fog for mist, steam, smoke or visible cold breath; dust for motes, ash or drifting grit in a beam of light; sparks for welding, grinding or a short circuit; embers for a fire; glare for the sun or one strong lamp shining toward the viewer; flicker for a failing or swinging lamp, a screen or firelight that lights the scene unevenly; shake for one hard impact, blast or collapse in progress; flash for lightning or an explosion. "at" is the point the effect comes from (the weld, the sun, the lamp, the fire, the impact) and is left out for weather that fills the picture. "wind" is the way rain, snow, fog or dust is blown across the picture, "still" when it falls straight.',
       ].join('\n'),
       user: `The characters who may appear: ${story.cast.map(c => `${c.name} (${c.look})`).join('; ')}. Use their names where you recognise them.${chapter.script.extras?.length ? `\nOther people who may appear: ${chapter.script.extras.map(extra => `${extra.name} (${extra.look})`).join('; ')}.` : ''}\nThe picture was described as: ${chapter.script.panels[index].picture}`,
@@ -1031,7 +1033,7 @@ async function look(story, chapter, index, log) {
     const subjects = cleanSubjects(reply.value?.subjects);
     const anatomy = cleanAnatomy(reply.value);
     log({ step: 'look', panel: index + 1, ok: true, subjects: subjects.length, anatomy: anatomy.length });
-    return { subjects, anatomy, fx: cleanFx(reply.value?.effect), model: reply.model };
+    return { subjects, anatomy, fx: cleanFx(reply.value?.effect), energy: ENERGIES.includes(String(reply.value?.energy || '').toLowerCase()) ? String(reply.value.energy).toLowerCase() : null, model: reply.model };
   } catch (error) {
     log({ step: 'look', panel: index + 1, ok: false, error: String(error.message || error) });
     return { subjects: [], anatomy: [], failed: true, error: String(error.message || error).slice(0, 300) };
@@ -1098,6 +1100,16 @@ const SHOT_ANGLES = {
 // This is the page's effects library; the picture check picks from it by looking at the painting.
 export const EFFECTS = ['none', 'rain', 'snow', 'fog', 'dust', 'sparks', 'embers', 'glare', 'flicker', 'shake', 'flash'];
 // One effect on one picture: what, where its source sits (fractions of the picture) and which way the air moves.
+// How restless a panel's motion is. The picture check says it; older panels are read from the narrator's mood words.
+export const ENERGIES = ['calm', 'tense', 'frantic'];
+export function energyOf(raw, mood = '') {
+  const said = String(raw || '').toLowerCase().trim();
+  if (ENERGIES.includes(said)) return said;
+  const words = String(mood || '').toLowerCase();
+  if (/frantic|panic|chase|alarm|violent|hectic|desperate|explo|urgent|chaos|terror|frenz|scrambl/.test(words)) return 'frantic';
+  if (/tense|uneasy|dread|fear|wary|anxious|grim|strain|worr|threat|danger|nervous|ominous|menac|stress|pain/.test(words)) return 'tense';
+  return 'calm';
+}
 export function cleanFx(raw) {
   const kind = String((typeof raw === 'string' ? raw : raw?.kind) || '').toLowerCase().trim();
   if (!EFFECTS.includes(kind) || kind === 'none') return null;
@@ -1633,6 +1645,7 @@ const withLayout = (chapter, id = STORY_ID) => chapter.script.panels.map((panel,
   keep: chapter.images?.[index] && !chapter.visions?.[index]?.failed ? chapter.visions?.[index]?.subjects || null : null,
   placed: chapter.script.panels[index]?.placed || null,
   // The director's pick wins, then what the picture check saw, then the narrator's guess.
+  energy: energyOf(panel.energy || chapter.visions?.[index]?.energy, panel.shot?.mood),
   fx: panel.fx !== undefined ? cleanFx(panel.fx) : chapter.visions?.[index]?.fx || cleanFx(panel.shot?.effect),
 }));
 const media = (image, id = STORY_ID) => (image ? `/media/${id}/${image.file}` : null);
