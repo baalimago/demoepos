@@ -78,7 +78,7 @@ export const QUESTIONS = [
   // If nobody answers it, the story opens with the backstory (fallback), not by chance.
   { id: 'opening', title: 'The opening', prompt: 'How should it begin?', fallback: 0, options: [
     { label: 'Set the scene first', detail: 'A short backstory, then a first chapter that introduces the world and the heroes.' },
-    { label: 'Straight into the action', detail: 'No backstory. We land mid-chase and work it out as we go.' },
+    { label: 'Straight into the story', detail: 'No prologue. We open on the heroes in the middle of an ordinary scene, on the day things start to go wrong.' },
   ] },
 ];
 
