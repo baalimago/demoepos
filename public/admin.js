@@ -524,13 +524,14 @@ function costs(story) {
 // ---- People: who the users are, what they wrote, and what to do about it -----------------------
 // This tab has its own data, fetched when it is opened and after each action.
 const can = permission => (S.permissions || []).includes(permission);
-const P = { box: null, boxCounts: null, boxStatus: '', users: null, counts: null, search: '', status: '', open: null, comments: null, error: '', confirm: '', loading: false };
+const P = { support: null, box: null, boxCounts: null, boxStatus: '', users: null, counts: null, search: '', status: '', open: null, comments: null, error: '', confirm: '', loading: false };
 async function loadPeople() {
   if (!can('iam.view')) return;
   P.loading = true;
   try {
     const query = new URLSearchParams({ search: P.search, status: P.status, limit: '100' });
     const [list, feed, box] = await Promise.all([api(`users?${query}`), can('comment.moderate') ? api('comments') : { comments: [] }, api(`box?status=${P.boxStatus}`)]);
+    P.support = await api('support').catch(() => null);
     Object.assign(P, { users: list.users, counts: list.counts, comments: feed.comments, box: box.suggestions, boxCounts: box.counts, error: '' });
   } catch (error) { P.error = error.message; }
   P.loading = false;
@@ -561,7 +562,7 @@ const statusChip = user => (user.status === 'disabled' ? h('span', { class: 'chi
 function people() {
   if (!can('iam.view')) return [h('section', { class: 'card' }, h('h2', {}, 'People'), h('p', { class: 'muted' }, 'Your role does not include seeing users.'))];
   if (!P.users && !P.loading && !P.error) loadPeople();
-  return [P.open ? userCard(P.open) : null, boxCard(), usersCard(), can('comment.moderate') ? commentsCard() : null];
+  return [P.open ? userCard(P.open) : null, boxCard(), supportCard(), usersCard(), can('comment.moderate') ? commentsCard() : null];
 }
 
 function usersCard() {
@@ -663,6 +664,30 @@ function boxCard() {
           item.status !== 'done' && h('button', { class: 'link', type: 'button', onclick: () => boxAct('box/status', { id: item.id, status: 'done' }, () => 'Marked as done.') }, 'Done'),
           h('button', { class: 'link', type: 'button', onclick: () => boxAct('box/remove', { id: item.id }, () => 'Removed.') }, 'Remove'),
           item.fromSameAddress > 1 && h('button', { class: 'link', type: 'button', onclick: () => boxAct('box/remove', { id: item.id, sameAddress: true }, answer => `Removed ${answer.removed} from that address.`) }, `Remove all ${item.fromSameAddress} from this address`))))));
+}
+
+// Supporter passes: whether Stripe is set up, what each month brought in, and every payment.
+async function supportName(id, hidden) {
+  try { P.support = await api('support/name', { id, hidden }); toast(hidden ? 'Name hidden from the supporters list.' : 'Name shown again.'); } catch (error) { if (error.message !== 'signed out') toast(error.message, true); }
+  draw();
+}
+function supportCard() {
+  const S = P.support;
+  if (!S) return null;
+  const st = S.status, cash = item => `${item.amount.toFixed(2)} ${item.currency.toUpperCase()}`;
+  const setup = !st.keyConfigured ? 'Not switched on: set the Wasmer secret STRIPE_SECRET_KEY (and STRIPE_WEBHOOK_SECRET for the endpoint /api/stripe/webhook). Readers see the open books at /support, without a way to pay.'
+    : `${st.testMode ? 'Stripe test key: no real money moves.' : 'Stripe live key.'} ${st.webhookSecret ? 'Webhook secret set.' : 'No webhook secret: a payment is confirmed only when the buyer returns to the site.'} Amounts offered: ${st.amounts.join(', ')} ${st.currency.toUpperCase()}.`;
+  return h('section', { class: 'card' },
+    h('h2', {}, 'Supporter passes'),
+    h('p', { class: 'muted' }, setup),
+    st.lastError && h('p', { class: 'muted' }, `Last Stripe error (${when(st.lastError.at)}): ${st.lastError.error}`),
+    S.months.length ? h('p', {}, S.months.map(month => `${month.month}: ${cash(month)} from ${month.passes}${month.livemode ? '' : ' (test)'}`).join(' · ')) : null,
+    !S.payments.length ? h('p', { class: 'muted' }, 'No payments yet.') :
+      h('ul', { class: 'calls box' }, S.payments.map(item => h('li', {},
+        h('p', { class: 'box-body' }, `${cash(item)} `, h('span', { class: `chip ${item.status === 'paid' ? 'ok' : 'bad'}` }, item.status), item.livemode ? '' : ' test'),
+        h('small', {}, `${when(item.paidAt || item.at)}${item.country ? ` · ${item.country}` : ''} · `, item.user ? h('button', { class: 'link', type: 'button', onclick: () => openUser(item.user) }, item.userName) : 'no account',
+          item.name ? ` · listed as "${item.name}"${item.nameHidden ? ' (hidden)' : ''} ` : ' · not listed ',
+          item.name && can('comment.moderate') ? h('button', { class: 'link', type: 'button', onclick: () => supportName(item.id, !item.nameHidden) }, item.nameHidden ? 'Show name' : 'Hide name') : null)))));
 }
 
 function commentsCard() {

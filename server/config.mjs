@@ -35,6 +35,19 @@ export const config = {
     google: { id: env.GOOGLE_CLIENT_ID || '', secret: env.GOOGLE_CLIENT_SECRET || '' },
     github: { id: env.GITHUB_CLIENT_ID || '', secret: env.GITHUB_CLIENT_SECRET || '' },
   },
+  // Support (server/support.mjs): readers who want to can buy a supporter pass through Stripe
+  // Checkout. Nothing is offered until STRIPE_SECRET_KEY is set; a test key (sk_test_) shows a
+  // "test mode" note on the page. STRIPE_WEBHOOK_SECRET is the signing secret of the webhook
+  // endpoint /api/stripe/webhook; without it a payment is confirmed when the buyer returns.
+  stripeKey: env.STRIPE_SECRET_KEY || '',
+  stripeWebhookSecret: env.STRIPE_WEBHOOK_SECRET || '',
+  stripeBase: (env.STRIPE_BASE_URL || 'https://api.stripe.com').replace(/\/+$/, ''),
+  // 'on' lets Stripe Tax work out the VAT per buyer country (needs Stripe Tax set up); otherwise
+  // the price is charged as it stands, VAT included.
+  stripeAutomaticTax: env.STRIPE_AUTOMATIC_TAX === 'on',
+  supportCurrency: (env.SUPPORT_CURRENCY || 'eur').toLowerCase(),
+  // Whole amounts a pass can be bought for; the first is the one the page suggests.
+  supportAmounts: (env.SUPPORT_AMOUNTS || '5,10,20').split(',').map(Number).filter(n => Number.isInteger(n) && n >= 2 && n <= 500).slice(0, 4),
   musicModel: env.MUSIC_MODEL || 'google/lyria-3-clip-preview',
   imageQuality: env.IMAGE_QUALITY ?? 'medium',
   // JPEG so the server can crop and resize it (images.mjs); 90 keeps the master clean for that.

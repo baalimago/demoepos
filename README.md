@@ -245,3 +245,28 @@ Every background job writes a trace: one file of JSON lines per job under `/data
 `GET /api/admin/runs` lists every run of every story, newest first; `GET /api/admin/run?id=…&after=N` returns one run's lines from N on, which is how the desk follows a run that is under way. Runs from before the trace existed are rebuilt from the cost ledger (steps, costs and pictures, no words) and marked as such.
 
 The desk's Pipeline tab (`public/pipeline.js`) draws a run as a map of its steps in columns (start, plan, write, paint and check with a lane per panel, publish), follows a live run every two seconds, and shows one step at a time: what was sent, what came back, and what the code decided. Arrow keys step through. From a step the director can correct it: write the newest chapter again with a note (the judge's other courses are one click away), or paint one panel again with words for the painter (`POST /api/admin/repaint` takes `panel` and `note`).
+
+## Support (supporter passes)
+
+Reading and voting are free and stay free. `/support` (one link in the footer) shows the open
+books for the month, the AI bill from the cost ledger beside what passes brought in, and sells a
+one-time supporter pass through Stripe Checkout (`server/support.mjs`, `db/migrations/004_support.sql`,
+`public/support.html`). A pass lists the buyer's name if they ask for that. It buys no votes.
+
+Nothing is offered until the Stripe key is set. To switch it on, set these Wasmer secrets:
+
+- `STRIPE_SECRET_KEY`: a restricted or secret key. With a test key (`sk_test_`) the page says
+  "test mode" and test payments are counted only while the test key is in use.
+- `STRIPE_WEBHOOK_SECRET`: the signing secret of a webhook endpoint at
+  `https://<host>/api/stripe/webhook` with the events `checkout.session.completed`,
+  `checkout.session.async_payment_succeeded`, `checkout.session.expired`, `charge.refunded` and
+  `charge.dispute.created`. Without it a payment is still confirmed when the buyer returns to the
+  site, but a closed tab, a refund or a dispute goes unnoticed.
+- Optional: `SUPPORT_AMOUNTS` (default `5,10,20`), `SUPPORT_CURRENCY` (default `eur`),
+  `STRIPE_AUTOMATIC_TAX=on` to let Stripe Tax work out VAT per country (otherwise the price is
+  charged as it stands, VAT included).
+
+The Stripe account may serve other sites: events about sessions this app did not create change
+nothing. The desk lists every payment on the People tab and can hide a listed name.
+`/api/status` shows `support` (what is configured, the last Stripe error), never the keys.
+The `payments` table has a reserved kind `backing` (money behind a poll option); nothing sells it yet.

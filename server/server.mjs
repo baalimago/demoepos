@@ -8,6 +8,7 @@ import * as engine from './engine.mjs';
 import * as iam from './iam/iam.mjs';
 import { bootstrap, seedStatus } from './iam/seed.mjs';
 import * as box from './suggestions.mjs';
+import * as support from './support.mjs';
 const { archiveView, engineStatus, genesisVote, heroVote, listArchive, pitchVote, publicView, shareView, suggest, vote } = engine;
 import { storyDir } from './store.mjs';
 import { activeJobs, getJob, recentJobs } from './jobs.mjs';
@@ -127,6 +128,7 @@ export function status() {
     db: db.dbStatus(),
     iam: seedStatus(),
     runtime,
+    support: support.supportStatus(),
     openrouter: { keyConfigured: Boolean(config.openrouterKey), textModel: engine.modelNames().text || null, imageModel: engine.modelNames().image || null },
   };
 }
@@ -164,6 +166,23 @@ function readBody(req, limit = 2048) {
     req.on('error', reject);
   });
 }
+
+// The exact bytes of a request, for a webhook whose signature is made over them.
+function readRaw(req, limit = 262_144) {
+  return new Promise((resolve, reject) => {
+    let size = 0; const chunks = [];
+    req.on('data', chunk => {
+      size += chunk.length;
+      if (size > limit) { reject(Object.assign(new Error('Body too large'), { status: 413 })); req.destroy(); return; }
+      chunks.push(chunk);
+    });
+    req.on('end', () => resolve(Buffer.concat(chunks)));
+    req.on('error', reject);
+  });
+}
+
+// The support page's numbers: this month's AI bill from the ledger, what passes brought in, who is listed.
+const supportView = async req => { const costs = engine.costSummary(); return support.view({ user: await iam.sessionOf(req).catch(() => null), billUsd: costs.monthUsd, month: costs.month }); };
 
 function serveMedia(res, story, name) {
   const file = join(storyDir(story), 'img', name);
@@ -287,6 +306,7 @@ const DESK = {
   'soundtrack/remove': 'story.direct', 'genesis/close': 'story.direct', 'pitch/count': 'story.direct', 'pitch/proceed': 'story.direct', 'pitch/reroll': 'story.direct',
   generate: 'story.generate', 'draft/rewrite': 'story.generate', repaint: 'story.generate', 'cast/sheets': 'story.generate', soundtrack: 'story.generate', 'chapter/rewrite': 'story.generate', relayout: 'story.generate',
   restart: 'story.restart', letters: 'story.letter', effect: 'story.letter',
+  'support/name': 'comment.moderate',
   'comment/remove': 'comment.moderate', 'box/status': 'suggestion.moderate', 'box/remove': 'suggestion.moderate', 'suggestion/approve': 'suggestion.moderate', 'suggestion/reject': 'suggestion.moderate',
   role: 'iam.manage', 'users/role': 'iam.manage', 'users/status': 'iam.manage',
   'users/signout': 'user.ban', 'users/ban': 'user.ban', 'users/unban': 'user.ban', 'users/content/remove': 'user.ban', 'users/delete': 'user.delete',
@@ -347,6 +367,7 @@ async function admin(req, res, pathname) {
       const found = engine.pipelineRun(query.get('id'), Number.parseInt(query.get('after') || '0', 10));
       return found ? send(res, 200, found) : send(res, 404, { error: 'Unknown run' });
     }
+    if (action === 'support') return send(res, 200, await support.list());
     if (action === 'box') return send(res, 200, await box.list({ status: new URL(req.url, 'http://localhost').searchParams.get('status') }));
     // One user, with what they wrote and how they voted.
     if (action === 'user') {
@@ -381,6 +402,7 @@ async function admin(req, res, pathname) {
       if (body.removeContent) changed.removed = await removeContentOf(user, changed.id);
       break;
     }
+    case 'support/name': await support.hideName(body.id, body.hidden); return send(res, 200, { ok: true, ...(await support.list()) });
     case 'box/status': await box.setStatus(body.id, body.status); return send(res, 200, { ok: true, ...(await box.list()) });
     case 'box/remove': { const removed = await box.remove(body.id, { sameAddress: body.sameAddress === true }); return send(res, 200, { ok: true, removed, ...(await box.list()) }); }
     case 'users/unban': changed = await iam.unbanUser(user, body.user); break;
@@ -479,6 +501,22 @@ export function createServer() {
         if (!voteBudget(address)) return send(res, 429, { error: 'Too many requests. Try again in a minute.' }, { 'retry-after': '60' });
         return send(res, 200, await box.submit(await readBody(req, 4096), { address, user: await iam.sessionOf(req) }));
       }
+      // Support: the open books, starting a supporter pass at Stripe, and Stripe telling us it was paid.
+      if (pathname === '/api/support' && req.method === 'GET') return send(res, 200, await supportView(req));
+      if (pathname === '/api/support/checkout' || pathname === '/api/support/confirm') {
+        if (req.method !== 'POST') return send(res, 405, { error: 'POST only' }, { allow: 'POST' });
+        if (sameOrigin(req)) return send(res, 403, { error: 'Cross-site request refused' });
+        const address = clientOf(req);
+        if (!voteBudget(`support:${address}`)) return send(res, 429, { error: 'Too many requests. Try again in a minute.' }, { 'retry-after': '60' });
+        const body = await readBody(req, 2048);
+        if (pathname.endsWith('/confirm')) return send(res, 200, { payment: await support.confirm(body.session), ...(await supportView(req)) });
+        return send(res, 200, await support.checkout(body, { user: await iam.sessionOf(req).catch(() => null), origin: originOf(req), address, story: engine.currentStoryKey() }));
+      }
+      if (pathname === '/api/stripe/webhook') {
+        if (req.method !== 'POST') return send(res, 405, { error: 'POST only' }, { allow: 'POST' });
+        return send(res, 200, await support.webhook(await readRaw(req), req.headers['stripe-signature']));
+      }
+      if (pathname === '/support' && (req.method === 'GET' || req.method === 'HEAD')) return serveStatic(res, '/support.html');
       if (pathname === '/api/suggest') {
         if (req.method !== 'POST') return send(res, 405, { error: 'POST only' }, { allow: 'POST' });
         const address = clientOf(req);

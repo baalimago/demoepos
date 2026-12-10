@@ -1,0 +1,62 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Keep the story going · Demoepos</title>
+<meta name="description" content="Demoepos is free to read and free to vote in. A supporter pass helps pay for writing and painting the chapters.">
+<meta name="theme-color" content="#0c1826">
+<link rel="stylesheet" href="/style.css">
+</head>
+<body>
+<header class="masthead">
+  <a class="wordmark" href="/">Demoepos</a>
+  <span class="strap">A comic you steer</span>
+</header>
+<main class="support">
+  <p class="issue">Open books</p>
+  <h1>Keep the story going</h1>
+  <p class="support-lead">Demoepos is free to read and free to vote in, and it stays that way. Each chapter is written and painted by AI models that bill by use. If you like it here and want it to keep running, a supporter pass helps pay that bill. Nobody is asked twice.</p>
+
+  <p class="support-note" id="thanks" role="status" hidden></p>
+  <p class="support-note test" id="test-mode" hidden>Test mode: no real money moves, and Stripe's test cards work.</p>
+
+  <section class="support-card" aria-labelledby="books-title">
+    <h2 id="books-title">This month</h2>
+    <dl class="books">
+      <div><dt>AI bill so far</dt><dd id="bill">&ndash;</dd></div>
+      <div><dt>Passes bought</dt><dd id="received">&ndash;</dd></div>
+    </dl>
+    <p class="support-small" id="books-note">The bill is what the models charged for writing and painting this month, straight from the cost ledger.</p>
+  </section>
+
+  <section class="support-card" aria-labelledby="pass-title">
+    <h2 id="pass-title">A supporter pass</h2>
+    <p>One purchase, no subscription. It lists your name below if you want that, and marks your account as a supporter when you are signed in. It buys no votes and changes nothing in the story.</p>
+    <p class="support-note" id="mine" hidden></p>
+    <form id="pass" class="pass" hidden>
+      <fieldset class="amounts" id="amounts"><legend>Amount</legend></fieldset>
+      <label class="tick"><input type="checkbox" id="listed"> List my name among the supporters</label>
+      <label id="name-row" hidden>Name to show <input id="name" maxlength="40" autocomplete="nickname"></label>
+      <p class="sheet-error" id="error" role="alert"></p>
+      <button class="pass-go" type="submit" id="go">Continue to Stripe</button>
+      <p class="support-small">You pay on Stripe's page; no card details reach this site. The price includes VAT. The pass starts as soon as it is paid.</p>
+    </form>
+    <p id="not-yet" hidden>Passes are not switched on yet. Until then the best help is to read, vote and tell a friend.</p>
+  </section>
+
+  <section class="support-card" id="list-card" aria-labelledby="list-title" hidden>
+    <h2 id="list-title">Supporters</h2>
+    <ul class="supporters" id="supporters"></ul>
+  </section>
+
+  <section class="support-card terms" aria-labelledby="terms-title">
+    <h2 id="terms-title">The small print</h2>
+    <p>Passes are sold by Kinagtwo, Tampere, Finland (business ID 3499019-6, VAT FI34990196). Payment is handled by Stripe. A pass is a one-time purchase of digital content that is delivered at once; by paying you ask for it to start immediately. If something went wrong, or you want your money back, write to <a href="mailto:info@kinagtwo.fi">info@kinagtwo.fi</a> and a person will sort it out. Finnish law applies; consumers keep the protections of the country they live in.</p>
+  </section>
+
+  <p class="support-back"><a href="/">Back to the story</a></p>
+</main>
+<script type="module" src="/support.js"></script>
+</body>
+</html>
