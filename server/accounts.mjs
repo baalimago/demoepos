@@ -11,6 +11,7 @@ import { readdirSync, unlinkSync } from 'node:fs';
 import { join } from 'node:path';
 import { config } from './config.mjs';
 import { readJson, writeJson } from './store.mjs';
+import { adminForEmail } from './auth.mjs';
 
 const SESSION_DAYS = 30;
 const dir = (...parts) => join(config.dataDir, 'accounts', ...parts);
@@ -29,7 +30,7 @@ const byIndex = (kind, key) => { const hit = readJson(indexFile(kind, key)); ret
 const point = (kind, key, user) => writeJson(indexFile(kind, key), { user: user.id });
 
 // What the page may know about the signed-in reader. The email goes only to its owner.
-export const publicUser = user => (user ? { id: user.id, name: user.name, role: user.role === 'admin' ? 'admin' : 'reader', email: user.email || null, via: [user.hash ? 'email' : null, ...Object.keys(user.providers || {})].filter(Boolean), favorites: user.favorites || [] } : null);
+export const publicUser = user => (user ? { id: user.id, name: user.name, role: user.role === 'admin' || adminForEmail(user.email) ? 'admin' : 'reader', email: user.email || null, via: [user.hash ? 'email' : null, ...Object.keys(user.providers || {})].filter(Boolean), favorites: user.favorites || [] } : null);
 
 function createUser({ name, email = null, emailVerified = false, hash = null, providers = {}, reader = null }) {
   // The browser's anonymous voting id becomes the account's, so earlier votes come along,
@@ -181,7 +182,9 @@ export async function finishOAuth(provider, { code, state }, reader) {
 
 // ---- roles -----------------------------------------------------------------------------------
 // Two roles for now: 'reader' and 'admin'. An admin account may use the director's desk.
-export const isAdmin = user => Boolean(user && user.role === 'admin');
+// Admin by link (auth.json names this account's email) or by role (granted at the desk).
+export const deskName = user => (user ? adminForEmail(user.email) || (user.role === 'admin' ? user.name : null) : null);
+export const isAdmin = user => Boolean(deskName(user));
 export function setRole(email, role) {
   if (role !== 'admin' && role !== 'reader') throw fail('The role is "admin" or "reader".');
   const address = emailOf(email);

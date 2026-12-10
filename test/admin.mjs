@@ -1,6 +1,7 @@
 // The director's desk against a stub OpenRouter: sign-in from bcrypt hashes, session checks,
 // manual generation with the director's own storyline, the review gate, ballot edit rules.
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -13,7 +14,7 @@ const KEY = 'correct-horse-battery';
 Object.assign(process.env, {
   VOTE_REQUESTS_PER_MINUTE: '80',
   DATA_DIR: dataDir, OPENROUTER_API_KEY: 'test-key', OPENROUTER_BASE_URL: stub.url, POLL_MINUTES: '60', POLL_STYLE: 'decision', FOUNDING_OPTIONS: 'fixed', HERO_PICKS: 'off',
-  AUTH_JSON: JSON.stringify({ users: [{ name: 'tester', hash: bcrypt.hashSync(KEY, 4) }, { name: 'broken', hash: 'not-a-hash' }] }),
+  AUTH_JSON: JSON.stringify({ users: [{ name: 'tester', hash: bcrypt.hashSync(KEY, 4), emailSha256: createHash('sha256').update('tester@example.test').digest('hex') }, { name: 'broken', hash: 'not-a-hash' }] }),
 });
 const { createServer } = await import('../server/server.mjs');
 const server = createServer().listen(0);
@@ -352,6 +353,11 @@ try {
     assert.equal((await post('/api/admin/dials', {}, jar)).status, 200);
     assert.equal((await call('/api/admin/role', { email: 'ada@example.test', role: 'reader' })).status, 200);
     assert.equal((await fetch(`${base}/api/admin/state`, { headers: { cookie: jar } })).status, 401);
+    // A desk user linked by the SHA-256 of an email: that reader account is that desk user.
+    const linked = await post('/api/account/register', { name: 'Tess', email: 'Tester@Example.test', password: 'another long password' });
+    const linkedJar = linked.headers.getSetCookie().map(item => item.split(';')[0]).join('; ');
+    assert.equal((await (await fetch(`${base}/api/admin/state`, { headers: { cookie: linkedJar } })).json()).admin, 'tester');
+    assert.equal((await (await fetch(`${base}/api/me`, { headers: { cookie: linkedJar } })).json()).user.role, 'admin');
   }
   // The director drags lettering into place: one pair per caption and line, kept with the panel.
   {

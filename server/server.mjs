@@ -260,7 +260,7 @@ async function admin(req, res, pathname) {
   }
   // Two ways in: a desk sign-in (auth.json), or a reader account that has the admin role.
   const account = accounts.userOf(req);
-  const name = sessionOf(req) || (accounts.isAdmin(account) ? account.name : null);
+  const name = sessionOf(req) || accounts.deskName(account);
   if (!name) return send(res, 401, { error: 'Sign in first.' });
   // How this request reached us, for checking which address the limits see (admin only).
   if (action === 'whoami' && req.method === 'GET') return send(res, 200, { client: clientOf(req), forwardedFor: req.headers['x-forwarded-for'] || null, realIp: req.headers['x-real-ip'] || null, socket: req.socket.remoteAddress || null, headers: Object.keys(req.headers).filter(name => /forward|real-ip|client|via|cf-|fly-|true-/.test(name)) });

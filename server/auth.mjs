@@ -25,10 +25,19 @@ export function loadUsers() {
       const raw = read();
       if (!raw) continue;
       const users = (JSON.parse(raw).users || []).filter(user => typeof user?.name === 'string' && HASH.test(user?.hash || ''));
-      if (users.length) return users.map(user => ({ name: user.name.slice(0, 40), hash: user.hash }));
+      if (users.length) return users.map(user => ({ name: user.name.slice(0, 40), hash: user.hash, emailSha256: /^[0-9a-f]{64}$/.test(user.emailSha256 || '') ? user.emailSha256 : null }));
     } catch { /* a broken source grants nothing; try the next */ }
   }
   return [];
+}
+
+// A desk user may be linked to a reader account: auth.json holds the SHA-256 of that account's
+// email (lower case), never the address itself, and a reader signed in with that email is that
+// desk user. Returns the desk user's name, or null.
+export function adminForEmail(email) {
+  if (!email) return null;
+  const digest = createHash('sha256').update(String(email).trim().toLowerCase()).digest('hex');
+  return loadUsers().find(user => user.emailSha256 === digest)?.name || null;
 }
 
 // Guessing is slowed three ways: bcrypt itself, at most 10 wrong keys per 10 minutes per client
