@@ -561,6 +561,40 @@ export function pitchVote(reader, choice, address = null) {
   castVote(STORY_ID, pitchKey(story.pitch.n), reader, choice === 'reroll' ? 1 : 0);
 }
 
+// While readers are still choosing who plays each part, the pitch must not name anyone: the
+// world-builder's first choice for a part is written as "the lead", "the companion" and so on.
+const partLabel = (slot, part) => `the ${String(slot?.candidates?.[0]?.role || '').toLowerCase().replace(/[^a-z -]/g, '').trim() || (part === 0 ? 'lead' : `hero ${part + 1}`)}`;
+export function unnamed(story) {
+  const slots = story.status === 'pitch' || story.resumeTo === 'pitch' ? story.pitch?.casting || [] : [];
+  const swaps = [];
+  const plain = slots.map(partLabel);
+  slots.forEach((slot, part) => {
+    const label = plain.filter(item => item === plain[part]).length > 1 ? `part ${part + 1}` : plain[part];
+    for (const name of new Set([story.cast?.[part]?.name, ...slot.candidates.map(candidate => candidate.name)].filter(Boolean))) {
+      swaps.push([name, label]);
+      const first = name.split(/\s+/)[0];
+      if (first.length >= 3 && first !== name) swaps.push([first, label]);
+    }
+  });
+  swaps.sort((a, b) => b[0].length - a[0].length);
+  if (!swaps.length) return value => value;
+  const one = words => {
+    let out = String(words);
+    for (const [name, label] of swaps) out = out.replace(new RegExp(`\\b${name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\b`, 'g'), label);
+    // "the lead" at the start of a sentence takes a capital.
+    return out.replace(/(^|[.!?]\s+)(the|part) (?=[a-z0-9])/g, (_, lead, word) => `${lead}${word[0].toUpperCase()}${word.slice(1)} `);
+  };
+  return value => (Array.isArray(value) ? value.map(one) : value ? one(value) : value);
+}
+// The idea and the prologue often say the same thing twice; then the prologue is left out.
+function sameThing(a, b) {
+  const words = text => new Set(String(text || '').toLowerCase().match(/[a-z]{4,}/g) || []);
+  const x = words(a), y = words(b);
+  if (!x.size || !y.size) return false;
+  let both = 0; for (const word of x) if (y.has(word)) both += 1;
+  return both / Math.min(x.size, y.size) > 0.55;
+}
+
 function pitchView(story, reader) {
   const { pitch } = story;
   const [keep, roll] = tally(STORY_ID, pitchKey(pitch.n), 2);
@@ -579,7 +613,8 @@ function pitchView(story, reader) {
       };
     }),
     // A pitch is judged on what the story is, so it shows more than the running story's page does.
-    concept: story.concept || null, world: story.world || [], backstory: story.backstory || null,
+    concept: unnamed(story)(story.concept || null), world: unnamed(story)(story.world || []), backstory: sameThing(story.concept, story.backstory) ? null : unnamed(story)(story.backstory || null),
+    unnamed: Boolean(pitch.casting?.length),
     history: (pitch.history || []).map(({ n, title, keep: k, roll: r, decision, by }) => ({ n, title, keep: k, roll: r, decision, by })),
   };
 }
@@ -1863,8 +1898,10 @@ export function publicView(reader, id = STORY_ID) {
   if (archived) return { story: { ...storyCard(story, id), status: 'archived', archivedAt: story.archivedAt || null }, archive: id, chapters, ballot: null, generating: false, time: iso() };
   const current = loadChapter(STORY_ID, story.current);
   const founding = story.status === 'genesis' || (story.status === 'paused' && story.resumeTo === 'genesis');
+  const hide = unnamed(story), picking = (story.status === 'pitch' || story.resumeTo === 'pitch') && story.pitch?.casting?.length;
+  const card = storyCard(story);
   return {
-    story: storyCard(story),
+    story: picking ? { ...card, title: hide(card.title), tagline: hide(card.tagline), objective: hide(card.objective), stakes: hide(card.stakes), concept: hide(card.concept), backstory: hide(card.backstory), cast: [] } : card,
     chapters, ballot,
     genesis: founding ? genesisView(story, reader) : null,
     pitch: story.status === 'pitch' || (story.status === 'paused' && story.resumeTo === 'pitch') ? pitchView(story, reader) : null,

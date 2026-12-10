@@ -974,6 +974,7 @@ function drawPitch(box, pitch, story) {
     const idea = el('div', 'idea');
     idea.append(el('h3', '', 'The idea'), el('p', '', pitch.concept || pitch.backstory));
     if (pitch.concept && pitch.backstory) idea.append(el('h3', '', 'Before chapter one'), el('p', '', pitch.backstory));
+    if (pitch.unnamed) idea.append(el('p', 'hint', 'The heroes have no names here yet: you pick who plays each part below.'));
     if (pitch.world?.length) { const list = el('ul'); list.append(...pitch.world.map(line => el('li', '', line))); idea.append(el('h3', '', 'The world'), list); }
     parts.push(idea);
   }
