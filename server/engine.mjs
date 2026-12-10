@@ -2471,43 +2471,54 @@ const STAGES = [
   ['look', 'Picture check', 'vision'], ['music', 'Composer', 'music'],
 ];
 export function costReport() {
-  const story = loadStory(STORY_ID);
+  const current = loadStory(STORY_ID);
+  // The ledger outlives a story, so the report covers the running story and every archived one.
+  const folders = [...(current ? [{ id: STORY_ID, story: current, current: true }] : []), ...listArchive().map(old => ({ id: old.id, story: loadStory(old.id), current: false })).filter(folder => folder.story)];
+  const byStart = new Map(folders.map(folder => [folder.story.createdAt, folder]));
   const notes = new Map();
   for (const note of readCostNotes()) notes.set(note.art, { ...(notes.get(note.art) || {}), ...note });
-  const chapters = [];
-  const keptArt = new Map(); // art id -> thumbnail
-  for (let n = 1; n <= (story?.current || 0); n += 1) {
-    const chapter = loadChapter(STORY_ID, n);
-    if (!chapter) continue;
-    for (const image of chapter.images || []) if (image?.file) keptArt.set(image.file.replace(/\.[a-z]+$/, ''), image.variants?.[0]?.file || image.file);
-    chapters.push({ n, title: chapter.script?.title || '', state: chapter.state, publishedAt: chapter.publishedAt || null, ...viewsOf(n), textModel: chapter.textModel || null });
-  }
-  const entries = readCosts(STORY_ID).filter(entry => !entry.storyStarted || !story || entry.storyStarted === story.createdAt);
+  const keptArt = new Map(); // "<story folder>:<art id>" -> thumbnail file
+  const stories = folders.map(({ id, story, current: running }) => {
+    const seen = running ? null : readJson(join(storyDir(id), 'views.json')) || {};
+    const chapters = [];
+    for (let n = 1; n <= (story.current || 0); n += 1) {
+      const chapter = loadChapter(id, n);
+      if (!chapter) continue;
+      for (const image of chapter.images || []) if (image?.file) keptArt.set(`${id}:${image.file.replace(/\.[a-z]+$/, '')}`, image.variants?.[0]?.file || image.file);
+      const views = running ? viewsOf(n) : { views: seen[n]?.views || 0, readers: Object.keys(seen[n]?.readers || {}).length };
+      chapters.push({ n, title: chapter.script?.title || '', state: chapter.state, publishedAt: chapter.publishedAt || null, ...views, textModel: chapter.textModel || null });
+    }
+    return { key: story.createdAt, id, title: story.title, current: running, startedAt: story.createdAt, archivedAt: story.archivedAt || null, chapters };
+  });
+  const entries = readCosts(STORY_ID);
+  const keyOf = entry => (byStart.has(entry.storyStarted) ? entry.storyStarted : 'other');
   // The last script written for a chapter is the one readers got; earlier ones were sent back or replaced.
   const lastWrite = new Map();
-  entries.forEach((entry, index) => { if (entry.step === 'write' && entry.ok) lastWrite.set(entry.chapter, index); });
+  entries.forEach((entry, index) => { if (entry.step === 'write' && entry.ok) lastWrite.set(`${keyOf(entry)}:${entry.chapter}`, index); });
   const jobs = {};
   const rows = entries.map((entry, index) => {
-    const row = { ...entry };
+    const row = { ...entry, storyKey: keyOf(entry) };
+    const folder = byStart.get(entry.storyStarted)?.id || STORY_ID;
     if (entry.job && !(entry.job in jobs)) { const job = getJob(entry.job); jobs[entry.job] = job ? { kind: job.kind, status: job.status, by: job.input?.by || null, rewrite: Boolean(job.input?.rewrite), startedAt: job.startedAt } : null; }
     if (entry.art) {
       const note = notes.get(entry.art);
-      const thumb = keptArt.get(entry.art) || note?.thumb || null;
-      row.thumb = thumb ? `/media/${STORY_ID}/${thumb}` : null;
+      const thumb = keptArt.get(`${folder}:${entry.art}`) || note?.thumb || null;
+      row.thumb = thumb ? `/media/${folder}/${thumb}` : null;
       row.flaws = note?.flaws || [];
       if (entry.step !== 'look' && entry.ok) {
-        row.kept = keptArt.has(entry.art);
+        row.kept = keptArt.has(`${folder}:${entry.art}`);
         if (!row.kept) row.lost = note?.kept === false ? note.why : row.flaws.length ? 'painted again after a mistake' : 'the chapter was made again, or the job stopped before this picture was saved';
       }
     } else if (entry.step === 'write' && entry.ok) {
-      row.kept = lastWrite.get(entry.chapter) === index;
+      row.kept = lastWrite.get(`${row.storyKey}:${entry.chapter}`) === index;
       if (!row.kept) row.lost = 'sent back or written again';
     }
     return row;
   });
+  if (rows.some(row => row.storyKey === 'other')) stories.push({ key: 'other', id: null, title: 'Calls outside any kept story', current: false, startedAt: null, archivedAt: null, chapters: [] });
   return {
-    story: story ? { title: story.title, createdAt: story.createdAt, current: story.current } : null,
+    story: current ? { title: current.title, createdAt: current.createdAt, current: current.current } : null,
     stages: STAGES.map(([id, label, kind]) => ({ id, label, kind })),
-    entries: rows, jobs, chapters, summary: costSummary(), modelRoles: rolesView(story), time: iso(),
+    entries: rows, jobs, stories, chapters: stories.find(story => story.current)?.chapters || [], summary: costSummary(), modelRoles: rolesView(current), time: iso(),
   };
 }

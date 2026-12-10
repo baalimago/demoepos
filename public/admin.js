@@ -21,7 +21,7 @@ let skew = 0;
 let confirmRestart = false;
 let pick = 'leading';  // the "call it now" choice
 // The Costs and Models tabs: the full ledger and OpenRouter's model list, fetched when a tab is opened.
-const C = { report: null, loading: false, error: '', open: new Set(), at: 0 };
+const C = { report: null, loading: false, error: '', open: new Set(), at: 0, story: 'all', page: {} };
 const M = { view: null, loading: false, error: '' };
 const sum = (list, pick = entry => entry.costUsd || 0) => list.reduce((total, item) => total + pick(item), 0);
 const tokens = value => (value == null ? '' : value >= 10000 ? `${Math.round(value / 1000)}k` : value >= 1000 ? `${(value / 1000).toFixed(1)}k` : String(value));
@@ -500,7 +500,6 @@ const usd = (value, digits = 2) => (value == null ? 'not reported' : `$${Number(
 function costs(story) {
   const c = S.costs;
   const budget = h('input', { type: 'number', min: 0, max: 1000, step: 0.5, value: c.budgetUsd, oninput: mark });
-  const rows = Object.entries(c.byChapter).sort(([a], [b]) => (a === 'setup' ? -1 : b === 'setup' ? 1 : Number(a) - Number(b)));
   return h('section', { class: 'card' },
     h('h2', {}, 'Costs'),
     h('p', { class: 'muted' }, `Each figure is the cost OpenRouter reported for a call, recorded when the call returned. All time: ${usd(c.byStep.text || 0)} text, ${usd(c.byStep.art || 0)} art, ${usd(c.byStep.vision || 0)} vision.`),
@@ -511,17 +510,8 @@ function costs(story) {
     ),
     c.unreportedCalls ? h('p', { class: 'alert' }, `${c.unreportedCalls} successful call${c.unreportedCalls === 1 ? '' : 's'} came back without a cost from OpenRouter, so the total is too low by that much.`) : null,
     c.beforeLedgerUsd ? h('p', { class: 'muted' }, `Includes ${usd(c.beforeLedgerUsd, 4)} from before per-call tracking started.`) : null,
-    rows.length ? h('table', { class: 'cost-table' },
-      h('thead', {}, h('tr', {}, ['Chapter', 'Calls', 'Text', 'Art', 'Vision', 'Total'].map(label => h('th', {}, label)))),
-      h('tbody', {}, rows.map(([key, row]) => h('tr', {}, h('td', {}, key === 'setup' ? 'Setup' : key), h('td', {}, String(row.calls)),
-        h('td', {}, usd(row.text, 3)), h('td', {}, usd(row.art, 3)), h('td', {}, usd(row.vision, 3)), h('td', {}, h('b', {}, usd(row.usd, 3))))))) : null,
     h('div', { class: 'budget' }, field('Monthly budget in US dollars', budget, `When ${c.month}'s spend reaches it, the story pauses before the next call.`),
       h('button', { type: 'button', onclick: () => act('dials', { budgetUsd: Number(budget.value) }, 'Budget saved.') }, 'Save budget')),
-    h('details', {}, h('summary', {}, `Last ${c.recent.length} of ${c.calls} calls${c.failedCalls ? ` (${c.failedCalls} failed)` : ''}`),
-      h('ul', { class: 'calls' }, c.recent.map(entry => h('li', {},
-        h('span', { class: `chip ${entry.ok ? 'ok' : 'bad'}` }, entry.ok ? usd(entry.costUsd, 4) : 'failed'),
-        h('span', {}, ` ${entry.step}${entry.chapter ? ` · ch ${entry.chapter}` : ''} · ${entry.model || ''}`),
-        h('small', {}, `${when(entry.at)} · ${(entry.ms / 1000).toFixed(1)} s${entry.totalTokens ? ` · ${entry.promptTokens} in, ${entry.completionTokens} out` : ''}${entry.generationId ? ` · ${entry.generationId}` : ''}${entry.error ? ` · ${entry.error}` : ''}`))))),
   );
 }
 
@@ -840,15 +830,35 @@ function callRow(entry, stages, jobs, previous) {
         entry.flaws?.length ? h('small', {}, `Mistakes found: ${entry.flaws.join(' ')}`) : null, entry.why && entry.ok ? h('small', {}, `Sent back because: ${entry.why}`) : null)),
   ];
 }
+// One page of a long list, and the buttons to move through it. `id` names the list.
+function paged(id, items, size) {
+  const pages = Math.max(1, Math.ceil(items.length / size));
+  const at = Math.min(C.page[id] || 0, pages - 1);
+  const go = to => () => { C.page[id] = to; draw(); };
+  return { items: items.slice(at * size, (at + 1) * size), nav: pages > 1 ? h('div', { class: 'pager' },
+    h('button', { type: 'button', disabled: at === 0, onclick: go(at - 1) }, 'Previous'),
+    h('span', {}, `Page ${at + 1} of ${pages}, ${items.length} rows`),
+    h('button', { type: 'button', disabled: at >= pages - 1, onclick: go(at + 1) }, 'Next')) : null };
+}
 function costPage() {
   if (!C.report && !C.loading && !C.error) loadCosts();
   if (!C.report) return [h('section', { class: 'card' }, h('h2', {}, 'Every call'), h('p', { class: C.error ? 'alert' : 'muted' }, C.error || 'Loading the ledger.'))];
-  const { entries, stages, jobs, chapters } = C.report;
+  const { stages, jobs } = C.report;
+  const stories = C.report.stories || [];
+  if (C.story !== 'all' && !stories.some(story => story.key === C.story)) C.story = 'all';
+  const shown = C.story === 'all' ? stories : stories.filter(story => story.key === C.story);
+  const several = shown.length > 1;
+  const entries = C.story === 'all' ? C.report.entries : C.report.entries.filter(entry => entry.storyKey === C.story);
+  // Chapters of every story on show, the newest first; a chapter is told apart by story and number.
+  const chapters = shown.flatMap(story => story.chapters.map(chapter => ({ ...chapter, story })));
+  const inChapter = (entry, chapter) => entry.chapter === chapter.n && entry.storyKey === chapter.story.key;
+  const picker = h('select', { id: 'cost-story', 'aria-label': 'Which story', onchange: event => { C.story = event.target.value; C.page = {}; C.open.clear(); draw(); } },
+    h('option', { value: 'all', selected: C.story === 'all' }, `All stories, ${usd(sum(C.report.entries), 2)}`),
+    stories.map(story => h('option', { value: story.key, selected: C.story === story.key }, `${story.title}${story.current ? ' (running)' : story.startedAt ? `, started ${new Date(story.startedAt).toLocaleDateString([], { dateStyle: 'medium' })}` : ''}, ${usd(sum(C.report.entries.filter(entry => entry.storyKey === story.key)), 2)}`)));
   const total = sum(entries);
   const wasted = entries.filter(unused);
   const failed = entries.filter(entry => !entry.ok);
-  const written = chapters.filter(chapter => entries.some(entry => entry.chapter === chapter.n));
-  const perChapter = written.map(chapter => ({ chapter, calls: entries.filter(entry => entry.chapter === chapter.n) }));
+  const perChapter = chapters.map(chapter => ({ chapter, calls: entries.filter(entry => inChapter(entry, chapter)) })).filter(row => row.calls.length);
   const last = perChapter.slice(-5);
   const kindOf = step => stages.find(stage => stage.id === step)?.kind || 'other';
   const stageRows = stages.map(stage => { const calls = entries.filter(entry => entry.step === stage.id); return { label: stage.label, kind: stage.kind, calls: calls.length, usd: sum(calls) }; }).filter(row => row.calls);
@@ -858,42 +868,46 @@ function costPage() {
   }).sort((a, b) => b.usd - a.usd);
   const viewsTotal = sum(chapters, chapter => chapter.views);
   const head = ['Chapter', 'Calls', 'Text', 'Pictures', 'Checks', 'Not used', 'Total', 'Views', 'Readers', 'Per view'];
-  const chapterRows = [{ chapter: null, calls: entries.filter(entry => entry.chapter == null) }, ...perChapter].filter(row => row.calls.length).map(({ chapter, calls }) => {
-    const key = chapter ? chapter.n : 'setup';
+  const setups = shown.map(story => ({ chapter: null, story, calls: entries.filter(entry => entry.chapter == null && entry.storyKey === story.key) }));
+  const listed = paged('chapters', [...perChapter.map(row => ({ ...row, story: row.chapter.story })), ...setups].filter(row => row.calls.length).sort((a, b) => String(b.calls.at(-1).at).localeCompare(String(a.calls.at(-1).at))), 10);
+  const chapterRows = listed.items.map(({ chapter, story, calls }) => {
+    const key = `${story.key}:${chapter ? chapter.n : 'setup'}`;
+    const callPage = paged(`calls:${key}`, calls, 25);
     const open = C.open.has(key);
     const cost = sum(calls), by = kind => sum(calls.filter(entry => kindOf(entry.step) === kind));
     return [
       h('tr', { class: `chapter-row${open ? ' open' : ''}`, tabIndex: 0, role: 'button', 'aria-expanded': String(open),
         onclick: () => { open ? C.open.delete(key) : C.open.add(key); draw(); }, onkeydown: event => { if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); event.target.click(); } } },
-        h('td', {}, chapter ? `${chapter.n}. ${chapter.title || 'not written yet'}` : 'Setup: world, cast, sheets, music'),
+        h('td', {}, chapter ? `${chapter.n}. ${chapter.title || 'not written yet'}` : story.key === 'other' ? 'Founding votes and pitches that were dropped' : 'Setup: world, cast, sheets, music', several ? h('small', {}, story.title) : null),
         h('td', {}, String(calls.length)), h('td', {}, usd(by('text'), 3)), h('td', {}, usd(by('art'), 3)), h('td', {}, usd(by('vision'), 3)),
         h('td', { class: sum(calls.filter(unused)) ? 'bad' : '' }, usd(sum(calls.filter(unused)), 3)), h('td', {}, h('b', {}, usd(cost, 3))),
         h('td', {}, chapter ? String(chapter.views) : ''), h('td', {}, chapter ? String(chapter.readers) : ''), h('td', {}, chapter?.views ? usd(cost / chapter.views, 3) : '')),
       open ? h('tr', { class: 'calls-row' }, h('td', { colSpan: head.length }, h('div', { class: 'people-wrap' }, h('table', { class: 'cost-table call-table' },
         h('thead', {}, h('tr', {}, ['Time', 'Stage', 'Picture', 'Model', 'Tokens', 'Took', 'Cost', 'What became of it'].map(label => h('th', {}, label)))),
-        h('tbody', {}, calls.map((entry, index) => callRow(entry, stages, jobs, calls[index - 1]))))))) : null,
+        h('tbody', {}, callPage.items.map((entry, index) => callRow(entry, stages, jobs, callPage.items[index - 1])))), callPage.nav))) : null,
     ];
   });
   const ranked = perChapter.filter(row => row.chapter.views).map(row => ({ ...row, cost: sum(row.calls) })).sort((a, b) => a.cost / a.chapter.views - b.cost / b.chapter.views);
   return [
     h('section', { class: 'card' },
       h('div', { class: 'card-head' }, h('h2', {}, 'Where the money goes'), h('button', { class: 'link', type: 'button', onclick: () => loadCosts(true) }, C.loading ? 'Loading' : 'Refresh')),
-      h('p', { class: 'muted' }, `This story, ${entries.length} calls. Every figure is what OpenRouter charged for that call.`),
+      h('div', { class: 'row' }, picker),
+      h('p', { class: 'muted' }, entries.length ? `${entries.length} calls. Every figure is what OpenRouter charged for that call.` : 'No calls have been made for this story yet. Choose another story, or all of them, above.'),
       h('div', { class: 'cost-top four' },
         h('div', {}, h('span', {}, 'A chapter costs'), h('strong', {}, last.length ? usd(sum(last.flatMap(row => row.calls)) / last.length, 2) : 'no chapter yet'), h('small', {}, last.length ? `average of the last ${last.length}` : '')),
         h('div', {}, h('span', {}, 'Paid, not used'), h('strong', {}, usd(sum(wasted), 2)), h('small', {}, total ? `${Math.round(100 * sum(wasted) / total)}% of the story's spend, ${wasted.length} calls` : '')),
         h('div', {}, h('span', {}, 'Failed calls'), h('strong', {}, String(failed.length)), h('small', {}, failed.length ? `${usd(sum(failed), 3)} charged for them` : 'none')),
         h('div', {}, h('span', {}, 'Per view'), h('strong', {}, viewsTotal ? usd(total / viewsTotal, 3) : 'no views yet'), h('small', {}, `${viewsTotal} chapter view${viewsTotal === 1 ? '' : 's'} counted`))),
       h('h3', {}, 'By stage of the pipeline'), h('div', { class: 'people-wrap' }, bars(stageRows, total)),
-      h('h3', {}, 'By model'), h('div', { class: 'people-wrap' }, bars(modelRows, total))),
+      h('h3', {}, 'By model'), (() => { const page = paged('models', modelRows, 10); return [h('div', { class: 'people-wrap' }, bars(page.items, total)), page.nav]; })()),
     h('section', { class: 'card' },
       h('h2', {}, 'Chapter by chapter'),
       h('p', { class: 'muted' }, 'Open a chapter to see every call it took, in order: the stage, the picture, the model, and whether readers ever saw the result. Views are counted from version 0.33.0 on; a reader opening a chapter again within half an hour is one view.'),
-      h('div', { class: 'people-wrap' }, h('table', { class: 'cost-table chapters-table' }, h('thead', {}, h('tr', {}, head.map(label => h('th', {}, label)))), h('tbody', {}, chapterRows)))),
+      h('div', { class: 'people-wrap' }, h('table', { class: 'cost-table chapters-table' }, h('thead', {}, h('tr', {}, head.map(label => h('th', {}, label)))), h('tbody', {}, chapterRows))), listed.nav),
     ranked.length > 1 ? h('section', { class: 'card' },
       h('h2', {}, 'Cost against readership'),
       h('p', { class: 'muted' }, 'Chapters from the cheapest per view to the dearest. Open the dearest ones above to see what made them cost more.'),
-      h('div', { class: 'people-wrap' }, bars(ranked.map(row => ({ label: `${row.chapter.n}. ${row.chapter.title}`, calls: row.chapter.views, usd: row.cost, note: `${row.chapter.views} views, ${row.chapter.readers} readers, ${usd(row.cost / row.chapter.views, 3)} a view` })), 0, ['', 'Views', 'Per view', 'Cost', '', '']))) : null,
+      (() => { const page = paged('ranked', ranked, 10); return [h('div', { class: 'people-wrap' }, bars(page.items.map(row => ({ label: `${row.chapter.n}. ${row.chapter.title}`, calls: row.chapter.views, usd: row.cost, note: `${row.chapter.views} views, ${row.chapter.readers} readers, ${usd(row.cost / row.chapter.views, 3)} a view` })), 0, ['', 'Views', 'Per view', 'Cost', '', ''])), page.nav]; })()) : null,
   ];
 }
 
@@ -905,7 +919,7 @@ function modelsCard() {
   const known = M.view?.catalogue || null;
   const quality = (M.view?.modelRoles || S.modelRoles)?.imageQuality || '';
   const entries = C.report?.entries || [];
-  const chaptersDone = new Set(entries.filter(entry => entry.chapter != null).map(entry => entry.chapter)).size;
+  const chaptersDone = new Set(entries.filter(entry => entry.chapter != null).map(entry => `${entry.storyKey}:${entry.chapter}`)).size;
   const stepsOf = { text: ['write', 'genesis', 'cast'], plan: ['plan'], judge: ['judge'], check: ['check'], vision: ['look'], image: ['paint', 'repaint', 'sheet', 'model'], music: ['music'] };
   const price = (role, id) => {
     const model = known?.[role.kind]?.find(item => item.id === id);

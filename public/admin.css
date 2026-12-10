@@ -193,3 +193,6 @@ legend { padding: 0 8px; font-size: 12px; letter-spacing: .1em; text-transform: 
 .model-row .field { margin-top: 0; } .model-row .field + .field { margin-top: 10px; }
 .model-cost { text-align: right; } .model-cost strong { display: block; font-size: 18px; font-variant-numeric: tabular-nums; } .model-cost span { display: block; font-size: 12px; }
 @media (max-width: 760px) { .model-row { grid-template-columns: minmax(0, 1fr); } .model-cost { text-align: left; } }
+.pager { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; margin: 10px 0 4px; font-size: 14px; color: var(--muted); }
+.desk .pager button:not(.link) { min-height: 36px; padding: 6px 12px; }
+.pager button:disabled { opacity: .4; pointer-events: none; }

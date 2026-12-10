@@ -161,6 +161,18 @@ try {
   assert.equal(state.models.judge, 'tiny/judge-mini');
   assert.equal((await call('/api/admin/models', { models: { judge: '', image: '' } })).body.models.image, 'google/gemini-nano-banana-3');
   await until(s => !s.jobRunning && s.story && s.chapters.some(chapter => chapter.state === 'open'), 'the new story to settle');
+  // The cost report keeps past stories: the archived one is still there, with its chapters, views and pictures.
+  const all = (await call('/api/admin/costs')).body;
+  assert.equal(all.stories.length, 2);
+  const old = all.stories.find(item => !item.current), fresh = all.stories.find(item => item.current);
+  assert.match(old.id, /^archive-\d{14}$/);
+  assert.deepEqual(old.chapters.map(chapter => [chapter.n, chapter.views, chapter.readers]), [[1, 2, 2], [2, 1, 1]]);
+  const keptOld = all.entries.find(entry => entry.storyKey === old.key && entry.step === 'paint' && entry.kept);
+  assert.ok(keptOld.thumb.startsWith(`/media/${old.id}/`));
+  assert.equal((await fetch(base + keptOld.thumb)).status, 200);
+  assert.deepEqual(all.entries.filter(entry => entry.storyKey === old.key && entry.step === 'write' && entry.chapter === 1).map(entry => entry.kept), [false, true]);
+  assert.ok(all.entries.some(entry => entry.storyKey === fresh.key));
+  assert.equal(all.entries.filter(entry => entry.storyKey === 'other').length, 0);
   console.log('ok: models');
 } finally {
   server.close();
