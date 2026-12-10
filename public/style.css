@@ -470,3 +470,14 @@ body:not(.arranging) .fx-pick { display: none; }
 body.reading main { padding-bottom: 0; }
 body.reading .shelf { margin-top: 20px; }
 body.reading .cover { padding-top: 24px; margin-top: 28px; }
+
+/* ---- a little life in every picture: a very slow, very slight drift, each panel on its own path.
+   Far below the old drift (which reached 13%): about 2% of zoom and half a percent of travel. ---- */
+@media (prefers-reduced-motion: no-preference) {
+  .frame .art img { animation: sway-a 31s ease-in-out infinite alternate; will-change: transform; }
+  .frame .art.drift-1 img { animation: sway-b 37s ease-in-out infinite alternate; }
+  .frame .art.drift-2 img { animation: sway-c 34s ease-in-out infinite alternate; }
+}
+@keyframes sway-a { from { transform: scale(1.012) translate(-0.35%, 0.2%); } to { transform: scale(1.03) translate(0.4%, -0.3%); } }
+@keyframes sway-b { from { transform: scale(1.03) translate(0.35%, 0.25%); } to { transform: scale(1.012) translate(-0.3%, -0.2%); } }
+@keyframes sway-c { from { transform: scale(1.015) translate(0, 0.4%); } to { transform: scale(1.028) translate(0.25%, -0.35%); } }

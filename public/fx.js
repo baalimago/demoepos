@@ -364,43 +364,56 @@ const KINDS = {
   },
 };
 
-// Frost: ice grows in from the frame's edges as feathered crystals, then stays and glints.
+// Frost: a faint rime of fine ice grains gathers at the frame's edges, and through it grow ferns of
+// ice: a straight stem that throws branches at sixty degrees, each of which branches again, smaller,
+// the way frost does on a window. Fine and pale; it stays once grown, with a rare glint.
 function sheet(layer) { const c = document.createElement('canvas'); c.width = Math.round(layer.w * layer.ratio); c.height = Math.round(layer.h * layer.ratio); const g = c.getContext('2d'); g.scale(layer.ratio, layer.ratio); return [c, g]; }
 KINDS.frost = {
-  count: (area, u) => clamp(area / (16000 * u * u), 10, 34),
-  init(layer) {
-    const { w, h, u } = layer, reach = Math.min(w, h);
-    [layer.ice, layer.iceG] = sheet(layer); layer.age = 0; layer.tips = [];
-    const seed = (x, y, angle) => { const corner = 1 - Math.min(Math.min(x, w - x) / w, Math.min(y, h - y) / h) * 2; layer.tips.push({ x, y, angle: angle + rnd(-0.45, 0.45), left: reach * rnd(0.025, 0.07) * (0.5 + 1.3 * corner * corner), full: 1, wait: rnd(5) }); };
-    for (let x = rnd(8) * u; x < w; x += rnd(14, 38) * u) { seed(x, 0, Math.PI / 2); seed(x, h, -Math.PI / 2); }
-    for (let y = rnd(8) * u; y < h; y += rnd(14, 38) * u) { seed(0, y, 0); seed(w, y, Math.PI); }
-    for (const tip of layer.tips) tip.full = tip.left;
+  count: (area, u) => clamp(area / (40000 * u * u), 5, 14),
+  init(layer) { [layer.ice, layer.iceG] = sheet(layer); layer.age = 0; layer.grains = 0; layer.want = clamp((layer.w + layer.h) * 0.9 / layer.u, 400, 1500);
+    const { w, h, u } = layer, reach = Math.min(w, h); layer.tips = [];
+    const seed = (x, y, angle) => { const corner = 1 - Math.min(Math.min(x, w - x) / w, Math.min(y, h - y) / h) * 2, left = reach * rnd(0.035, 0.085) * (0.45 + 1.5 * corner ** 3); layer.tips.push({ x, y, angle: angle + rnd(-0.4, 0.4), left, full: left, gap: 0, gen: 0, wait: rnd(7) }); };
+    for (let x = rnd(30) * u; x < w; x += rnd(26, 64) * u) { seed(x, 0, Math.PI / 2); seed(x + rnd(20) * u, h, -Math.PI / 2); }
+    for (let y = rnd(30) * u; y < h; y += rnd(26, 64) * u) { seed(0, y, 0); seed(w, y + rnd(20) * u, Math.PI); }
   },
-  tick(layer) { // each crystal creeps forward, wanders, and now and then forks at the angle ice does
-    const g = layer.iceG, { u } = layer; layer.age += layer.dt;
-    g.strokeStyle = 'rgb(226,240,255)'; g.lineCap = 'round';
+  tick(layer) {
+    layer.age += layer.dt;
+    const g = layer.iceG, { w, h, u } = layer, reach = Math.min(w, h), spread = Math.min(1, 0.3 + layer.age / 10);
+    g.strokeStyle = 'rgb(228,240,255)'; g.lineCap = 'round';
     for (let i = layer.tips.length - 1; i >= 0; i--) {
       const tip = layer.tips[i]; if ((tip.wait -= layer.dt) > 0) continue;
-      const step = 16 * u * layer.dt * rnd(0.4, 1.6), x = tip.x + Math.cos(tip.angle) * step, y = tip.y + Math.sin(tip.angle) * step;
-      g.globalAlpha = 0.07 + 0.3 * (tip.left / tip.full); g.lineWidth = (0.4 + 0.7 * (tip.left / tip.full)) * u;
+      const step = Math.min(tip.left, (13 - tip.gen * 3) * u * layer.dt * rnd(0.6, 1.4)), x = tip.x + Math.cos(tip.angle) * step, y = tip.y + Math.sin(tip.angle) * step;
+      g.globalAlpha = (0.2 * 0.72 ** tip.gen) * (0.35 + 0.65 * tip.left / tip.full); g.lineWidth = Math.max(0.35, 0.85 - tip.gen * 0.2) * u;
       g.beginPath(); g.moveTo(tip.x, tip.y); g.lineTo(x, y); g.stroke();
-      tip.x = x; tip.y = y; tip.left -= step; tip.angle += rnd(-0.015, 0.015); // ice grows straight
-      if (tip.left <= 0) { layer.tips.splice(i, 1); continue; }
-      // a feather: short barbs off the stem, which do not fork again
-      if (!tip.barb && Math.random() < layer.dt * 3.5 && layer.tips.length < 400) layer.tips.push({ barb: true, x, y, angle: tip.angle + (Math.random() < 0.5 ? 1 : -1) * Math.PI / 3, left: rnd(3, 9) * u, full: tip.full, wait: 0 });
+      tip.x = x; tip.y = y; tip.left -= step; tip.gap += step;
+      // at even steps along itself it throws a pair of branches, each half of what it has left to grow
+      if (tip.gap >= tip.full * 0.17 && tip.gen < 3 && tip.left * 0.5 > 2 * u && layer.tips.length < 900) {
+        tip.gap = 0;
+        for (const side of [-1, 1]) if (Math.random() < 0.8) { const left = tip.left * rnd(0.4, 0.58); layer.tips.push({ x, y, angle: tip.angle + side * Math.PI / 3, left, full: left, gap: 0, gen: tip.gen + 1, wait: rnd(0.4) }); }
+      }
+      if (tip.left <= 0.01) layer.tips.splice(i, 1);
+    }
+    if (layer.grains >= layer.want) return;
+    for (let n = Math.min(layer.want - layer.grains, Math.ceil(layer.want * layer.dt / 9) + 1); n > 0; n--, layer.grains++) {
+      // each grain sits a short, random way in from one edge; corners gather more because two edges meet there
+      const depth = -Math.log(1 - Math.random() * 0.98) * reach * 0.03 * spread, edge = Math.random() * (w + h) * 2;
+      const x = edge < w ? edge : edge < 2 * w ? edge - w : edge < 2 * w + h ? depth : w - depth;
+      const y = edge < w ? depth : edge < 2 * w ? h - depth : edge < 2 * w + h ? edge - 2 * w : edge - 2 * w - h;
+      const thin = Math.exp(-depth / (reach * 0.05));
+      stamp(g, SNOW, x + rnd(-2, 2) * u, y + rnd(-2, 2) * u, rnd(0.6, 2.4) * u, rnd(0.04, 0.16) * (0.35 + 0.65 * thin));
     }
   },
-  birth(layer, p) { const { w, h } = layer, edge = rnd(4) | 0, depth = rnd(0.02, 0.13) * Math.min(w, h); p.x = edge === 0 ? depth : edge === 1 ? w - depth : rnd(w); p.y = edge === 2 ? depth : edge === 3 ? h - depth : rnd(h); p.ph = rnd(TAU); p.fq = rnd(0.4, 1.3); p.r = rnd(1.5, 3.2) * layer.u; },
+  birth(layer, p) { const { w, h } = layer, edge = rnd(4) | 0, depth = rnd(0.01, 0.06) * Math.min(w, h); p.x = edge === 0 ? depth : edge === 1 ? w - depth : rnd(w); p.y = edge === 2 ? depth : edge === 3 ? h - depth : rnd(h); p.ph = rnd(TAU); p.fq = rnd(0.3, 0.9); p.r = rnd(1.2, 2.2) * layer.u; },
   move() {},
   paint(layer, g) {
-    const { w, h } = layer, grown = Math.min(1, 0.35 + layer.age / 9) // some rime at once, the rest creeps in, band = Math.min(w, h) * 0.13 * grown;
-    g.globalAlpha = 0.26 * grown; // a pale rime along the frame, under the crystals
+    const { w, h } = layer, grown = Math.min(1, 0.3 + layer.age / 10), band = Math.min(w, h) * 0.07;
+    g.globalAlpha = 0.1 * grown; // the palest breath of white right at the frame
     for (const [x0, y0, x1, y1, rx, ry, rw, rh] of [[0, 0, 0, band, 0, 0, w, band], [0, h, 0, h - band, 0, h - band, w, band], [0, 0, band, 0, 0, 0, band, h], [w, 0, w - band, 0, w - band, 0, band, h]]) {
       const fade = g.createLinearGradient(x0, y0, x1, y1); fade.addColorStop(0, 'rgba(214,232,250,1)'); fade.addColorStop(1, 'rgba(214,232,250,0)'); g.fillStyle = fade; g.fillRect(rx, ry, rw, rh);
     }
-    g.globalAlpha = 0.85; g.drawImage(layer.ice, 0, 0, w, h);
+    g.globalAlpha = 0.8; g.drawImage(layer.ice, 0, 0, w, h);
     g.globalCompositeOperation = 'lighter';
-    for (const p of layer.parts) stamp(g, SNOW, p.x, p.y, p.r, grown * 0.75 * Math.max(0, Math.sin(layer.t * p.fq + p.ph)) ** 6);
+    for (const p of layer.parts) stamp(g, SNOW, p.x, p.y, p.r, 0.5 * Math.max(0, Math.sin(layer.t * p.fq + p.ph)) ** 10);
   },
 };
 // Wet: beads of water gather on the picture, swell, then run down in fits and starts.
