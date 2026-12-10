@@ -129,3 +129,7 @@ Before a chapter is published, a second model call (`critique`, ledger step `che
 One short instrumental loop per story, composed by `MUSIC_MODEL` (default `google/lyria-3-clip-preview`, about $0.04 a clip) through OpenRouter's streamed audio output. The director makes it on the desk under "Soundtrack"; it is never made automatically. Readers hear it only after pressing "Sound" in the header (remembered in the browser); the page crossfades the clip into itself so the loop has no gap.
 
 Admin writes are accepted when the page's origin matches `Host`, `X-Forwarded-Host` or `PUBLIC_URL`, so sign-in works on a custom domain.
+
+## Three questions about what happens next (0.11.0)
+
+The default poll style (`POLL_STYLE`, or the desk dial "What readers vote on") is now `questions`: the narrator ends each chapter with three small questions, each with three one-sentence alternatives stating what happens. Readers answer any of them; every question's winner happens in the next chapter, and the d20 decides how kindly. Alternatives must be independent, so any of the 27 combinations can happen together. `decision` keeps the older single dilemma. The sceptical reader now reads each chapter's vote once, not twice.

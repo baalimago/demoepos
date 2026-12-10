@@ -242,6 +242,7 @@ function dispatch(kind, input, work) {
 // Tally, break ties with the story seed, roll the d20 and queue the next chapter.
 // Safe to run twice: votes are refused after closesAt, so the result is the same.
 function closePoll(story, chapter, forced = null) {
+  if (asksOf(chapter)) return closeAsks(story, chapter, forced);
   const options = chapter.script.options;
   const counts = tally(STORY_ID, chapter.n, options.length);
   const total = counts.reduce((a, b) => a + b, 0);
@@ -273,6 +274,45 @@ function closePoll(story, chapter, forced = null) {
   saveStory({ ...loadStory(STORY_ID), current: next.n });
   tallyCache.delete(chapter.n);
   return next;
+}
+
+// The same for a chapter with three questions: every question has its own winner, and all the
+// winners together are what happens next. A question nobody answered is settled by chance.
+function closeAsks(story, chapter, forced = null) {
+  const asks = chapter.script.questions;
+  const counts = asks.map((ask, index) => tally(STORY_ID, askKey(chapter.n, index), ask.options.length));
+  const totals = counts.map(row => row.reduce((a, b) => a + b, 0));
+  const total = Math.max(...totals);
+  if (total === 0 && !forced) {
+    chapter.closesAt = iso(now() + story.pollMinutes * 60_000);
+    chapter.extended = (chapter.extended || 0) + 1;
+    saveChapter(STORY_ID, chapter);
+    return null;
+  }
+  let by = total === 0 ? 'narrator' : 'readers', tieBroken = false, winners, chosen;
+  const d20 = (seeded(story, chapter.n, 'roll') % 20) + 1;
+  if (forced?.custom) {
+    by = 'director';
+    winners = asks.map(() => null);
+    chosen = { label: forced.custom.label, detail: forced.custom.detail || '', by, votes: 0, total, d20, outcome: outcomeOf(d20) };
+  } else {
+    winners = asks.map((ask, index) => {
+      const row = counts[index], best = Math.max(...row);
+      const tied = row.map((count, option) => (count === best ? option : -1)).filter(option => option >= 0);
+      let winner = tied[seeded(story, chapter.n, 'tie', index) % tied.length];
+      if (tied.length > 1 && totals[index] > 0) tieBroken = true;
+      const pick = forced?.picks?.[index];
+      if (Number.isInteger(pick) && pick >= 0 && pick < ask.options.length) { if (pick !== winner || totals[index] === 0) by = 'director'; winner = pick; }
+      return winner;
+    });
+    const picks = asks.map((ask, index) => ({ about: ask.about, label: ask.options[winners[index]].label, votes: counts[index][winners[index]], total: totals[index] }));
+    chosen = { label: picks.map(pick => pick.label).join(' '), detail: '', picks, by, votes: null, total, d20, outcome: fortuneOf(d20) };
+  }
+  saveChapter(STORY_ID, { n: chapter.n + 1, state: 'generating', attempts: 0, errors: [], createdAt: iso(), chosen });
+  saveChapter(STORY_ID, { ...chapter, state: 'closed', closedAt: iso(), result: { counts, winners, winner: null, by, tieBroken: by === 'readers' && tieBroken } });
+  saveStory({ ...loadStory(STORY_ID), current: chapter.n + 1 });
+  asks.forEach((_, index) => tallyCache.delete(askKey(chapter.n, index)));
+  return loadChapter(STORY_ID, chapter.n + 1);
 }
 
 // ---- jobs --------------------------------------------------------------------------------
@@ -954,10 +994,24 @@ function tempoFor(earlier) {
   return recent.at(-1) === 'quiet' ? 'rising' : 'free';
 }
 const TEMPO_BRIEF = {
-  quiet: 'THIS IS A QUIET CHAPTER ("tempo": "quiet"). First play out the result of the vote honestly, with its cost. After that no new threat, enemy, chase or spectacle arrives. Stay with the people in the aftermath: tending a wound, mending, eating, keeping watch, arguing, counting what is left, a confession, a small kindness or a small meanness. The dilemma is small and personal: who gets the last dry blanket, whether to tell the truth about something, what to trade away, whether to rest or press on tired. Small does not mean empty: the choice says who these people are, and it leaves a mark that a later chapter must pay off.',
-  rising: 'THIS CHAPTER BUILDS ("tempo": "rising"). Things get more complicated or a problem comes into view, but nothing explodes: no battle, no chase, no monster attack. The dilemma is a real choice of approach with a price, at human scale.',
+  quiet: 'THIS IS A QUIET CHAPTER ("tempo": "quiet"). First play out the result of the vote honestly, with its cost. After that no new threat, enemy, chase or spectacle arrives. Stay with the people in the aftermath: tending a wound, mending, eating, keeping watch, arguing, counting what is left, a confession, a small kindness or a small meanness. What readers vote on after this chapter is small and personal: who gets the last dry blanket, whether a truth gets told, what someone eats, how someone takes the bad news. Small does not mean empty: it shows who these people are, and it leaves a mark that a later chapter must pay off.',
+  rising: 'THIS CHAPTER BUILDS ("tempo": "rising"). Things get more complicated or a problem comes into view, but nothing explodes: no battle, no chase, no monster attack. What readers vote on stays at human scale.',
   free: 'TEMPO IS YOURS TO CHOOSE ("tempo": "quiet", "rising" or "peak"). Use "peak" (open danger, a confrontation, something breaks) only if the story so far has earned it and the voted action leads straight into it; otherwise "rising".',
 };
+
+// How readers steer. 'questions': three small questions about what happens next, each with three
+// one-sentence alternatives; every winner happens. 'decision': one dilemma with a few plans.
+const styleOf = story => (story.pollStyle === 'decision' || story.pollStyle === 'questions' ? story.pollStyle : config.pollStyle);
+const asksOf = chapter => (chapter?.script?.questions?.length ? chapter.script.questions : null);
+const askKey = (n, index) => `${n}-q${index + 1}`;
+const hasVotes = chapter => { const asks = asksOf(chapter); return asks ? asks.some((ask, index) => quickTally(askKey(chapter.n, index), ask.options.length).some(Boolean)) : quickTally(chapter.n, chapter.script.options.length).some(Boolean); };
+export function fortuneOf(d20) {
+  if (d20 === 1) return 'the cruellest way: these things happen in the worst way they could, and something is lost for good';
+  if (d20 <= 7) return 'unkindly: these things happen, and they cost the heroes more than they would expect';
+  if (d20 <= 14) return 'evenly: these things happen much as one would expect, with some good and some bad in them';
+  if (d20 <= 19) return 'kindly: these things happen, and the heroes come out of them a little better than they feared';
+  return 'the kindest way: these things happen in the best way they could';
+}
 
 function narratorPrompt(story, chapter) {
   const earlier = [];
@@ -971,6 +1025,7 @@ function narratorPrompt(story, chapter) {
   const left = story.totalChapters ? story.totalChapters - chapter.n : Infinity;
   const note = [story.nextNote, chapter.directorNote].filter(Boolean).join('\n');
   const tempo = last ? 'free' : tempoFor(earlier);
+  const asking = styleOf(story) === 'questions';
   const system = [
     'You are the narrator of a community-voted adventure comic. Readers vote on what the heroes do, a d20 decides how well it goes, and you write the next chapter.',
     'Write tight, concrete comic writing in plain words: short captions, dialogue that sounds spoken. One chapter is one scene in one place, in which one thing happens and one problem comes to a head. Do not cram: introduce at most one new name (person, place, creature or thing) per chapter and say in plain words what it is the moment it appears. A reader who knows only this chapter must be able to follow it. Keep it suitable for a general audience (adventure peril is fine, nothing graphic).',
@@ -990,14 +1045,24 @@ function narratorPrompt(story, chapter) {
     '  "panels": [ exactly 3 panels: { "picture": "what the painter paints: who is in it (at most 3 characters, by name; often 1 or 2 is better), exactly what each is doing with their hands and eyes, and the few things around them that matter. Plain and physical, at most 45 words. No adjectives of grandeur. No text in the picture.", "shot": { "size": "wide | full | medium | close | detail | over-shoulder", "angle": "eye | low | high | top | side | behind", "light": "where the light comes from and how strong, at most 12 words", "mood": "at most 4 words, matching what happens in this panel, e.g. tense and still / weary / playful / sudden alarm" }, "caption": "narration box, at most 22 words, or empty string", "lines": [ { "speaker": "name", "text": "at most 16 words" } ] } ],',
     last
       ? '  "tempo": "quiet | rising | peak",\n  "dilemma": "",\n  "options": [],'
-      : '  "tempo": "quiet | rising | peak",\n  "dilemma": "the one question the heroes must answer right now, as a plain question of at most 22 words that names what is at stake, e.g. The bridge guard wants a name. Who does Maren say she is?",\n  "options": [ 2 or 3 different answers to the dilemma: { "label": "what they do, imperative, plain words, at most 8 words", "detail": "one sentence: what it could win, but what it puts at risk" } ],',
+      : asking
+        ? '  "tempo": "quiet | rising | peak",\n  "questions": [ exactly 3 questions about what happens next: { "about": "2 to 4 words naming who or what this one is about, e.g. Tomas\'s hands / The river / Maren", "options": [ exactly 3 alternatives, each ONE short plain sentence of at most 14 words saying what happens, e.g. Tomas warms his hands in his armpits. ] } ],'
+  : '  "tempo": "quiet | rising | peak",\n  "dilemma": "the one question the heroes must answer right now, as a plain question of at most 22 words that names what is at stake, e.g. The bridge guard wants a name. Who does Maren say she is?",\n  "options": [ 2 or 3 different answers to the dilemma: { "label": "what they do, imperative, plain words, at most 8 words", "detail": "one sentence: what it could win, but what it puts at risk" } ],',
     '  "consequences": [ up to 3 lasting changes this chapter caused, each one plain sentence naming who or what and how it limits them from now on, e.g. \\"Tomas\'s left hand is crushed; he cannot pick locks with it.\\" Leave empty only after a clean success or a triumph. ],',
     '  "facts": [ up to 3 short new facts about the world that later chapters must respect ]',
     '}',
     'Each panel has its own picture, and a caption, lines, or both; at most 2 lines per panel, because the lines become speech bubbles inside the picture and must leave it visible. Whoever speaks in a panel must be in its picture, face visible.',
     'CINEMATOGRAPHY. You are also the director of photography; plan the three shots like a good comic artist. The three panels must use three different shot sizes and should not all share one angle. Panel 1 is landscape format and places the reader in the scene, but it does not have to be a vista: a wide or full shot of the people where they are is usually better than scenery. Panels 2 and 3 are portrait format and move in: a medium shot, a close-up of a face, a detail of hands or an object, an over-the-shoulder look at what someone sees. Match the mood to the beat. Most beats are small (talking, waiting, looking, deciding) and must be staged small, still and plain. Allow at most one dramatic picture per chapter, and only where something dramatic actually happens in that panel. Never ask for storms, crashing waves, epic vistas or heroic poses as decoration. Each picture shows one moment and one action.',
-    last ? 'This is the final chapter: bring the story to a satisfying end and leave "dilemma" and "options" empty.'
-      : [
+    last ? 'This is the final chapter: bring the story to a satisfying end and leave "dilemma", "questions" and "options" empty.'
+      : asking ? [
+        'THE VOTE. Readers do not choose a plan for the heroes. They decide what happens next, in three small separate questions, and the winner of every question will happen in the next chapter. Write the three questions after the panels:',
+        '- Each alternative is one short sentence in plain words, present tense, third person, stating a thing that happens or that someone does or feels. No reasons, no "but", no risks spelled out, no consequences explained. For example: "Tomas warms his hands in his armpits." / "Tomas lights a fire with the last oil." / "Tomas gets frostbite."',
+        '- The three questions are about three different things. Usually: one about what a hero does about the most pressing thing; one about what the world does next (the weather, the enemy, a stranger, plain luck good or bad); one about how another hero takes it (their mood, loyalty or initiative). Vary this from chapter to chapter.',
+        '- Within a question the three alternatives are really different turns, not shades of one. Include the plain common-sense one where there is one, and at least one that is bad or awkward for the heroes. Ordinary and small alternatives are welcome; they do not all have to be dramatic.',
+        '- The questions are independent: any alternative must be able to happen together with any alternative of the other two questions, in any of the 27 combinations. So no alternative may settle, repeat or contradict what another question asks.',
+        '- Every alternative follows from what this chapter shows and respects the lasting consequences; it uses only people, places and things the chapter has shown or named.',
+        '- End the chapter on an open moment: the situation is clear and unresolved. Do not make the characters list the alternatives in their lines.',
+      ].join('\n') : [
         'THE DECISION. The readers vote on the options, so the chapter exists to set that vote up. Build it backwards from the dilemma:',
         '- Panels 1 and 2 show the situation and the problem arriving. Panel 3 puts the dilemma on the page: a character says out loud, in plain words, what they must choose between or why they cannot do everything, and the chapter stops there, before anyone acts.',
         '- The dilemma is immediate and concrete (what do they do next?), never a vague "how should they proceed" and never about the journey in general. Its size matches the chapter\'s tempo: most dilemmas are small or middling, so that the rare big one lands.',
@@ -1020,7 +1085,9 @@ function narratorPrompt(story, chapter) {
     recaps.length ? `STORY SO FAR:\n${recaps.join('\n')}` : '',
     previous ? `PREVIOUS CHAPTER IN FULL:\n${JSON.stringify({ title: previous.script.title, panels: previous.script.panels.map(({ caption, lines }) => ({ caption, lines })) })}` : '',
     chapter.chosen
-      ? `THE READERS VOTED: "${chapter.chosen.label}" (${chapter.chosen.detail})\nTHE DICE: d20 = ${chapter.chosen.d20}, which means ${chapter.chosen.outcome}.\nShow this action and this exact outcome first, and make its cost visible on the page.`
+      ? chapter.chosen.picks?.length
+        ? `THE READERS DECIDED WHAT HAPPENS NEXT. All of these happen in this chapter, exactly as worded, and the chapter is about them:\n${chapter.chosen.picks.map((pick, index) => `${index + 1}. (${pick.about}) ${pick.label}`).join('\n')}\nFORTUNE: d20 = ${chapter.chosen.d20}, which means ${chapter.chosen.outcome}.\nWeave the three into one scene with cause and effect between them. If one of them is a piece of luck, that is the readers' doing and it stands; you add no luck of your own. Show what each one costs or changes.`
+        : `THE READERS VOTED: "${chapter.chosen.label}" (${chapter.chosen.detail})\nTHE DICE: d20 = ${chapter.chosen.d20}, which means ${chapter.chosen.outcome}.\nShow this action and this exact outcome first, and make its cost visible on the page.`
       : story.coldOpen
         ? `${story.backstory ? `BACKSTORY (readers have NOT seen this; let it surface over later chapters): ${story.backstory}\n\n` : ''}OPENING SITUATION: ${story.opening}\n\nThis is the first chapter and the readers chose a cold open: start in the middle of the action, no narrated history and no introductions. Let names and what the heroes are after come out in what they say and do under pressure. End on the first decision.`
         : `${story.backstory ? `BACKSTORY (readers have seen this): ${story.backstory}\n\n` : ''}OPENING SITUATION: ${story.opening}\n\nThis is the first chapter, and the reader knows nothing yet. Panel 1 establishes the world. Introduce each hero by name, show who they are to each other, and make what they are after and what it will cost unmistakable in a caption or a line. The adventure has not begun yet: nothing has been stolen, won or escaped from off the page. Show the trouble or the chance arriving, and end on the first decision, which is the heroes' first step.`,
@@ -1031,13 +1098,13 @@ function narratorPrompt(story, chapter) {
       ? `Write chapter ${chapter.n} of ${story.totalChapters}.${!last && left <= 2 ? ' The end is near: steer toward the finale.' : ''}`
       : `Write chapter ${chapter.n}. The story is open-ended: keep it moving and deepening, and do not wrap it up.`,
   ].filter(Boolean).join('\n\n');
-  return { system, user, last, tempo, note: story.nextNote || '' };
+  return { system, user, last, tempo, asking, note: story.nextNote || '' };
 }
 
 const text = (value, max) => String(value ?? '').replace(/\s+/g, ' ').trim().slice(0, max);
 
 // Returns a cleaned script or throws with a message the narrator can act on.
-export function validateScript(raw, { last = false, strict = false, known = '', tempo = 'free' } = {}) {
+export function validateScript(raw, { last = false, strict = false, known = '', tempo = 'free', asking = false } = {}) {
   const problems = [];
   const script = {
     title: text(raw?.title, 80), recap: text(raw?.recap, 500), dilemma: last ? '' : text(raw?.dilemma, 220),
@@ -1061,7 +1128,32 @@ export function validateScript(raw, { last = false, strict = false, known = '', 
     script.panels.push({ picture, shot: cleanShot(panel?.shot, script.panels.length), caption, lines });
   }
   if (strict && new Set(script.panels.map(panel => panel.shot.size)).size < script.panels.length) problems.push('the three panels must use three different shot sizes (for example wide, medium, close)');
-  if (!last) {
+  script.questions = [];
+  const asks = Array.isArray(raw?.questions) ? raw.questions.filter(item => item && typeof item === 'object') : [];
+  if (!last && (asks.length || asking)) {
+    // Three questions about what happens next; each alternative is one short sentence.
+    for (const ask of asks.slice(0, 3)) {
+      const options = (Array.isArray(ask.options) ? ask.options : []).map(option => ({ label: text(typeof option === 'string' ? option : option?.label, 140) })).filter(option => option.label).slice(0, 4);
+      const about = text(ask.about, 40);
+      if (!about) problems.push('a question has no "about"');
+      if (options.length < 2 || new Set(options.map(option => option.label.toLowerCase())).size !== options.length) problems.push(`question "${about}" needs different alternatives`);
+      script.questions.push({ about, options });
+    }
+    if (script.questions.length < (strict ? 3 : 1) || asks.length > 3) problems.push('"questions" must hold exactly 3 questions');
+    script.dilemma = '';
+    if (strict) {
+      const shown = `${script.panels.map(panel => `${panel.caption} ${panel.lines.map(line => `${line.speaker} ${line.text}`).join(' ')}`).join(' ')} ${known}`.toLowerCase();
+      for (const ask of script.questions) {
+        if (ask.options.length !== 3) problems.push(`question "${ask.about}" must have exactly 3 alternatives`);
+        for (const option of ask.options) {
+          if (option.label.split(/\s+/).length > 18 || /[.!?].+[.!?]/.test(option.label)) problems.push(`alternative "${option.label}" must be one short sentence of at most 14 words`);
+          const names = option.label.split(/\s+/).slice(1).map(word => word.replace(/[^\p{L}'-]/gu, '').replace(/'s$/, '')).filter(word => /^\p{Lu}\p{Ll}{2,}/u.test(word));
+          const unknown = [...new Set(names)].filter(name => !shown.includes(name.toLowerCase()));
+          if (unknown.length) problems.push(`alternative "${option.label}" relies on ${unknown.map(name => `"${name}"`).join(', ')}, which this chapter's captions and lines never show`);
+        }
+      }
+    }
+  } else if (!last) {
     const options = (Array.isArray(raw?.options) ? raw.options : [])
       .map(option => ({ label: text(option?.label, 90), detail: text(option?.detail, 240) }))
       .filter(option => option.label);
@@ -1091,7 +1183,16 @@ export function validateScript(raw, { last = false, strict = false, known = '', 
 // the dilemma (an obvious free way out, a price that is not real, an option nobody would take).
 // Returns the problems it found; an empty list passes. A failed check never blocks a chapter.
 async function critique(story, script) {
-  const system = [
+  const system = script.questions?.length ? [
+    'You are a sceptical, practical reader checking the vote at the end of a comic chapter before readers see it. Readers answer three small questions about what happens next; each has three one-sentence alternatives, and the winner of every question will happen in the next chapter. You did not write it and you are hard to please. Judge by common sense and by how real people and the real world behave.',
+    'Try to break it:',
+    '1. Could each alternative plausibly happen next, given what the panels show and what is still true from earlier chapters? Flag any that contradicts the chapter, or that makes no physical or human sense.',
+    '2. Within each question, are the three alternatives really different turns? Flag near-duplicates.',
+    '3. Can any alternative happen together with any alternative of the other two questions? Flag pairs that contradict each other, or one question that settles another.',
+    '4. Is each alternative one short, plain sentence that someone who read only this chapter would understand at once? Flag vague or overloaded ones.',
+    '5. Are the three questions about three different things?',
+    'Be concrete and brief. Reply with one JSON object only: { "verdict": "ok" or "redo", "problems": [ up to 4 short sentences, each naming the alternative and the common-sense reason ], "better": "" }. Say "redo" only for flaws a normal reader would notice; small quibbles are "ok".',
+  ].join('\n') : [
     'You are a sceptical, practical reader checking the decision at the end of a comic chapter before readers vote on it. You did not write it and you are hard to please. Judge it by common sense and by how real people behave, not by story convention.',
     'Try to break it:',
     '1. The free way out. Is there an ordinary, obvious thing a practical adult would do here that solves the problem at little or no cost and is not among the options (and that the chapter does not show to be impossible)? If so the dilemma is fake.',
@@ -1108,8 +1209,9 @@ async function critique(story, script) {
     story.objective ? `WHAT THE HEROES ARE AFTER: ${story.objective}` : '',
     story.marks?.length ? `STILL TRUE FROM EARLIER CHAPTERS:\n${story.marks.map(mark => `- ${mark.text}`).join('\n')}` : '',
     `THE CHAPTER, "${script.title}":\n${script.panels.map((panel, index) => `Panel ${index + 1}. Picture: ${panel.picture}${panel.caption ? `\nCaption: ${panel.caption}` : ''}${panel.lines.map(line => `\n${line.speaker}: ${line.text}`).join('')}`).join('\n')}`,
-    `THE QUESTION PUT TO READERS: ${script.dilemma}`,
-    `THE OPTIONS:\n${script.options.map((option, index) => `${index + 1}. ${option.label}: ${option.detail}`).join('\n')}`,
+    ...(script.questions?.length
+      ? [`THE THREE QUESTIONS PUT TO READERS:\n${script.questions.map((ask, index) => `${index + 1}. ${ask.about}\n${ask.options.map(option => `   - ${option.label}`).join('\n')}`).join('\n')}`]
+      : [`THE QUESTION PUT TO READERS: ${script.dilemma}`, `THE OPTIONS:\n${script.options.map((option, index) => `${index + 1}. ${option.label}: ${option.detail}`).join('\n')}`]),
   ].filter(Boolean).join('\n\n');
   try {
     const reply = await chatJson({ system, user, maxTokens: 4000, temperature: 0.2, reasoning: 'low', step: 'check' });
@@ -1122,7 +1224,7 @@ async function critique(story, script) {
 }
 
 async function writeScript(story, chapter) {
-  const { system, user, last, note, tempo } = narratorPrompt(story, chapter);
+  const { system, user, last, note, tempo, asking } = narratorPrompt(story, chapter);
   let cost = 0, complaint = '';
   const checks = [];
   const known = `${story.title} ${story.cast.map(c => c.name).join(' ')}`;
@@ -1131,12 +1233,13 @@ async function writeScript(story, chapter) {
     cost += reply.cost;
     try {
       // The last round only has to be well-formed, so a fussy check never stalls the story.
-      const script = validateScript(reply.value, { last, strict: round < 2, known, tempo });
-      if (!last && round < 2) {
+      const script = validateScript(reply.value, { last, strict: round < 2, known, tempo, asking });
+      // One sceptical read per chapter: it may send the narrator back once.
+      if (!last && !checks.length) {
         const check = await critique(story, script);
         cost += check.cost;
         checks.push({ round: round + 1, problems: check.problems });
-        if (check.problems.length) throw new Error(`a sceptical reader says the decision does not hold up: ${check.problems.join(' ')}${check.better ? ` A truer dilemma might be: ${check.better}` : ''} Rewrite the chapter's last panel, the dilemma and the options so that the choice survives common sense; change earlier panels too if the dilemma needs a different set-up`);
+        if (check.problems.length) throw new Error(`a sceptical reader says the vote does not hold up: ${check.problems.join(' ')}${check.better ? ` A truer dilemma might be: ${check.better}` : ''} Rewrite the chapter's last panel, the dilemma and the options so that the choice survives common sense; change earlier panels too if the dilemma needs a different set-up`);
       }
       return { script, cost, model: reply.model, note, checks };
     } catch (error) {
@@ -1169,12 +1272,28 @@ function admit(story, key, reader, address) {
   }
 }
 
-export function vote(reader, n, option, label, address = null) {
+export function vote(reader, n, option, label, address = null, question = undefined) {
   const story = loadStory(STORY_ID);
   const chapter = story && loadChapter(STORY_ID, story.current);
   const refuse = message => Object.assign(new Error(message), { status: 409 });
   if (typeof n !== 'number' || typeof option !== 'number') throw Object.assign(new Error('Send the chapter and option as numbers.'), { status: 400 });
   if (!chapter || chapter.n !== n || chapter.state !== 'open') throw refuse('This poll is closed.');
+  const asks = asksOf(chapter);
+  if (asks) {
+    const ask = Number.isInteger(question) ? asks[question] : null;
+    if (!ask || !Number.isInteger(option) || option < 0 || option >= ask.options.length) throw Object.assign(new Error('Unknown question or option.'), { status: 400 });
+    if (label !== undefined && label !== ask.options[option].label) throw refuse('The options changed. Have another look and vote again.');
+    if (now() >= Date.parse(chapter.closesAt)) {
+      if (asks.some((item, index) => tally(STORY_ID, askKey(n, index), item.options.length).some(count => count > 0))) throw refuse('This poll has just closed.');
+      chapter.closesAt = iso(now() + story.pollMinutes * 60_000);
+      chapter.extended = (chapter.extended || 0) + 1;
+      saveChapter(STORY_ID, chapter);
+    }
+    admit(story, n, reader, address);
+    castVote(STORY_ID, askKey(n, question), reader, option);
+    tallyCache.delete(askKey(n, question));
+    return;
+  }
   if (!Number.isInteger(option) || option < 0 || option >= chapter.script.options.length) throw Object.assign(new Error('Unknown option.'), { status: 400 });
   // The page sends the wording it showed. If the director changed that option meanwhile (or the
   // story restarted), the vote is refused rather than counted for words the reader never saw.
@@ -1300,14 +1419,25 @@ export function publicView(reader, id = STORY_ID) {
       n, title: chapter.script.title, panels: withLayout(chapter, id), artLate: Boolean(chapter.artLate),
       publishedAt: chapter.publishedAt,
       consequences: chapter.script.consequences || [],
-      chosen: chapter.chosen ? { label: chapter.chosen.label, by: chapter.chosen.by || 'readers', votes: chapter.chosen.votes, total: chapter.chosen.total, d20: chapter.chosen.d20, outcome: chapter.chosen.outcome } : null,
+      chosen: chapter.chosen ? { picks: chapter.chosen.picks?.map(pick => ({ about: pick.about, label: pick.label })) || null, label: chapter.chosen.label, by: chapter.chosen.by || 'readers', votes: chapter.chosen.votes, total: chapter.chosen.total, d20: chapter.chosen.d20, outcome: chapter.chosen.outcome } : null,
       // How this chapter's own poll went, once it is closed: every option with its count.
-      poll: chapter.result ? {
+      poll: chapter.result && asksOf(chapter) ? {
+        questions: chapter.script.questions.map((ask, index) => { const row = chapter.result.counts[index] || []; return { about: ask.about, options: ask.options.map((option, at) => ({ label: option.label, votes: row[at] || 0 })), total: row.reduce((a, b) => a + b, 0), winner: chapter.result.winners[index] }; }),
+        total: Math.max(0, ...chapter.result.counts.map(row => row.reduce((a, b) => a + b, 0))), winner: null, by: chapter.result.by, tieBroken: Boolean(chapter.result.tieBroken),
+      } : chapter.result ? {
         options: chapter.script.options.map((option, index) => ({ label: option.label, votes: chapter.result.counts[index] || 0 })),
         total: chapter.result.counts.reduce((a, b) => a + b, 0), winner: chapter.result.winner, by: chapter.result.by, tieBroken: Boolean(chapter.result.tieBroken),
       } : null,
     });
-    if (chapter.state === 'open' && !archived) {
+    if (chapter.state === 'open' && !archived && asksOf(chapter)) {
+      ballot = {
+        chapter: n, closesAt: chapter.closesAt, extended: chapter.extended || 0,
+        questions: chapter.script.questions.map((ask, index) => {
+          const row = quickTally(askKey(n, index), ask.options.length);
+          return { id: index, title: ask.about, prompt: '', options: ask.options.map((option, at) => ({ label: option.label, votes: row[at] })), total: row.reduce((a, b) => a + b, 0), myVote: reader ? readVote(STORY_ID, askKey(n, index), reader) : null };
+        }),
+      };
+    } else if (chapter.state === 'open' && !archived) {
       const counts = quickTally(n, chapter.script.options.length);
       ballot = {
         chapter: n, closesAt: chapter.closesAt, extended: chapter.extended || 0, dilemma: chapter.script.dilemma || '',
@@ -1393,11 +1523,13 @@ export function directorView() {
     const chapter = loadChapter(STORY_ID, n);
     if (!chapter) continue;
     const options = chapter.script?.options || [];
-    const counts = chapter.result?.counts || (options.length ? tally(STORY_ID, n, options.length) : []);
+    const asked = asksOf(chapter);
+    const askCounts = asked ? (chapter.result?.counts || asked.map((ask, index) => tally(STORY_ID, askKey(n, index), ask.options.length))) : null;
+    const counts = asked ? [] : chapter.result?.counts || (options.length ? tally(STORY_ID, n, options.length) : []);
     chapters.push({
       n, state: chapter.state, script: chapter.script || null, images: (chapter.script?.panels || []).map((_, index) => imageOf(chapter, index)?.src || null),
       imageBytes: (chapter.images || []).map(image => (image ? (image.variants?.length ? image.variants.map(variant => variant.bytes) : [image.bytes || null]) : [])), artLate: Boolean(chapter.artLate),
-      chosen: chapter.chosen || null, counts, total: counts.reduce((a, b) => a + b, 0), winner: chapter.result?.winner ?? null,
+      chosen: chapter.chosen || null, counts, askCounts, winners: chapter.result?.winners || null, total: asked ? Math.max(0, ...askCounts.map(row => row.reduce((a, b) => a + b, 0))) : counts.reduce((a, b) => a + b, 0), winner: chapter.result?.winner ?? null,
       closesAt: chapter.closesAt || null, extended: chapter.extended || 0, publishedAt: chapter.publishedAt || null,
       looks: (chapter.script?.panels || []).map((_, index) => { const vision = chapter.visions?.[index]; return vision ? { failed: Boolean(vision.failed), faces: (vision.subjects || []).filter(subject => subject.kind === 'face').map(subject => subject.name), anatomy: vision.anatomy || null, paints: vision.paints || null } : null; }),
       visionFailed: Boolean(chapter.images?.some(Boolean)) && (!chapter.visions || chapter.visions.some(vision => vision?.failed)),
@@ -1413,17 +1545,18 @@ export function directorView() {
       look: story.look || '', backstory: story.backstory || null, objective: story.objective || null, stakes: story.stakes || null, opposition: story.opposition || null, rules: story.rules || [], world: story.world || [], premise: story.premise || null,
       cast: story.cast || [], resumeTo: story.resumeTo || null,
       id: story.id, title: story.title, status: story.status, error: story.error || story.setupError || null, current: story.current,
-      totalChapters: story.totalChapters, pollMinutes: story.pollMinutes, review: Boolean(story.review), direction: story.direction || '',
+      totalChapters: story.totalChapters, pollMinutes: story.pollMinutes, pollStyle: styleOf(story), review: Boolean(story.review), direction: story.direction || '',
       nextNote: story.nextNote || '', facts: story.facts, spendUsd: costSummary().totalUsd, sheet: story.sheet ? media(story.sheet) : null, createdAt: story.createdAt, audio: story.audio ? { ...story.audio, src: media(story.audio) } : null, audioError: story.audioError || null, soundNote: story.soundNote || '',
     },
     chapters, costs: costSummary(25), jobRunning: leaseAlive(), models: { text: config.textModel, image: config.imageModel, vision: config.visionModel, music: config.musicModel }, time: iso(),
   };
 }
 
-export function setDials({ review, direction, nextNote, pollMinutes, budgetUsd, chapters, look }) {
+export function setDials({ review, direction, nextNote, pollMinutes, budgetUsd, chapters, look, pollStyle }) {
   const story = loadStory(STORY_ID);
   if (!story) throw bad('There is no story yet.');
   if (typeof review === 'boolean') story.review = review;
+  if (pollStyle === 'questions' || pollStyle === 'decision') story.pollStyle = pollStyle; // applies from the next chapter written
   if (typeof direction === 'string') story.direction = text(direction, 2000);
   if (typeof nextNote === 'string') story.nextNote = text(nextNote, 1000);
   if (typeof look === 'string' && text(look, 700) && text(look, 700) !== story.look && story.status !== 'genesis') {
@@ -1468,6 +1601,8 @@ export function generateNow(choice = {}) {
     const label = text(choice.custom.label, 90);
     if (!label) throw bad('Write the action the heroes take.', 400);
     forced = { custom: { label, detail: text(choice.custom.detail, 240) } };
+  } else if (Array.isArray(choice.picks) && asksOf(chapter)) {
+    forced = { picks: choice.picks.map(pick => (Number.isInteger(pick) ? pick : null)) };
   } else if (choice.option !== undefined) {
     const option = choice.option;
     if (typeof option !== 'number' || !Number.isInteger(option) || option < 0 || option >= chapter.script.options.length) throw bad('Unknown option.', 400);
@@ -1489,7 +1624,7 @@ export function saveDraft(script) {
   idle();
   const { story, chapter } = draftOf();
   const panels = Array.isArray(script?.panels) ? script.panels.map((panel, index) => ({ ...panel, shot: panel?.shot || chapter.script.panels[index]?.shot })) : script?.panels;
-  const clean = validateScript({ ...script, panels, dilemma: script?.dilemma ?? chapter.script.dilemma, tempo: script?.tempo ?? chapter.script.tempo, consequences: script?.consequences ?? chapter.script.consequences, recap: script?.recap || chapter.script.recap, facts: script?.facts ?? chapter.script.facts }, { last: isLast(story, chapter.n) });
+  const clean = validateScript({ ...script, panels, dilemma: script?.dilemma ?? chapter.script.dilemma, questions: script?.questions ?? chapter.script.questions, tempo: script?.tempo ?? chapter.script.tempo, consequences: script?.consequences ?? chapter.script.consequences, recap: script?.recap || chapter.script.recap, facts: script?.facts ?? chapter.script.facts }, { last: isLast(story, chapter.n) });
   saveChapter(STORY_ID, { ...chapter, script: clean, editedAt: iso() });
 }
 
@@ -1514,7 +1649,7 @@ export function rewriteChapter(note) {
   const story = loadStory(STORY_ID);
   const chapter = currentOf(story);
   if (!story || story.status !== 'running' || !chapter?.script || chapter.state !== 'open') throw bad('Only the newest chapter can be rewritten, while its poll is open.');
-  if (quickTally(chapter.n, chapter.script.options.length).some(Boolean)) throw bad('Readers have already voted on this chapter, so it stays as it is.');
+  if (hasVotes(chapter)) throw bad('Readers have already voted on this chapter, so it stays as it is.');
   const facts = new Set(chapter.script.facts || []);
   saveStory({ ...story, facts: story.facts.filter(fact => !facts.has(fact)), marks: (story.marks || []).filter(mark => mark.n !== chapter.n) });
   saveChapter(STORY_ID, { ...chapter, state: 'generating', script: null, images: null, visions: null, artDone: false, artLate: false, attempts: 0, errors: [], closesAt: null, publishedAt: null, directorNote: text(note, 1000) });
@@ -1602,10 +1737,22 @@ export function relayout() {
 
 // Ballot edits on the open poll. An option that already has votes keeps its wording: changing
 // what people voted for after the fact would falsify the vote.
-export function editOption(index, { label, detail }) {
+export function editOption(index, { label, detail, question }) {
   const story = loadStory(STORY_ID);
   const chapter = currentOf(story);
   if (chapter?.state !== 'open') throw bad('There is no open poll.');
+  const asks = asksOf(chapter);
+  if (asks) {
+    const ask = Number.isInteger(question) ? asks[question] : null;
+    const wording = text(label, 140);
+    if (!ask || !Number.isInteger(index) || index < 0 || index >= ask.options.length) throw bad('Unknown question or alternative.', 400);
+    if (!wording) throw bad('An alternative needs its sentence.', 400);
+    if (tally(STORY_ID, askKey(chapter.n, question), ask.options.length)[index] > 0) throw bad('That alternative already has votes, so its wording is locked.');
+    ask.options[index] = { label: wording };
+    saveChapter(STORY_ID, chapter);
+    tallyCache.delete(askKey(chapter.n, question));
+    return;
+  }
   const options = chapter.script.options;
   const clean = { label: text(label, 90), detail: text(detail, 240) };
   if (!clean.label) throw bad('An option needs a label.', 400);

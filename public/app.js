@@ -86,6 +86,7 @@ let follow = !shown;    // jump to the newest chapter when one arrives
 let clockSkew = 0;      // server time minus browser time
 let busy = false;
 
+const FORTUNE = d20 => d20 === 1 ? 'Fortune was cruel' : d20 <= 7 ? 'Fortune was unkind' : d20 <= 14 ? 'Fortune was even-handed' : d20 <= 19 ? 'Fortune was kind' : 'Fortune smiled';
 const OUTCOME = d20 => d20 === 1 ? 'Disaster' : d20 <= 7 ? 'Failure' : d20 <= 14 ? 'Success, at a cost' : d20 <= 19 ? 'Clean success' : 'Triumph';
 
 // /archive/<id> shows a story that was reset: read-only, no ballot.
@@ -214,6 +215,13 @@ function drawChapter(chapter) {
     const words = el('div', 'verdict-words');
     words.append(
       el('p', 'verdict-label', { director: "Director's call", narrator: 'No votes came in, so the narrator chose' }[chapter.chosen.by] || 'The readers chose'),
+    );
+    if (chapter.chosen.picks) {
+      words.firstChild.textContent = { director: "Director's call: what happens next", narrator: 'No votes came in, so chance decided what happens next' }[chapter.chosen.by] || 'The readers decided what happens next';
+      const picks = el('ul', 'verdict-picks');
+      for (const pick of chapter.chosen.picks) picks.append(el('li', '', pick.label));
+      words.append(picks, el('p', 'verdict-meta', `rolled ${chapter.chosen.d20} · ${FORTUNE(chapter.chosen.d20)}`));
+    } else words.append(
       el('p', 'verdict-choice', chapter.chosen.label),
       el('p', 'verdict-meta', `${chapter.chosen.by === 'readers' ? `${chapter.chosen.votes} of ${chapter.chosen.total} vote${chapter.chosen.total === 1 ? '' : 's'} · ` : ''}rolled ${chapter.chosen.d20} · ${OUTCOME(chapter.chosen.d20)}`),
     );
@@ -394,6 +402,7 @@ function remaining(closesAt) {
 const timerText = (closesAt, what = 'Poll') => { const left = remaining(closesAt); return left ? `${what} closes in ${left}` : 'Counting the votes'; };
 
 function drawBallot(box, ballot) {
+  if (ballot.questions) return drawAsks(box, ballot);
   const voted = ballot.myVote != null;
   const head = el('div', 'ballot-head');
   head.append(el('h2', '', ballot.dilemma || 'What happens next?'));
@@ -430,12 +439,32 @@ function drawBallot(box, ballot) {
   box.replaceChildren(head, list, hint);
 }
 
-async function castVote(chapter, option, label, genesis, pitch) {
+// Three small questions about what happens next. Every winner happens in the next chapter.
+function drawAsks(box, ballot) {
+  const head = el('div', 'ballot-head');
+  head.append(el('h2', '', 'What happens next?'));
+  const timer = el('p', 'timer');
+  timer.id = 'timer';
+  timer.dataset.closes = ballot.closesAt;
+  timer.textContent = timerText(ballot.closesAt);
+  head.append(timer);
+  const answered = ballot.questions.filter(question => question.myVote != null).length;
+  const cards = el('div', 'questions three');
+  cards.append(...questionCards(ballot.questions, false, false, (question, index, option) => castVote(ballot.chapter, index, option.label, null, null, question.id)));
+  const hint = el('p', 'hint', answered
+    ? `You answered ${answered} of ${ballot.questions.length}. You can change an answer until the poll closes. The winner of each question happens in the next chapter, and a d20 decides how kindly.`
+    : ballot.extended
+      ? 'No votes yet, so the poll stays open. The story moves as soon as someone votes and the timer runs out.'
+      : 'Answer any of the three. The winner of each question happens in the next chapter, and a d20 decides how kindly.');
+  box.replaceChildren(head, cards, hint);
+}
+
+async function castVote(chapter, option, label, genesis, pitch, question) {
   if (busy) return;
   busy = true;
   try {
     const response = await fetch('/api/vote', {
-      method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(pitch ? { pitch } : genesis ? { genesis, option, label } : { chapter, option, label }),
+      method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(pitch ? { pitch } : genesis ? { genesis, option, label } : question != null ? { chapter, question, option, label } : { chapter, option, label }),
     });
     if (response.ok) apply(await response.json()); else await load();
   } catch { /* the next poll shows the truth */ }
@@ -472,7 +501,7 @@ function drawGenesis(box, genesis) {
 }
 
 // One card per founding question. Closed: the winner is marked and every count shows.
-function questionCards(questions, closed, live = false) {
+function questionCards(questions, closed, live = false, cast = null) {
   return questions.map(question => {
     const card = el('section', 'question');
     const title = el('h3');
@@ -499,7 +528,7 @@ function questionCards(questions, closed, live = false) {
         bar.style.setProperty('--share', `${share}%`);
         button.append(bar, el('span', 'count', won && question.by === 'chance' ? 'chosen by chance' : won && question.by === 'default' ? 'by default' : `${share}% · ${option.votes}`));
       }
-      button.onclick = () => castVote(null, index, option.label, question.id);
+      button.onclick = () => (cast ? cast(question, index, option) : castVote(null, index, option.label, question.id));
       list.append(button);
     });
     card.append(list);
@@ -603,6 +632,27 @@ function drawResult(chapter) {
   const next = view.chapters.find(item => item.n === chapter.n + 1)?.chosen || null;
   const box = el('section', 'result');
   box.append(el('h3', '', 'How the vote went'));
+  if (poll.questions) {
+    for (const question of poll.questions) {
+      box.append(el('h4', 'tally-about', question.about));
+      const rows = el('ol', 'tally');
+      question.options.forEach((option, index) => {
+        const won = question.winner === index;
+        const row = el('li', won ? 'won' : '');
+        const share = question.total ? Math.round((option.votes / question.total) * 100) : 0;
+        const bar = el('span', 'bar');
+        bar.style.setProperty('--share', `${share}%`);
+        row.append(bar, el('span', 'label', option.label), el('span', 'count', `${won ? 'Happened · ' : ''}${option.votes} vote${option.votes === 1 ? '' : 's'}`));
+        rows.append(row);
+      });
+      box.append(rows);
+    }
+    const said = poll.by === 'director' ? (next && !next.picks ? `The director stepped in with a storyline of their own: “${next.label}”.` : 'The director made at least one of these calls.')
+      : poll.by === 'narrator' ? 'Nobody voted, so chance decided.'
+      : `${poll.total} reader${poll.total === 1 ? '' : 's'} voted.${poll.tieBroken ? ' A tie was settled by chance.' : ''}`;
+    box.append(el('p', 'result-note', `${said}${next ? ` Then the d20 came up ${next.d20}.` : ''}`));
+    return box;
+  }
   const list = el('ol', 'tally');
   poll.options.forEach((option, index) => {
     const won = poll.winner === index;

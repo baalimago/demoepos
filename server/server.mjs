@@ -253,7 +253,7 @@ export function createServer() {
         const reader = readerOf(req, res, true);
         if (body.pitch !== undefined) pitchVote(reader, body.pitch, address);
         else if (body.genesis !== undefined) genesisVote(reader, body.genesis, body.option, body.label, address);
-        else vote(reader, body.chapter, body.option, body.label, address);
+        else vote(reader, body.chapter, body.option, body.label, address, body.question);
         return send(res, 200, publicView(reader));
       }
       if (pathname === '/api/archive' && req.method === 'GET') return send(res, 200, { stories: listArchive() });

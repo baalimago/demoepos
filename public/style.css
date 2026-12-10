@@ -226,3 +226,7 @@ a.jump { display: inline-block; color: inherit; font-weight: 800; }
 .sound { margin-left: auto; padding: 6px 12px; border: 1px solid rgba(255,255,255,.35); border-radius: 999px; background: none; color: var(--paper); font: inherit; font-size: 12px; letter-spacing: .12em; text-transform: uppercase; cursor: pointer; }
 .sound[aria-pressed="true"] { background: var(--lamp); border-color: var(--lamp); color: var(--ink); }
 .sound { white-space: nowrap; align-self: center; }
+
+.questions.three { grid-template-columns: repeat(auto-fit, minmax(min(100%, 280px), 1fr)); }
+.verdict-picks { margin: 4px 0 6px; padding-left: 18px; font-weight: 700; line-height: 1.35; }
+.tally-about { margin: 14px 0 4px; font-size: 12px; letter-spacing: .16em; text-transform: uppercase; }

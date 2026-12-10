@@ -115,6 +115,15 @@ export function startStub({ fail = () => false, anatomy = () => false } = {}) {
         ],
         facts: [`Fact from chapter ${n}.`],
       };
+      // The three-question style: the narrator is asked for "questions" instead of a dilemma.
+      if (/"questions": \[ exactly 3 questions/.test(body.messages[0].content) && !last) {
+        delete script.dilemma; delete script.options;
+        script.questions = [
+          { about: 'The lantern', options: ['Mara sets the lantern down.', 'Mara throws the lantern overboard.', 'The lantern goes out by itself.'] },
+          { about: 'The water', options: ['The shape below swims away.', 'The shape below nudges the skiff.', 'A cutter comes round the bell tower.'] },
+          { about: 'Odo', options: ['Odo starts rowing without a word.', 'Odo blames Mara loudly.', 'Odo laughs at the whole thing.'] },
+        ];
+      }
       return reply(200, { id: 'gen-stub', model: body.model, choices: [{ message: { content: '```json\n' + JSON.stringify(script) + '\n```' } }], usage: { prompt_tokens: 1200, completion_tokens: 400, total_tokens: 1600, cost: 0.01 } });
     }
     if (req.url.endsWith('/images')) {

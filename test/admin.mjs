@@ -12,7 +12,7 @@ const dataDir = mkdtempSync(join(tmpdir(), 'demoepos-admin-'));
 const KEY = 'correct-horse-battery';
 Object.assign(process.env, {
   VOTE_REQUESTS_PER_MINUTE: '80',
-  DATA_DIR: dataDir, OPENROUTER_API_KEY: 'test-key', OPENROUTER_BASE_URL: stub.url, POLL_MINUTES: '60',
+  DATA_DIR: dataDir, OPENROUTER_API_KEY: 'test-key', OPENROUTER_BASE_URL: stub.url, POLL_MINUTES: '60', POLL_STYLE: 'decision',
   AUTH_JSON: JSON.stringify({ users: [{ name: 'tester', hash: bcrypt.hashSync(KEY, 4) }, { name: 'broken', hash: 'not-a-hash' }] }),
 });
 const { createServer } = await import('../server/server.mjs');
@@ -60,20 +60,20 @@ try {
 
   // Cost telemetry: every OpenRouter call is in the ledger with the cost it reported.
   // The stub charges 0.04 per image, 0.01 per chat call and 0.002 per vision call.
-  assert.equal(state.costs.totalUsd, 0.19); // sheet, write, a failed check and a rewrite, a passed check, 3 pictures, 3 looks
-  assert.equal(state.costs.monthUsd, 0.19);
+  assert.equal(state.costs.totalUsd, 0.188); // sheet, write, a failed check and a rewrite, 3 pictures, 3 looks
+  assert.equal(state.costs.monthUsd, 0.188);
   assert.equal(state.costs.budgetUsd, 35);
-  assert.equal(state.costs.calls, 11);
+  assert.equal(state.costs.calls, 10);
   assert.equal(state.costs.unreportedCalls, 0);
-  assert.deepEqual(state.costs.byChapter['1'], { usd: 0.15, calls: 10, text: 0.024, art: 0.12, vision: 0.006, other: 0 });
+  assert.deepEqual(state.costs.byChapter['1'], { usd: 0.148, calls: 9, text: 0.022, art: 0.12, vision: 0.006, other: 0 });
   assert.equal(state.costs.byChapter.setup.art, 0.04);
   // Each picture is checked right after it is painted; panels 2 and 3 run side by side.
-  for (const [step, count] of [['write', 2], ['check', 2], ['look', 3]]) assert.equal(state.costs.recent.filter(entry => entry.step === step).length, count); // the first decision failed the sceptical reader and was rewritten
+  for (const [step, count] of [['write', 2], ['check', 1], ['look', 3]]) assert.equal(state.costs.recent.filter(entry => entry.step === step).length, count); // the first decision failed the sceptical reader and was rewritten
   assert.deepEqual(state.costs.recent.slice(-3).map(entry => entry.step), ['check', 'write', 'sheet']);
   assert.equal(state.costs.recent.find(entry => entry.step === 'write').promptTokens, 1200);
   assert.equal(state.costs.recent.find(entry => entry.step === 'write').generationId, 'gen-stub');
   assert.equal(currentOf(state).images.length, 3);
-  assert.equal((await (await fetch(`${base}/api/status`)).json()).engine.spendUsd, 0.19);
+  assert.equal((await (await fetch(`${base}/api/status`)).json()).engine.spendUsd, 0.188);
 
   // Ballot edits: an option with votes is locked, one without can change, a fourth can be added.
   const voter = await fetch(`${base}/api/vote`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ chapter: 1, option: 0 }) });

@@ -264,6 +264,7 @@ function errorList(chapter) {
 }
 
 function pollCard(story, chapter) {
+  if (chapter.script.questions?.length) return asksCard(story, chapter);
   const options = chapter.script.options;
   const best = Math.max(0, ...chapter.counts);
   const rows = options.map((option, index) => {
@@ -313,6 +314,37 @@ function pollCard(story, chapter) {
   );
 }
 
+// An open poll in the three-question style: counts per alternative, and the director's picks.
+function asksCard(story, chapter) {
+  const asks = chapter.script.questions;
+  const picks = asks.map(() => null); // null: go with the readers (or chance)
+  const custom = h('div', { class: 'custom' }, field('Or your own storyline instead of all three', h('input', { id: 'c-label', maxLength: 90, placeholder: 'What happens next, in a sentence' })), field('Detail', h('input', { id: 'c-detail', maxLength: 240 })));
+  const note = h('textarea', { rows: 2, maxLength: 1000, placeholder: 'Optional note for the narrator of the next chapter.' });
+  return h('section', { class: 'card' },
+    h('div', { class: 'card-head' }, h('h2', {}, `Open poll · chapter ${chapter.n}`), h('p', { class: 'chip' }, `${chapter.total} reader${chapter.total === 1 ? '' : 's'} voted · closes ${when(chapter.closesAt)}`)),
+    asks.map((ask, at) => {
+      const counts = chapter.askCounts?.[at] || [];
+      const best = Math.max(0, ...counts);
+      const select = h('select', { 'aria-label': `Your call for: ${ask.about}`, onchange: event => { picks[at] = event.target.value === '' ? null : Number(event.target.value); } },
+        h('option', { value: '' }, 'Go with the readers'), ask.options.map((option, index) => h('option', { value: String(index) }, option.label)));
+      return h('fieldset', {}, h('legend', {}, ask.about),
+        h('ul', { class: 'looks' }, ask.options.map((option, index) => h('li', { class: best > 0 && counts[index] === best ? 'lead' : '' }, h('b', {}, `${counts[index] || 0} · `), option.label,
+          !counts[index] && h('button', { class: 'link', type: 'button', onclick: () => { const wording = window.prompt('New wording for this alternative (one short sentence):', option.label); if (wording) act('option', { question: at, index, label: wording }, 'Alternative saved.'); } }, ' edit')))),
+        select);
+    }),
+    custom, note,
+    h('button', { class: 'primary', type: 'button', onclick: () => {
+      const body = { note: note.value };
+      if ($('c-label').value.trim()) body.custom = { label: $('c-label').value, detail: $('c-detail').value };
+      else body.picks = picks;
+      act('generate', body, `Chapter ${chapter.n + 1} is being generated.`);
+    } }, `Close the poll and generate chapter ${chapter.n + 1}`),
+    h('div', { class: 'row-actions' },
+      h('button', { type: 'button', onclick: () => act('repaint', {}, 'Repainting all three panels.') }, 'Repaint this chapter\'s art'),
+      !chapter.total && h('button', { type: 'button', onclick: () => act('chapter/rewrite', {}, 'Writing and painting it again.') }, 'Rewrite this chapter (no votes yet)')),
+  );
+}
+
 function optionForm(index, option) {
   const label = h('input', { value: option.label, maxLength: 90, placeholder: 'Imperative, at most 8 words', oninput: mark });
   const detail = h('input', { value: option.detail, maxLength: 240, placeholder: 'One sentence on what it risks or could win', oninput: mark });
@@ -352,7 +384,12 @@ function draftCard(story, chapter) {
     label: h('input', { value: option.label, maxLength: 90, 'aria-label': `Option ${index + 1}`, oninput: mark }),
     detail: h('input', { value: option.detail, maxLength: 240, 'aria-label': `Option ${index + 1} detail`, oninput: mark }),
   }));
+  const asks = (script.questions || []).map((ask, at) => ({
+    about: h('input', { value: ask.about, maxLength: 40, 'aria-label': `Question ${at + 1}, about`, oninput: mark }),
+    options: ask.options.map((option, index) => h('input', { value: option.label, maxLength: 140, 'aria-label': `Question ${at + 1}, alternative ${index + 1}`, oninput: mark })),
+  }));
   const collect = () => ({
+    ...(asks.length ? { questions: asks.map(ask => ({ about: ask.about.value, options: ask.options.map(option => option.value) })) } : {}),
     title: title.value,
     panels: panels.map(panel => ({ picture: panel.picture.value, caption: panel.caption.value, lines: panel.lines.map(line => ({ speaker: line.speaker.value, text: line.text.value })).filter(line => line.text.trim()) })),
     options: options.map(option => ({ label: option.label.value, detail: option.detail.value })),
@@ -366,6 +403,7 @@ function draftCard(story, chapter) {
     chapter.artLate && h('p', { class: 'alert' }, 'The painter failed, so this is the previous chapter\'s art. Repaint before publishing if you can.'),
     field('Title', title),
     panels.map(panel => panel.node),
+    asks.length ? h('fieldset', {}, h('legend', {}, 'What readers will vote on: three questions, each winner happens'), asks.map(ask => h('div', { class: 'line opt' }, ask.about, ask.options))) : null,
     options.length ? h('fieldset', {}, h('legend', {}, 'Ballot options'), options.map(option => h('div', { class: 'line opt' }, option.label, option.detail))) : null,
     h('div', { class: 'row-actions' },
       h('button', { class: 'primary', type: 'button', onclick: async () => { if (dirty) await save(); await act('draft/publish', {}, 'Published. The poll is open.'); } }, 'Approve and publish'),
@@ -384,6 +422,7 @@ function draftCard(story, chapter) {
 function direction(story) {
   const review = h('input', { type: 'checkbox', checked: story.review, onchange: mark });
   const minutes = h('input', { type: 'number', min: 1, max: 10080, step: 1, value: story.pollMinutes, oninput: mark });
+  const style = h('select', { onchange: mark }, h('option', { value: 'questions', selected: story.pollStyle === 'questions' }, 'Three short questions about what happens next'), h('option', { value: 'decision', selected: story.pollStyle === 'decision' }, 'One decision for the heroes, with a few plans'));
   const length = h('input', { type: 'number', min: 1, max: 10000, step: 1, value: story.totalChapters || '', placeholder: 'open-ended', oninput: mark });
   const standing = h('textarea', { rows: 5, maxLength: 2000, placeholder: 'Where the story should head over the coming chapters. For example: build toward the lantern being a beacon for a drowned fleet; Odo betrays the Tidewardens by chapter 8.', oninput: mark }, story.direction);
   const next = h('textarea', { rows: 3, maxLength: 1000, placeholder: 'A one-off beat for the next chapter. For example: a storm hits mid-scene.', oninput: mark }, story.nextNote);
@@ -392,10 +431,11 @@ function direction(story) {
     h('label', { class: 'switch' }, review, h('span', {}, h('strong', {}, 'Hold each new chapter for my approval'), h('small', {}, 'You review, edit and publish the draft. Readers wait meanwhile.'))),
     field('Upcoming storyline', standing, 'The narrator follows this in every chapter from now on. Readers never see it.'),
     field('Note for the next chapter only', next, 'Cleared once that chapter is published.'),
+    field('What readers vote on', style, 'Applies from the next chapter that is written.'),
     field('Poll length in minutes', minutes, 'Applies from the next poll. 1440 is one chapter a day.'),
     field('Story length in chapters', length, 'Leave empty for an open-ended story. With a number, the narrator steers toward a finale in that chapter.'),
     h('div', { class: 'row-actions' }, h('button', { class: 'primary', type: 'button',
-      onclick: () => act('dials', { review: review.checked, direction: standing.value, nextNote: next.value, pollMinutes: Number(minutes.value), chapters: length.value.trim() ? Number(length.value) : null }, 'Direction saved.') }, 'Save direction')),
+      onclick: () => act('dials', { review: review.checked, direction: standing.value, nextNote: next.value, pollMinutes: Number(minutes.value), pollStyle: style.value, chapters: length.value.trim() ? Number(length.value) : null }, 'Direction saved.') }, 'Save direction')),
     story.facts.length ? h('details', {}, h('summary', {}, `Canon so far (${story.facts.length} facts)`), h('ul', { class: 'facts' }, story.facts.map(fact => h('li', {}, fact)))) : null,
   );
 }
@@ -481,7 +521,7 @@ function chapterList() {
     h('h2', {}, 'Chapters and votes'),
     done.map(chapter => h('details', { class: 'past' },
       h('summary', {}, h('strong', {}, `${chapter.n}. ${chapter.script.title}`),
-        h('span', { class: 'muted' }, chapter.script.options.length ? ` · ${chapter.total} vote${chapter.total === 1 ? '' : 's'}` : ' · final chapter')),
+        h('span', { class: 'muted' }, (chapter.script.options.length || chapter.script.questions?.length) ? ` · ${chapter.total} vote${chapter.total === 1 ? '' : 's'}` : ' · final chapter')),
       h('div', { class: 'past-body' },
         chapter.images[0] && h('img', { class: 'art', src: chapter.images[0], alt: '', loading: 'lazy' }),
         h('div', {},
