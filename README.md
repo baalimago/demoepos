@@ -223,3 +223,15 @@ Both apply to stories created from this version on (`genesis.fresh`, `story.hero
 
 - Founding vote: one text call writes new options for eight of the twelve questions when the vote opens (`runFounding`); the art, company, character and opening questions stay fixed because code reads them. Voting waits until the options are in. `FOUNDING_OPTIONS=fixed` turns it off.
 - Pitch: a plain-words `concept`, and for each hero three candidates (the world-builder's own and two alternatives with their own sheet and look), painted as a line-up per part. Readers pick one per part while voting on the pitch; winners become the cast when it is kept, and one call rewrites the story's own words for the new names. `HERO_PICKS=off` turns it off.
+
+## Models, per job
+
+Every job in the pipeline has its own model: narrator (also world-builder and casting), planner, judge of realism, sceptical reader, picture check, painter, composer (`server/models.mjs`). The environment variables give the defaults; the planner, judge, sceptical reader and picture check follow the narrator unless named. The director chooses per story on the desk's Models tab (`story.ai`, `POST /api/admin/models`), from OpenRouter's catalogue (`GET /models`, `GET /images/models`, cached an hour). A choice is checked against the catalogue, applies from the very next call and is carried into the next story.
+
+The painter is only sent what its model takes, read from the catalogue's `supported_parameters`: `quality`, `output_format` and `output_compression` for models that have them, `resolution` (`IMAGE_RESOLUTION`, default `1K`) for those that have that, and no more reference pictures than it accepts. A painter that takes none is not told about attached pictures. Pictures that come back as PNG are cropped and resized like JPEG ones (`server/images.mjs`). Default painter: `google/gemini-nano-banana-3`.
+
+## Costs in detail, and views
+
+Each ledger line also carries the job it ran in, its role, and for pictures the panel, the attempt, the number of references and a picture id (`art`). `cost-notes.ndjson` beside the ledger says what the picture check found and which pictures were thrown away; a discarded picture keeps its smallest copy. `GET /api/admin/costs` joins all of it: every call of the running story with what became of it (used, not used and why, failed). The desk's Costs tab shows it by stage, by model and chapter by chapter.
+
+The reader page posts `POST /api/view` once a chapter has been on screen for two seconds. A view is one reader opening one chapter; again within half an hour is the same view; desk users are not counted. Counts live in `views.json` in the story folder (salted hashes of readers only) and appear on the Costs tab as views, readers and cost per view.

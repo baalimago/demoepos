@@ -253,6 +253,18 @@ let busy = false;
 const FORTUNE = d20 => d20 === 1 ? 'Fortune was cruel' : d20 <= 7 ? 'Fortune was unkind' : d20 <= 14 ? 'Fortune was even-handed' : d20 <= 19 ? 'Fortune was kind' : 'Fortune smiled';
 const OUTCOME = d20 => d20 === 1 ? 'Disaster' : d20 <= 7 ? 'Failure' : d20 <= 14 ? 'Success, at a cost' : d20 <= 19 ? 'Clean success' : 'Triumph';
 
+// Tells the server a chapter was opened, once per chapter per visit and only if the reader
+// stays on it for two seconds, so the desk can hold cost against readership.
+const viewed = new Set();
+function countView(n) {
+  if (archive || viewed.has(n)) return;
+  setTimeout(() => {
+    if (viewed.has(n) || $('chapter').dataset.n !== String(n) || document.hidden) return;
+    viewed.add(n);
+    fetch('/api/view', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ chapter: n }), keepalive: true }).catch(() => {});
+  }, 2000);
+}
+
 // /archive/<id> shows a story that was reset: read-only, no ballot.
 const archive = /^\/archive\/(archive-\d{14})\/?$/.exec(location.pathname)?.[1] || null;
 
@@ -343,6 +355,7 @@ function render() {
   article.hidden = !chapter;
   if (chapter && article.dataset.n !== String(chapter.n)) {
     article.dataset.n = String(chapter.n);
+    countView(chapter.n);
     article.replaceChildren(...drawChapter(chapter));
     article.querySelectorAll('.panel').forEach(letter);
     startReveal();

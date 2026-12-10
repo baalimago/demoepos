@@ -89,6 +89,19 @@ export function appendCost(entry) {
   mkdirSync(config.dataDir, { recursive: true });
   appendFileSync(ledgerFile(), JSON.stringify(entry) + '\n');
 }
+// Notes beside the ledger: what became of a painted picture (kept, discarded and why). They
+// cost nothing and are kept apart, so the ledger stays one line per paid call.
+const notesFile = () => join(config.dataDir, 'cost-notes.ndjson');
+export function appendCostNote(entry) {
+  try { mkdirSync(config.dataDir, { recursive: true }); appendFileSync(notesFile(), JSON.stringify(entry) + '\n'); } catch {}
+}
+export function readCostNotes() {
+  const notes = [];
+  let raw = '';
+  try { raw = readFileSync(notesFile(), 'utf8'); } catch {}
+  for (const line of raw.split('\n')) { if (line) { try { notes.push(JSON.parse(line)); } catch {} } }
+  return notes;
+}
 export function readCosts(id) {
   let raw = '';
   // The first live story kept its ledger inside the story folder; read that too while it exists.

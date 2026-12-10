@@ -1,8 +1,70 @@
 // Crops a painted picture to its panel's shape and makes smaller copies of it, so a phone is
 // not sent a desktop-sized file. Pure JavaScript (vendored jpeg-js): the deploy has no native
-// image library. Works on JPEG only; anything else is served as it came.
+// image library. Reads JPEG and PNG (image models without a format choice answer in PNG);
+// anything else is served as it came.
 import decode from './vendor/jpeg-decoder.cjs';
 import encode from './vendor/jpeg-encoder.cjs';
+
+// zlib is only needed for PNG; without it PNG pictures are served as they came.
+let inflate = null;
+try { ({ inflateSync: inflate } = await import('node:zlib')); } catch {}
+
+// A PNG as { width, height, data: RGBA bytes }, or null. 8 or 16 bits a channel, grey, RGB or
+// palette, with or without alpha; interlaced files are not read. Transparency is flattened
+// onto white by the JPEG encoder ignoring alpha, which is fine for painted panels.
+export function decodePng(bytes) {
+  if (!inflate || bytes.length < 33 || bytes.readUInt32BE(0) !== 0x89504e47 || bytes.readUInt32BE(4) !== 0x0d0a1a0a) return null;
+  let width = 0, height = 0, depth = 0, type = 0, palette = null;
+  const parts = [];
+  for (let at = 8; at + 12 <= bytes.length;) {
+    const size = bytes.readUInt32BE(at), name = bytes.toString('latin1', at + 4, at + 8), body = bytes.subarray(at + 8, at + 8 + size);
+    if (name === 'IHDR') {
+      width = body.readUInt32BE(0); height = body.readUInt32BE(4); depth = body[8]; type = body[9];
+      if (body[12] !== 0 || (depth !== 8 && depth !== 16) || ![0, 2, 3, 4, 6].includes(type) || (type === 3 && depth !== 8)) return null;
+      if (!width || !height || width * height > 30_000_000) return null;
+    } else if (name === 'PLTE') palette = body;
+    else if (name === 'IDAT') parts.push(body);
+    else if (name === 'IEND') break;
+    at += 12 + size;
+  }
+  if (!width || !parts.length || (type === 3 && !palette)) return null;
+  const channels = { 0: 1, 2: 3, 3: 1, 4: 2, 6: 4 }[type], step = depth / 8, bpp = channels * step, stride = width * bpp;
+  let raw;
+  try { raw = inflate(Buffer.concat(parts)); } catch { return null; }
+  if (raw.length < (stride + 1) * height) return null;
+  const data = new Uint8Array(width * height * 4);
+  let prev = new Uint8Array(stride), line = new Uint8Array(stride);
+  for (let y = 0; y < height; y += 1) {
+    const start = y * (stride + 1), filter = raw[start];
+    for (let x = 0; x < stride; x += 1) {
+      const value = raw[start + 1 + x], a = x >= bpp ? line[x - bpp] : 0, b = prev[x], c = x >= bpp ? prev[x - bpp] : 0;
+      let add = 0;
+      if (filter === 1) add = a;
+      else if (filter === 2) add = b;
+      else if (filter === 3) add = (a + b) >> 1;
+      else if (filter === 4) { const p = a + b - c, pa = Math.abs(p - a), pb = Math.abs(p - b), pc = Math.abs(p - c); add = pa <= pb && pa <= pc ? a : pb <= pc ? b : c; }
+      line[x] = (value + add) & 255;
+    }
+    for (let x = 0, o = y * width * 4; x < width; x += 1, o += 4) {
+      const i = x * bpp;
+      if (type === 3) { const k = line[i] * 3; data[o] = palette[k]; data[o + 1] = palette[k + 1]; data[o + 2] = palette[k + 2]; }
+      else if (type === 0 || type === 4) { data[o] = data[o + 1] = data[o + 2] = line[i]; }
+      else { data[o] = line[i]; data[o + 1] = line[i + step]; data[o + 2] = line[i + 2 * step]; }
+      data[o + 3] = 255;
+    }
+    [prev, line] = [line, prev];
+  }
+  return { width, height, data };
+}
+
+// Pixels of a JPEG or a PNG, or null for anything else.
+function pixelsOf(bytes) {
+  try {
+    if (bytes[0] === 0xff && bytes[1] === 0xd8) return decode(bytes, { useTArray: true, maxMemoryUsageInMB: 384, maxResolutionInMP: 30 });
+    if (bytes[0] === 0x89 && bytes[1] === 0x50) return decodePng(Buffer.isBuffer(bytes) ? bytes : Buffer.from(bytes));
+  } catch {}
+  return null;
+}
 
 // Widths we serve. A panel is at most about 950 CSS pixels wide (the wide one) or 470 (the
 // tall ones), so 1600 covers a 2x screen on the widest and 480 a phone at 1x.
@@ -35,11 +97,10 @@ function resample(src, srcW, cropX, cropY, cropW, cropH, outW, outH) {
   return out;
 }
 
-// One copy at an exact size (centre-cropped), for link previews. Null when it is not a JPEG.
+// One copy at an exact size (centre-cropped), for link previews. Null when it is not a JPEG or PNG.
 export function makeCopy(bytes, w, h, quality = 85) {
-  if (!(bytes[0] === 0xff && bytes[1] === 0xd8)) return null;
-  let image;
-  try { image = decode(bytes, { useTArray: true, maxMemoryUsageInMB: 384, maxResolutionInMP: 30 }); } catch { return null; }
+  const image = pixelsOf(bytes);
+  if (!image) return null;
   const { width, height, data } = image;
   let cropW = width, cropH = Math.round(width * h / w);
   if (cropH > height) { cropH = height; cropW = Math.round(height * w / h); }
@@ -49,11 +110,10 @@ export function makeCopy(bytes, w, h, quality = 85) {
 }
 
 // aspect is width / height of the panel. Returns [{ bytes, w, h }] from small to large, or
-// null when the picture is not a JPEG we can read (the caller then serves the original).
+// null when the picture is not a JPEG or PNG we can read (the caller then serves the original).
 export function makeVariants(bytes, aspect, quality = 88) {
-  if (!(bytes[0] === 0xff && bytes[1] === 0xd8)) return null;
-  let image;
-  try { image = decode(bytes, { useTArray: true, maxMemoryUsageInMB: 384, maxResolutionInMP: 30 }); } catch { return null; }
+  const image = pixelsOf(bytes);
+  if (!image) return null;
   const { width, height, data } = image;
   // Centre-crop to the panel's shape, so the browser never downloads pixels it would cut off.
   let cropW = width, cropH = Math.round(width / aspect);

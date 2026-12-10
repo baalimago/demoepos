@@ -11,11 +11,12 @@ import { join } from 'node:path';
 import { config } from './config.mjs';
 import { seed } from './seed.mjs';
 import { QUESTIONS, builderPrompt, validateBible, cleanSheet, sheetLine, SHEET_SHAPE, SHEET_RULES, foundingPrompt, freshQuestions, castingPrompt, cleanCasting, recastPrompt } from './genesis.mjs';
-import { startJob } from './jobs.mjs';
+import { startJob, getJob } from './jobs.mjs';
 import { chatJson, paint, setMeter, compose } from './openrouter.mjs';
 import { makeCopy, makeVariants } from './images.mjs';
+import { ROLES, QUALITIES, modelOf, setChooser, catalogue, checkChoices, painterAbilities } from './models.mjs';
 import {
-  admitVoter, appendCost, castVote, claim, loadChapter, readCosts, loadStory, readJson, readVote, saveChapter, saveStory, storyDir, tally, writeBytes, writeJson, clearVotes,
+  admitVoter, appendCost, appendCostNote, readCostNotes, castVote, claim, loadChapter, readCosts, loadStory, readJson, readVote, saveChapter, saveStory, storyDir, tally, writeBytes, writeJson, clearVotes,
 } from './store.mjs';
 
 const STORY_ID = seed.id;
@@ -74,6 +75,7 @@ function createStory(mode = 'seed', carry = {}) {
     // Director's dials (admin view): hold each chapter for approval, standing direction, a note for the next chapter only.
     review: Boolean(carry.review), direction: '', nextNote: '', monthlyBudgetUsd: carry.monthlyBudgetUsd ?? DEFAULT_BUDGET,
     pollMinutes: carry.pollMinutes || config.pollMinutes, totalChapters: null,
+    ...(carry.ai ? { ai: carry.ai } : {}), // the director's model choices outlive a restart
   };
   const base = { id: STORY_ID, seed: randomBytes(16).toString('hex'), current: 0, sheet: null, setupAttempts: 0, facts: [], spend: 0, error: null, createdAt: iso() };
   const story = mode === 'genesis'
@@ -140,8 +142,11 @@ function endProgress() {
 // of which chapter the next call belongs to; calls that run side by side (painting and
 // checking two panels at once) name their own step.
 let doing = { chapter: null, step: 'unknown' };
+let jobNow = null; // the background job the next call belongs to, so the cost page can tell runs apart
 const mark = (chapter, step) => { doing = { chapter, step }; };
-setMeter(entry => appendCost({ at: iso(), story: STORY_ID, storyStarted: loadStory(STORY_ID)?.createdAt || null, chapter: doing.chapter, ...entry, step: entry.step || doing.step }));
+setMeter(entry => appendCost({ at: iso(), story: STORY_ID, storyStarted: loadStory(STORY_ID)?.createdAt || null, chapter: doing.chapter, job: jobNow, ...entry, step: entry.step || doing.step }));
+// Which model does which job: the running story's own choices (story.ai), set on the desk.
+setChooser(() => loadStory(STORY_ID)?.ai);
 
 export function costSummary(recent = 0) {
   const story = loadStory(STORY_ID);
@@ -227,7 +232,8 @@ export function advance() {
 function dispatch(kind, input, work) {
   const owner = takeLease();
   if (!owner) return null; // another instance took it a moment ago
-  return startJob(kind, input, async ({ log }) => {
+  return startJob(kind, input, async ({ id, log }) => {
+    jobNow = id;
     const timer = setInterval(() => { try { const lease = readLease(); if (lease?.owner === owner) holdLease(owner, lease.epoch); } catch {} }, 10_000);
     try {
       return await work({ owner, log });
@@ -238,6 +244,7 @@ function dispatch(kind, input, work) {
       clearInterval(timer);
       endProgress();
       dropLease(owner);
+      if (jobNow === id) jobNow = null;
     }
   });
 }
@@ -906,8 +913,9 @@ const artReference = image => {
 };
 // Saves the painter's original (kept as the reference for later panels) and, when it is a JPEG,
 // copies cropped to the panel's shape at the widths the page shows. Returns the image record.
+const artId = (n, index) => `c${String(n).padStart(4, '0')}-p${index + 1}-${randomBytes(3).toString('hex')}`;
 function saveArt(n, index, art, wide = index === 0) {
-  const base = `c${String(n).padStart(4, '0')}-p${index + 1}-${randomBytes(3).toString('hex')}`;
+  const base = art.id || artId(n, index);
   const dir = join(storyDir(STORY_ID), 'img');
   const file = `${base}.${art.ext}`;
   writeBytes(join(dir, file), art.bytes);
@@ -919,7 +927,7 @@ function saveArt(n, index, art, wide = index === 0) {
       return { file: name, w: variant.w, h: variant.h, bytes: variant.bytes.length };
     });
   } catch (error) { console.error('resizing failed, serving the original', error); }
-  return { file, bytes: art.bytes.length, variants };
+  return { file, bytes: art.bytes.length, variants, model: art.model || null, costUsd: art.cost ?? null };
 }
 
 // After the director changed the art style there is no model sheet in that style yet: paint one
@@ -944,8 +952,9 @@ async function ensureSheet(owner, log) {
 
 // How often a panel may be painted again because the check found broken anatomy.
 const MAX_REPAINTS = 2;
+// A discarded picture keeps its smallest copy, so the cost page can show what was paid for and thrown away.
 const dropArt = image => {
-  for (const file of [image.file, ...(image.variants || []).map(variant => variant.file)]) {
+  for (const file of [image.file, ...(image.variants || []).slice(1).map(variant => variant.file)]) {
     try { rmSync(join(storyDir(STORY_ID), 'img', file), { force: true }); } catch {}
   }
 };
@@ -957,14 +966,18 @@ async function paintChecked(story, chapter, index, first, fail, log, step = 'pai
   let best = null, complaint = [], paints = 0;
   for (let round = 0; round <= MAX_REPAINTS; round += 1) {
     panelStage(index, round ? 'repainting' : 'painting');
-    const art = await paintOne(story, chapter, index, first, fail, complaint, round ? 'repaint' : step);
+    const art = await paintOne(story, chapter, index, first, fail, complaint, round ? 'repaint' : step, round);
     if (!art) break;
     panelStage(index, 'checking');
     paints += 1;
     const image = saveArt(chapter.n, index, art, shapesOf(chapter.script)[index] === 'wide');
-    const vision = await look(story, { ...chapter, images: chapter.script.panels.map((_, i) => (i === index ? image : null)) }, index, log);
+    const vision = await look(story, { ...chapter, images: chapter.script.panels.map((_, i) => (i === index ? image : null)) }, index, log, art.id);
     const flaws = vision.failed ? 0 : vision.anatomy.length;
-    if (!best || flaws < best.flaws) { if (best) dropArt(best.image); best = { image, vision, flaws }; } else dropArt(image);
+    const thumb = image.variants?.[0]?.file || null;
+    const discard = (id, why) => appendCostNote({ at: iso(), story: STORY_ID, chapter: chapter.n, panel: index + 1, art: id, kept: false, why });
+    if (flaws) appendCostNote({ at: iso(), story: STORY_ID, chapter: chapter.n, panel: index + 1, art: art.id, thumb, flaws: vision.anatomy.slice(0, 6) });
+    else if (thumb) appendCostNote({ at: iso(), story: STORY_ID, chapter: chapter.n, panel: index + 1, art: art.id, thumb });
+    if (!best || flaws < best.flaws) { if (best) { dropArt(best.image); discard(best.id, 'a later attempt had fewer mistakes'); } best = { image, vision, flaws, id: art.id }; } else { dropArt(image); discard(art.id, 'an earlier attempt had fewer mistakes'); }
     if (!flaws) break;
     log({ step: 'anatomy', panel: index + 1, round: round + 1, problems: vision.anatomy });
     complaint = vision.anatomy;
@@ -1010,27 +1023,32 @@ async function modelFor(story, extra, log = () => {}) {
 }
 
 // One panel's picture: with references first, then a plainer prompt without them. Null if both fail.
-async function paintOne(story, chapter, index, first, fail, complaint = [], step = 'paint') {
+async function paintOne(story, chapter, index, first, fail, complaint = [], step = 'paint', round = 0) {
   const wide = shapesOf(chapter.script)[index] === 'wide';
-  const sheet = sheetReference(story);
+  // A painter that takes no reference images is not sent any, and is not told about them.
+  const can = await painterAbilities();
+  const room = can ? can.references : 16;
+  const sheet = room > 0 ? sheetReference(story) : [];
   const panel = chapter.script.panels[index];
   const picture = panel.picture;
   const shot = cleanShot(panel.shot, index);
   // A close-up or a detail has next to no background to keep consistent, and the image model
   // tends to copy a reference's composition, so those are painted from the cast sheet alone.
-  const scene = index > 0 && first && shot.size !== 'close' && shot.size !== 'detail' ? artReference(first) : [];
+  const scene = room > sheet.length && index > 0 && first && shot.size !== 'close' && shot.size !== 'detail' ? artReference(first) : [];
   const lettered = Boolean(panel.caption || panel.lines?.length);
   const extras = [...Object.entries(story.extras || {}).map(([name, look]) => ({ name, look })), ...(chapter.script.extras || [])];
   // Whoever has been met before, or is marked as coming back, is painted from their own model sheet.
   const lastWord = name => modelKey(name).split(/\s+/).at(-1);
-  const returning = [...new Map((chapter.script.extras || []).concat(extras).filter(extra => picture.toLowerCase().includes(lastWord(extra.name)) && (extra.returns || story.extras?.[extra.name] || loadStory(STORY_ID)?.models?.[modelKey(extra.name)])).map(extra => [modelKey(extra.name), extra])).values()].slice(0, 2);
+  const returning = [...new Map((chapter.script.extras || []).concat(extras).filter(extra => picture.toLowerCase().includes(lastWord(extra.name)) && (extra.returns || story.extras?.[extra.name] || loadStory(STORY_ID)?.models?.[modelKey(extra.name)])).map(extra => [modelKey(extra.name), extra])).values()].slice(0, Math.max(0, Math.min(2, room - sheet.length - scene.length)));
   const models = (await Promise.all(returning.map(extra => modelFor(story, extra)))).filter(Boolean);
+  const id = artId(chapter.n, index);
+  const tag = { panel: index + 1, art: id, round: round + 1, ...(complaint.length ? { why: complaint.join(' ').slice(0, 300) } : {}) };
   const tries = [
-    () => paint({ step, prompt: panelPrompt(story, picture, { wide, sheet: sheet.length > 0, scene: scene.length > 0, complaint, shot, lettered, extras, models: models.map((model, i) => ({ name: model.name, at: sheet.length + scene.length + i + 1 })) }), references: [...sheet, ...scene, ...models.map(model => model.ref)], aspectRatio: wide ? '16:9' : '4:5' }),
-    () => paint({ step, prompt: panelPrompt(story, picture, { wide, simple: true, complaint, shot, lettered, extras }), aspectRatio: wide ? '16:9' : '4:5' }),
+    () => paint({ step, tag: { ...tag, refs: sheet.length + scene.length + models.length }, prompt: panelPrompt(story, picture, { wide, sheet: sheet.length > 0, scene: scene.length > 0, complaint, shot, lettered, extras, models: models.map((model, i) => ({ name: model.name, at: sheet.length + scene.length + i + 1 })) }), references: [...sheet, ...scene, ...models.map(model => model.ref)], aspectRatio: wide ? '16:9' : '4:5' }),
+    () => paint({ step, tag: { ...tag, refs: 0, plain: true }, prompt: panelPrompt(story, picture, { wide, simple: true, complaint, shot, lettered, extras }), aspectRatio: wide ? '16:9' : '4:5' }),
   ];
   for (const attempt of tries) {
-    try { return await attempt(); } catch (error) { fail('paint', error); }
+    try { return { ...(await attempt()), id }; } catch (error) { fail('paint', error); }
   }
   return null;
 }
@@ -1042,12 +1060,12 @@ const lookAll = (story, chapter, log) => Promise.all(chapter.script.panels.map((
 // One vision call per picture, for two things: where the faces and subjects are (so the page
 // can put bubbles and captions beside them and aim each tail at its speaker), and whether the
 // painter got the bodies right (so a three-armed hero is painted again).
-async function look(story, chapter, index, log) {
+async function look(story, chapter, index, log, art = null) {
   const image = chapter.images?.[index];
   if (!image) return { subjects: [], anatomy: [], failed: true };
   try {
     const reply = await chatJson({
-      step: 'look', temperature: 0, maxTokens: 4000, reasoning: 'low',
+      step: 'look', temperature: 0, maxTokens: 4000, reasoning: 'low', tag: { panel: index + 1, ...(art ? { art } : {}) },
       // A mid-size copy is plenty and costs fewer tokens than the original.
       image: artReference(image.variants?.find(variant => variant.w >= 800) || image.variants?.at(-1) || image)[0],
       system: [
@@ -1567,7 +1585,7 @@ async function planCourse(situation) {
     const courses = (Array.isArray(drafts.value?.courses) ? drafts.value.courses : []).map(item => text(item?.summary ?? item, 700)).filter(Boolean).slice(0, 4);
     if (courses.length < 2) return { cost, course: null };
     const verdict = await chatJson({
-      step: 'judge', model: config.judgeModel, maxTokens: 2000, temperature: 0.1, reasoning: 'low',
+      step: 'judge', maxTokens: 2000, temperature: 0.1, reasoning: 'low',
       system: [
         'You are the judge of realism for a story. Several possible courses for the next chapter are listed after the situation. Choose the one that would most plausibly happen.',
         'Work from the state of the world given in the situation (hour, weather and temperature, place, supplies, unseen forces, each person\'s condition): the right course is the one those conditions would actually produce. A course in which little happens, or in which something happens that nobody caused, can be the most realistic one. Think like a practical adult who knows how the physical world works: how long things really take (cold, hunger, travel, healing, freezing, fire), what these people carry and know, the obvious remedies anyone would try first (gloves, pockets, shelter, sharing warmth, asking, waiting, walking round), and how people really react to fear, pain and each other.',
@@ -1597,7 +1615,7 @@ async function writeScript(story, chapter) {
   const checks = [];
   const known = `${story.title} ${story.cast.map(c => c.name).join(' ')}`;
   for (let round = 0; round < 3; round += 1) {
-    const reply = await chatJson({ system, user: complaint ? `${user}\n\nYour previous reply was rejected: ${complaint}. Send the full corrected JSON.` : user , reasoning: 'low' });
+    const reply = await chatJson({ system, user: complaint ? `${user}\n\nYour previous reply was rejected: ${complaint}. Send the full corrected JSON.` : user , reasoning: 'low', tag: { round: round + 1, ...(complaint ? { why: complaint.slice(0, 300) } : {}) } });
     cost += reply.cost;
     try {
       // The last round only has to be well-formed, so a fussy check never stalls the story.
@@ -1927,7 +1945,7 @@ export function directorView() {
       totalChapters: story.totalChapters, pollMinutes: story.pollMinutes, pollStyle: styleOf(story), review: Boolean(story.review), direction: story.direction || '',
       nextNote: story.nextNote || '', facts: story.facts, spendUsd: costSummary().totalUsd, sheet: story.sheet ? media(story.sheet) : null, createdAt: story.createdAt, audio: story.audio ? { ...story.audio, src: media(story.audio) } : null, state: story.state || null, audioError: story.audioError || null, soundNote: story.soundNote || '',
     },
-    chapters, costs: costSummary(25), jobRunning: leaseAlive(), models: { judge: config.judgeModel, text: config.textModel, image: config.imageModel, vision: config.visionModel, music: config.musicModel }, time: iso(),
+    chapters, costs: costSummary(25), jobRunning: leaseAlive(), models: Object.fromEntries(ROLES.map(role => [role.id, modelOf(role.id).id])), modelRoles: rolesView(story), time: iso(),
   };
 }
 
@@ -2355,7 +2373,7 @@ export function restartStory({ mode = 'genesis', minutes } = {}) {
   }
   tallyCache.clear();
   genesisCache.at = 0;
-  createStory(mode === 'seed' ? 'seed' : 'genesis', { review: old?.review, monthlyBudgetUsd: old?.monthlyBudgetUsd, pollMinutes: old?.pollMinutes, genesisMinutes: length });
+  createStory(mode === 'seed' ? 'seed' : 'genesis', { ai: old?.ai, review: old?.review, monthlyBudgetUsd: old?.monthlyBudgetUsd, pollMinutes: old?.pollMinutes, genesisMinutes: length });
 }
 
 // Director: stop the founding vote now and build the world from what is in (chance decides
@@ -2366,4 +2384,114 @@ export function closeGenesisNow() {
   if (story?.status !== 'genesis') throw bad('There is no founding vote running.');
   if (!story.genesis.result) closeGenesis(story, true);
   return dispatch('genesis', {}, runGenesis);
+}
+
+// ---- which model does which job --------------------------------------------------------------
+
+function rolesView(story) {
+  return {
+    list: ROLES.map(role => ({ id: role.id, kind: role.kind, label: role.label, does: role.does, follows: role.follows || null, chosen: story?.ai?.[role.id] || '', model: modelOf(role.id, story?.ai || {}).id, from: modelOf(role.id, story?.ai || {}).from })),
+    imageQuality: QUALITIES.includes(story?.ai?.imageQuality) ? story.ai.imageQuality : (config.imageQuality || ''),
+  };
+}
+
+// The model in use for each job, by job id (also on /api/status, to see a swap land).
+export const modelNames = () => Object.fromEntries(ROLES.map(role => [role.id, modelOf(role.id).id]));
+
+// Director: choose the model for each job. An empty choice goes back to the default. Checked
+// against OpenRouter's catalogue when it can be read, so a typo is refused here and not after
+// three paid-for failures. Applies from the very next call, also inside a running job.
+export async function setModels(raw) {
+  if (!loadStory(STORY_ID)) throw bad('There is no story yet.');
+  let choices;
+  try { choices = checkChoices(raw?.models || {}, await catalogue()); } catch (error) { throw bad(error.message, 400); }
+  saveStory({ ...loadStory(STORY_ID), ai: choices });
+}
+
+// What can be chosen, with prices, for the desk. catalogue is null when OpenRouter cannot be reached.
+export async function modelsView(force = false) {
+  const known = await catalogue(force);
+  return { modelRoles: rolesView(loadStory(STORY_ID)), catalogue: known, qualities: QUALITIES };
+}
+
+// ---- views ------------------------------------------------------------------------------------
+// How often each chapter is read, so cost can be held against readership. A view is one reader
+// opening one chapter; the same reader opening it again within half an hour is the same view.
+// Readers are kept as salted hashes only.
+const viewsFile = () => join(storyDir(STORY_ID), 'views.json');
+const VIEW_GAP = 30 * 60_000;
+let viewsCache = null;
+function loadViews() {
+  const story = loadStory(STORY_ID);
+  if (!viewsCache || viewsCache.story !== story?.createdAt) viewsCache = { story: story?.createdAt, data: readJson(viewsFile()) || {} };
+  return viewsCache.data;
+}
+export function recordView(reader, address, n) {
+  const story = loadStory(STORY_ID);
+  const number = Number(n);
+  if (!story || !Number.isInteger(number) || number < 1 || number > story.current) return false;
+  const chapter = loadChapter(STORY_ID, number);
+  if (!chapter || (chapter.state !== 'open' && chapter.state !== 'closed')) return false;
+  const who = reader || address;
+  if (!who) return false;
+  const key = createHash('sha256').update(`${story.seed}:view:${who}`).digest('hex').slice(0, 12);
+  const views = loadViews();
+  const row = views[number] || (views[number] = { views: 0, readers: {} });
+  const last = row.readers[key] || 0;
+  if (now() - last < VIEW_GAP) return false;
+  if (!last && Object.keys(row.readers).length >= 20000) return false; // a flood of made-up readers stops counting
+  row.readers[key] = now();
+  row.views += 1;
+  writeJson(viewsFile(), views);
+  return true;
+}
+const viewsOf = n => { const row = loadViews()[n]; return { views: row?.views || 0, readers: row ? Object.keys(row.readers).length : 0 }; };
+
+// ---- the cost page ------------------------------------------------------------------------------
+// Every paid or failed call of the running story, with what it was for and what became of it.
+const STAGES = [
+  ['genesis', 'World-builder', 'text'], ['cast', 'Casting', 'text'], ['sheet', 'Cast sheet', 'art'], ['plan', 'Planner', 'text'], ['judge', 'Judge of realism', 'text'],
+  ['write', 'Narrator', 'text'], ['check', 'Sceptical reader', 'text'], ['model', 'Figure sheet', 'art'], ['paint', 'Painter', 'art'], ['repaint', 'Painter, again after a mistake', 'art'],
+  ['look', 'Picture check', 'vision'], ['music', 'Composer', 'music'],
+];
+export function costReport() {
+  const story = loadStory(STORY_ID);
+  const notes = new Map();
+  for (const note of readCostNotes()) notes.set(note.art, { ...(notes.get(note.art) || {}), ...note });
+  const chapters = [];
+  const keptArt = new Map(); // art id -> thumbnail
+  for (let n = 1; n <= (story?.current || 0); n += 1) {
+    const chapter = loadChapter(STORY_ID, n);
+    if (!chapter) continue;
+    for (const image of chapter.images || []) if (image?.file) keptArt.set(image.file.replace(/\.[a-z]+$/, ''), image.variants?.[0]?.file || image.file);
+    chapters.push({ n, title: chapter.script?.title || '', state: chapter.state, publishedAt: chapter.publishedAt || null, ...viewsOf(n), textModel: chapter.textModel || null });
+  }
+  const entries = readCosts(STORY_ID).filter(entry => !entry.storyStarted || !story || entry.storyStarted === story.createdAt);
+  // The last script written for a chapter is the one readers got; earlier ones were sent back or replaced.
+  const lastWrite = new Map();
+  entries.forEach((entry, index) => { if (entry.step === 'write' && entry.ok) lastWrite.set(entry.chapter, index); });
+  const jobs = {};
+  const rows = entries.map((entry, index) => {
+    const row = { ...entry };
+    if (entry.job && !(entry.job in jobs)) { const job = getJob(entry.job); jobs[entry.job] = job ? { kind: job.kind, status: job.status, by: job.input?.by || null, rewrite: Boolean(job.input?.rewrite), startedAt: job.startedAt } : null; }
+    if (entry.art) {
+      const note = notes.get(entry.art);
+      const thumb = keptArt.get(entry.art) || note?.thumb || null;
+      row.thumb = thumb ? `/media/${STORY_ID}/${thumb}` : null;
+      row.flaws = note?.flaws || [];
+      if (entry.step !== 'look' && entry.ok) {
+        row.kept = keptArt.has(entry.art);
+        if (!row.kept) row.lost = note?.kept === false ? note.why : row.flaws.length ? 'painted again after a mistake' : 'the chapter was made again, or the job stopped before this picture was saved';
+      }
+    } else if (entry.step === 'write' && entry.ok) {
+      row.kept = lastWrite.get(entry.chapter) === index;
+      if (!row.kept) row.lost = 'sent back or written again';
+    }
+    return row;
+  });
+  return {
+    story: story ? { title: story.title, createdAt: story.createdAt, current: story.current } : null,
+    stages: STAGES.map(([id, label, kind]) => ({ id, label, kind })),
+    entries: rows, jobs, chapters, summary: costSummary(), modelRoles: rolesView(story), time: iso(),
+  };
 }

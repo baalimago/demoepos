@@ -1,6 +1,7 @@
 // OpenRouter calls: chat completions for the narrator, POST /api/v1/images for the painter.
 // https://openrouter.ai/docs/guides/overview/multimodal/image-generation
 import { config } from './config.mjs';
+import { pick, roleOfStep, painterAbilities, painterQuality } from './models.mjs';
 
 // Every call, paid or failed, is reported to the meter (the engine's cost ledger) with the
 // usage and cost exactly as OpenRouter returned them. A missing cost is recorded as unknown,
@@ -8,7 +9,7 @@ import { config } from './config.mjs';
 let meter = () => {};
 export function setMeter(fn) { meter = fn; }
 
-async function post(path, body, timeoutMs, step) {
+async function post(path, body, timeoutMs, step, tag = null) {
   if (!config.openrouterKey) throw new Error('OPENROUTER_API_KEY is not set');
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
@@ -18,7 +19,7 @@ async function post(path, body, timeoutMs, step) {
     const cost = Number(usage.cost);
     try {
       meter({
-        ...(step ? { step } : {}), api: path, ok, model: json?.model || body.model, requestedModel: body.model, generationId: json?.id || null,
+        ...(tag || {}), ...(step ? { step } : {}), api: path, ok, model: json?.model || body.model, requestedModel: body.model, generationId: json?.id || null,
         costUsd: usage.cost != null && Number.isFinite(cost) ? cost : null,
         promptTokens: usage.prompt_tokens ?? null, completionTokens: usage.completion_tokens ?? null, totalTokens: usage.total_tokens ?? null,
         ms: Date.now() - started, error: error ? String(error).slice(0, 300) : null,
@@ -64,10 +65,12 @@ export function parseJsonLoose(text) {
   throw new Error('model did not return JSON');
 }
 
-// Returns { value, cost, model }.
-// image: { bytes, mediaType } makes it a vision call on config.visionModel.
-export async function chatJson({ system, user, maxTokens = 12000, image = null, temperature = 0.9, reasoning = null, step = null, model = null }) {
-  const models = (image ? [config.visionModel, config.textModel] : [model, config.textModel, ...config.textFallbacks]).filter((model, index, all) => model && all.indexOf(model) === index);
+// Returns { value, cost, model }. The model comes from the step's job (models.mjs): the story's
+// own choice, or the default. image: { bytes, mediaType } makes it a call to the picture checker.
+// tag: extra facts for the cost ledger (panel, round).
+export async function chatJson({ system, user, maxTokens = 12000, image = null, temperature = 0.9, reasoning = null, step = null, model = null, tag = null }) {
+  const role = image ? 'vision' : roleOfStep(step);
+  const models = (image ? [model, pick('vision'), pick('text')] : [model, pick(role), pick('text'), ...config.textFallbacks]).filter((model, index, all) => model && all.indexOf(model) === index);
   const content = image
     ? [{ type: 'text', text: user }, { type: 'image_url', image_url: { url: `data:${image.mediaType};base64,${image.bytes.toString('base64')}` } }]
     : user;
@@ -79,7 +82,7 @@ export async function chatJson({ system, user, maxTokens = 12000, image = null, 
     max_tokens: maxTokens,
     temperature,
     ...(reasoning ? { reasoning: { effort: reasoning } } : {}),
-  }, 240_000, step);
+  }, 240_000, step, { role, ...(tag || {}) });
   const answer = json.choices?.[0]?.message?.content;
   const text = Array.isArray(answer) ? answer.map(part => part.text || '').join('') : answer;
   return { value: parseJsonLoose(text), cost: Number(json.usage?.cost) || 0, model: json.model || models[0] };
@@ -87,22 +90,39 @@ export async function chatJson({ system, user, maxTokens = 12000, image = null, 
 
 const EXT = { 'image/png': 'png', 'image/jpeg': 'jpg', 'image/webp': 'webp' };
 
-// references: [{ bytes: Buffer, mediaType }]. Returns { bytes, ext, cost }.
-export async function paint({ prompt, references = [], aspectRatio = '16:9', step = null }) {
+// What a painter's request may carry. `can` is the model's entry in OpenRouter's catalogue
+// (models.mjs), or null when the catalogue could not be read: then only OpenAI's image models,
+// which these knobs were written for, are sent quality and format.
+export function painterKnobs(model, can) {
+  const takes = name => (can ? can.params.includes(name) : name !== 'resolution' && model.startsWith('openai/'));
+  const quality = painterQuality();
+  // JPEG, so the server can crop and resize it; a model without the choice answers in its own format.
+  const format = takes('output_format') && (!can?.formats?.length || can.formats.includes(config.imageFormat)) ? config.imageFormat : '';
+  return {
+    ...(quality && takes('quality') && (!can?.qualities?.length || can.qualities.includes(quality)) ? { quality } : {}),
+    ...(config.imageResolution && takes('resolution') ? { resolution: config.imageResolution } : {}),
+    ...(format ? { output_format: format } : {}),
+    ...(format && format !== 'png' && config.imageCompression && takes('output_compression') ? { output_compression: config.imageCompression } : {}),
+  };
+}
+
+// references: [{ bytes: Buffer, mediaType }]. Returns { bytes, ext, cost, model }.
+export async function paint({ prompt, references = [], aspectRatio = '16:9', step = null, tag = null }) {
+  const model = pick('image');
+  const can = await painterAbilities(model);
+  const sent = can ? references.slice(0, can.references) : references;
   const json = await post('/images', {
-    model: config.imageModel,
+    model,
     prompt,
     aspect_ratio: aspectRatio,
-    ...(config.imageQuality ? { quality: config.imageQuality } : {}),
-    ...(config.imageFormat ? { output_format: config.imageFormat } : {}),
-    ...(config.imageFormat && config.imageFormat !== 'png' && config.imageCompression ? { output_compression: config.imageCompression } : {}),
-    ...(references.length ? {
-      input_references: references.map(ref => ({
+    ...painterKnobs(model, can),
+    ...(sent.length ? {
+      input_references: sent.map(ref => ({
         type: 'image_url',
         image_url: { url: `data:${ref.mediaType};base64,${ref.bytes.toString('base64')}` },
       })),
     } : {}),
-  }, 240_000, step);
+  }, 240_000, step, { role: 'image', ...(tag || {}) });
   const item = json.data?.[0];
   if (!item) throw new Error('OpenRouter /images: no image in the response');
   let bytes, mediaType = item.media_type;
@@ -127,7 +147,7 @@ export async function paint({ prompt, references = [], aspectRatio = '16:9', ste
   }
   if (bytes.length > 25_000_000) throw new Error('OpenRouter /images: image is too large');
   if (bytes.length < 1000) throw new Error('OpenRouter /images: image is suspiciously small');
-  return { bytes, ext: EXT[mediaType] || sniff(bytes), mediaType: mediaType || 'image/png', cost: Number(json.usage?.cost) || 0 };
+  return { bytes, ext: EXT[mediaType] || sniff(bytes), mediaType: mediaType || 'image/png', cost: Number(json.usage?.cost) || 0, model: json.model || model };
 }
 
 function sniff(bytes) {
@@ -150,7 +170,7 @@ const SOUND = [
 export async function compose({ prompt, step = 'music' }) {
   if (!config.openrouterKey) throw new Error('OPENROUTER_API_KEY is not set');
   const path = '/chat/completions';
-  const body = { model: config.musicModel, modalities: ['text', 'audio'], audio: { format: 'mp3' }, stream: true, usage: { include: true }, messages: [{ role: 'user', content: prompt }] };
+  const body = { model: pick('music'), modalities: ['text', 'audio'], audio: { format: 'mp3' }, stream: true, usage: { include: true }, messages: [{ role: 'user', content: prompt }] };
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), 300_000);
   const started = Date.now();
@@ -159,7 +179,7 @@ export async function compose({ prompt, step = 'music' }) {
     const usage = last?.usage || {};
     const cost = Number(usage.cost);
     try {
-      meter({ step, api: path, ok, model: last?.model || body.model, requestedModel: body.model, generationId: last?.id || null,
+      meter({ role: 'music', step, api: path, ok, model: last?.model || body.model, requestedModel: body.model, generationId: last?.id || null,
         costUsd: usage.cost != null && Number.isFinite(cost) ? cost : null,
         promptTokens: usage.prompt_tokens ?? null, completionTokens: usage.completion_tokens ?? null, totalTokens: usage.total_tokens ?? null,
         ms: Date.now() - started, error: error ? String(error).slice(0, 300) : null });

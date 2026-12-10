@@ -44,15 +44,34 @@ export function png(seed = 1) {
 }
 
 // anatomy(n, calls): whether the n-th look (from 1) reports a three-armed Mara.
-export function startStub({ fail = () => false, anatomy = () => false, creature = false } = {}) {
+// A small catalogue in OpenRouter's shapes (GET /models and GET /images/models), served when
+// `catalogue` is on. Without it the catalogue cannot be read, as from a server with no network.
+const TEXT_MODELS = [
+  { id: 'google/gemini-4-neon', name: 'Gemini 4 Neon', architecture: { input_modalities: ['text', 'image'], output_modalities: ['text'] }, pricing: { prompt: '0.000003', completion: '0.000015' } },
+  { id: 'tiny/judge-mini', name: 'Judge Mini', architecture: { input_modalities: ['text'], output_modalities: ['text'] }, pricing: { prompt: '0.0000001', completion: '0.0000004' } },
+  { id: 'google/gemini-nano-banana-3', name: 'Nano Banana 3', architecture: { input_modalities: ['text', 'image'], output_modalities: ['image', 'text'] }, pricing: { prompt: '0.0000015', completion: '0.0000075' } },
+  { id: 'google/lyria-3-clip-preview', name: 'Lyria 3', architecture: { input_modalities: ['text'], output_modalities: ['text', 'audio'] }, pricing: { prompt: '0', completion: '0' } },
+];
+const IMAGE_MODELS = [
+  { id: 'openai/gpt-image-2', name: 'GPT Image 2', supported_parameters: { quality: { type: 'enum', values: ['auto', 'low', 'medium', 'high'] }, output_format: { type: 'enum', values: ['png', 'jpeg', 'webp'] }, output_compression: { type: 'range', min: 0, max: 100 }, aspect_ratio: { type: 'enum', values: ['16:9', '4:5', '3:2'] }, input_references: { type: 'range', min: 0, max: 16 } } },
+  { id: 'google/gemini-nano-banana-3', name: 'Nano Banana 3', supported_parameters: { resolution: { type: 'enum', values: ['1K', '2K', '4K'] }, aspect_ratio: { type: 'enum', values: ['16:9', '4:5', '3:2'] }, n: { type: 'range', min: 1, max: 1 }, input_references: { type: 'range', min: 0, max: 14 } } },
+  { id: 'recraft/recraft-v2', name: 'Recraft V2', supported_parameters: { aspect_ratio: { type: 'enum', values: ['16:9', '4:5', '3:2'] } } },
+];
+
+export function startStub({ fail = () => false, anatomy = () => false, creature = false, catalogue = false } = {}) {
   const calls = [];
   const server = http.createServer(async (req, res) => {
     const chunks = [];
     for await (const part of req) chunks.push(part);
+    const reply = (status, json) => { res.writeHead(status, { 'content-type': 'application/json' }); res.end(JSON.stringify(json)); };
+    if (req.method === 'GET') {
+      if (catalogue && req.url.endsWith('/images/models')) return reply(200, { data: IMAGE_MODELS });
+      if (catalogue && req.url.endsWith('/models')) return reply(200, { data: TEXT_MODELS });
+      return reply(404, { error: { message: 'stub: unknown path' } });
+    }
     const body = JSON.parse(Buffer.concat(chunks).toString('utf8') || '{}');
     const call = { path: req.url, body, auth: req.headers.authorization };
     calls.push(call);
-    const reply = (status, json) => { res.writeHead(status, { 'content-type': 'application/json' }); res.end(JSON.stringify(json)); };
     if (fail(call, calls)) return reply(502, { error: { message: 'stub: forced failure' } });
     if (req.url.endsWith('/chat/completions')) {
       if (/inspect one comic illustration/.test(body.messages[0].content)) {

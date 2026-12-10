@@ -127,7 +127,7 @@ export function status() {
     db: db.dbStatus(),
     iam: seedStatus(),
     runtime,
-    openrouter: { keyConfigured: Boolean(config.openrouterKey), textModel: config.textModel || null, imageModel: config.imageModel || null },
+    openrouter: { keyConfigured: Boolean(config.openrouterKey), textModel: engine.modelNames().text || null, imageModel: engine.modelNames().image || null },
   };
 }
 
@@ -283,7 +283,7 @@ async function account(req, res, pathname) {
 // The director's API. What each action needs, as a permission: roles are sets of these
 // (db/migrations/001_iam.sql), so who may do what is data, not code.
 const DESK = {
-  dials: 'story.direct', 'draft/save': 'story.direct', 'draft/publish': 'story.direct', option: 'story.direct', pause: 'story.direct', resume: 'story.direct',
+  dials: 'story.direct', models: 'story.direct', 'draft/save': 'story.direct', 'draft/publish': 'story.direct', option: 'story.direct', pause: 'story.direct', resume: 'story.direct',
   'soundtrack/remove': 'story.direct', 'genesis/close': 'story.direct', 'pitch/count': 'story.direct', 'pitch/proceed': 'story.direct', 'pitch/reroll': 'story.direct',
   generate: 'story.generate', 'draft/rewrite': 'story.generate', repaint: 'story.generate', 'cast/sheets': 'story.generate', soundtrack: 'story.generate', 'chapter/rewrite': 'story.generate', relayout: 'story.generate',
   restart: 'story.restart', letters: 'story.letter', effect: 'story.letter',
@@ -338,6 +338,8 @@ async function admin(req, res, pathname) {
       if (action === 'audit') return send(res, 200, { entries: await iam.recentAudit(query.get('limit')) });
       return send(res, 200, { users: await iam.listUsers({ search: query.get('search') || '', role: query.get('role') || null, status: query.get('status') || null, before: query.get('before') || null, limit: query.get('limit') }), counts: await iam.userCounts() });
     }
+    if (action === 'models') return send(res, 200, await engine.modelsView(new URL(req.url, 'http://localhost').searchParams.get('fresh') === '1'));
+    if (action === 'costs') return send(res, 200, engine.costReport());
     if (action === 'box') return send(res, 200, await box.list({ status: new URL(req.url, 'http://localhost').searchParams.get('status') }));
     // One user, with what they wrote and how they voted.
     if (action === 'user') {
@@ -388,6 +390,7 @@ async function admin(req, res, pathname) {
       break;
     }
     case 'dials': engine.setDials(body); break;
+    case 'models': await engine.setModels(body); break;
     case 'generate': job = engine.generateNow(body); break;
     case 'draft/save': engine.saveDraft(body.script); break;
     case 'draft/publish': engine.publishDraft(); break;
@@ -434,6 +437,16 @@ export function createServer() {
       if (pathname === '/api/story' && req.method === 'GET') {
         nudge();
         return send(res, 200, publicView(await readerOf(req, res, false)));
+      }
+      if (pathname === '/api/view') {
+        if (req.method !== 'POST') return send(res, 405, { error: 'POST only' }, { allow: 'POST' });
+        const address = clientOf(req);
+        if (!voteBudget(`view:${address}`)) return send(res, 429, { error: 'Too many requests.' }, { 'retry-after': '60' });
+        const body = await readBody(req);
+        // The desk's own reading is not readership.
+        const staff = await iam.sessionOf(req).catch(() => null);
+        if (staff && iam.can(staff, 'desk.view')) return send(res, 200, { counted: false });
+        return send(res, 200, { counted: engine.recordView(await readerOf(req, res, false), address, body.chapter) });
       }
       if (pathname === '/api/vote') {
         if (req.method !== 'POST') return send(res, 405, { error: 'POST only' }, { allow: 'POST' });

@@ -12,6 +12,7 @@ const stub = await startStub({ fail: call => failImages && call.path.endsWith('/
 const dataDir = mkdtempSync(join(tmpdir(), 'demoepos-story-'));
 Object.assign(process.env, {
   DATA_DIR: dataDir, OPENROUTER_API_KEY: 'test-key', OPENROUTER_BASE_URL: stub.url, POLL_MINUTES: '0.01', POLL_STYLE: 'decision', FOUNDING_OPTIONS: 'fixed', HERO_PICKS: 'off', // 0.6 s polls
+  IMAGE_MODEL: 'openai/gpt-image-2', // this file covers the JPEG path; test/models.mjs covers other painters
 });
 const { createServer } = await import('../server/server.mjs');
 const { validateScript, outcomeOf, cleanSubjects, cleanAnatomy, costSummary } = await import('../server/engine.mjs');

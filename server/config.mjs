@@ -24,7 +24,13 @@ export const config = {
   // Looks at the finished picture and reports where faces and subjects are (must accept images).
   judgeModel: env.JUDGE_MODEL || env.TEXT_MODEL || 'google/gemini-4-neon', // picks the most realistic course of a chapter; a cheap model will do
   visionModel: env.VISION_MODEL || env.TEXT_MODEL || 'google/gemini-4-neon',
-  imageModel: env.IMAGE_MODEL || 'openai/gpt-image-2',
+  // Set only when the environment names them; otherwise these jobs follow the narrator's model (models.mjs).
+  judgeModelOwn: env.JUDGE_MODEL || '',
+  visionModelOwn: env.VISION_MODEL || '',
+  // Lorentz, 2026-12-10: "Let's try some nano banana 3 btw instead of gpt-image 2". A story can choose another on the desk.
+  imageModel: env.IMAGE_MODEL || 'google/gemini-nano-banana-3',
+  // Sent only to image models that take a resolution: '1K' is plenty for a panel and the cheapest tier.
+  imageResolution: env.IMAGE_RESOLUTION ?? '1K',
   oauth: {
     google: { id: env.GOOGLE_CLIENT_ID || '', secret: env.GOOGLE_CLIENT_SECRET || '' },
     github: { id: env.GITHUB_CLIENT_ID || '', secret: env.GITHUB_CLIENT_SECRET || '' },

@@ -162,3 +162,34 @@ legend { padding: 0 8px; font-size: 12px; letter-spacing: .1em; text-transform: 
 .box li.fresh { border-color: var(--lamp); }
 .box .box-body { margin: 0 0 6px; white-space: pre-wrap; overflow-wrap: anywhere; }
 .box-actions { display: flex; flex-wrap: wrap; gap: 4px 14px; margin-top: 6px; font-size: 14px; }
+
+/* Costs in detail, and the Models tab */
+.tab-body.wide { max-width: none; }
+.cost-top.four { grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); }
+.cost-top small { display: block; color: var(--muted); font-size: 12px; }
+.cost-table small { display: block; color: var(--muted); font-size: 12px; overflow-wrap: anywhere; }
+.cost-table .bad, small.bad { color: #ff9d96; }
+.bars td.bar { width: 34%; min-width: 120px; }
+.bars td.bar i { display: block; height: 10px; border-radius: 5px; background: var(--sea); }
+.bars td.bar i.art { background: var(--accent); } .bars td.bar i.vision { background: var(--lamp); } .bars td.bar i.music { background: #b9a4ff; }
+.chapters-table { min-width: 860px; }
+.chapter-row { cursor: pointer; }
+.chapter-row:hover td, .chapter-row.open td { background: #12263a; }
+.chapter-row:focus-visible { outline: 3px solid var(--lamp); outline-offset: -3px; }
+.chapter-row td:first-child::before { content: "+ "; color: var(--sea); font-weight: 800; }
+.chapter-row.open td:first-child::before { content: "\2212  "; }
+.calls-row > td { padding: 0 0 14px 14px; text-align: left; }
+.call-table { min-width: 820px; font-size: 13px; }
+.call-table td, .call-table th { text-align: left; vertical-align: top; }
+.call-table td.what { max-width: 340px; }
+.call-table tr.waste td { background: #2a1c20; }
+.call-table tr.run td { padding-top: 14px; color: var(--lamp); font-size: 12px; letter-spacing: .04em; border-top: 0; }
+.thumb { display: block; width: 72px; height: auto; border: 2px solid var(--ink); border-radius: 3px; }
+.chip.warn { color: var(--lamp); }
+.model-rows { display: grid; gap: 0; margin-top: 8px; }
+.model-row { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.5fr) minmax(110px, auto); gap: 8px 20px; padding: 14px 0; border-top: 1px solid #2d4963; align-items: start; }
+.model-row > div:first-child strong, .model-row > div:first-child span { display: block; }
+.model-row > div:first-child span { font-size: 14px; }
+.model-row .field { margin-top: 0; } .model-row .field + .field { margin-top: 10px; }
+.model-cost { text-align: right; } .model-cost strong { display: block; font-size: 18px; font-variant-numeric: tabular-nums; } .model-cost span { display: block; font-size: 12px; }
+@media (max-width: 760px) { .model-row { grid-template-columns: minmax(0, 1fr); } .model-cost { text-align: left; } }
