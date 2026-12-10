@@ -488,13 +488,51 @@ body.reading .cover { padding-top: 24px; margin-top: 28px; }
   -webkit-backdrop-filter: blur(2.6px) brightness(1.08); backdrop-filter: blur(2.6px) brightness(1.08);
   -webkit-mask-image: radial-gradient(ellipse 66% 62% at 50% 52%, transparent 60%, #000 96%); mask-image: radial-gradient(ellipse 66% 62% at 50% 52%, transparent 60%, #000 96%); }
 
-/* The suggestion box: a button that stays in the corner, and its sheet */
-.box-button { position: fixed; right: 12px; bottom: 12px; z-index: 22; padding: 9px 14px; background: var(--ink); color: var(--lamp); border: 2px solid var(--lamp); border-radius: 999px; font: inherit; font-size: 13px; font-weight: 800; letter-spacing: .08em; text-transform: uppercase; cursor: pointer; box-shadow: 3px 3px 0 rgba(0,0,0,.45); opacity: .88; }
-.box-button:hover, .box-button:focus-visible { opacity: 1; }
+/* The suggestion box: a little box with a slot in the corner of the page, and its note paper */
+.box-button { position: fixed; right: 10px; bottom: 8px; z-index: 22; width: 96px; height: 92px; padding: 0; border: 0; background: none; cursor: pointer; -webkit-tap-highlight-color: transparent; transform-origin: 50% 100%; transition: transform .18s ease; }
+.box-button svg { display: block; width: 100%; height: 100%; overflow: visible; }
+.box-button:focus-visible { outline: 3px solid var(--lamp); outline-offset: 2px; border-radius: 6px; }
+.box-shadow { fill: rgba(0, 0, 0, .45); }
+.box-front { fill: #c98a45; stroke: var(--ink); stroke-width: 3; }
+.box-lid { fill: #a96b2e; stroke: var(--ink); stroke-width: 3; stroke-linejoin: round; }
+.box-slot { fill: var(--ink); }
+.box-grain { fill: none; stroke: #9a6126; stroke-width: 1.6; stroke-linecap: round; }
+.box-plaque { fill: var(--paper); stroke: var(--ink); stroke-width: 2; }
+.box-label { font-family: var(--display); font-size: 13px; letter-spacing: .08em; fill: var(--ink); }
+.box-lock { fill: var(--lamp); stroke: var(--ink); stroke-width: 2; }
+.box-lock-loop { fill: none; stroke: var(--ink); stroke-width: 2.4; }
+.box-note rect, .box-drop rect { fill: #fffdf4; stroke: var(--ink); stroke-width: 2.4; }
+.box-note path, .box-drop path { fill: none; stroke: #7c8794; stroke-width: 1.8; stroke-linecap: round; }
+.box-note { transform: translateY(12px) rotate(-4deg); transform-origin: 48px 34px; transition: transform .22s cubic-bezier(.3, 1.6, .5, 1); }
+.box-drop { opacity: 0; }
+.box-button:hover, .box-button:focus-visible { transform: rotate(-3deg) scale(1.06); }
+.box-button:hover .box-note, .box-button:focus-visible .box-note { transform: translateY(0) rotate(4deg); }
+.box-button.dropping .box-note { transform: translateY(44px); transition: transform .2s ease-in; }
+.box-button:active { transform: scale(.96); }
+.box-bubble { position: absolute; right: 6px; bottom: 96px; padding: 7px 11px; white-space: nowrap; background: var(--paper); color: var(--ink); border: 2.5px solid var(--ink); border-radius: 14px; font-size: 13.5px; font-weight: 800; box-shadow: 3px 3px 0 var(--accent); opacity: 0; transform: translateY(8px) scale(.8); transform-origin: 80% 100%; pointer-events: none; }
+.box-bubble::after { content: ""; position: absolute; right: 26px; bottom: -9px; width: 12px; height: 12px; background: var(--paper); border-right: 2.5px solid var(--ink); border-bottom: 2.5px solid var(--ink); transform: rotate(45deg); }
+.box-button.dropping .box-bubble { opacity: 1; transform: none; transition: opacity .2s ease .75s, transform .3s cubic-bezier(.3, 1.6, .5, 1) .75s; }
+@media (prefers-reduced-motion: no-preference) {
+  .box-note { animation: box-peek 5s ease-in-out 2s infinite; }
+  .box-button:hover .box-note, .box-button.dropping .box-note { animation: none; }
+  .box-button.dropping .box-drop { animation: box-drop .75s cubic-bezier(.5, 0, .9, .6) both; }
+  .box-button.dropping { animation: box-gulp .5s ease .68s both; }
+}
+@keyframes box-peek { 0%, 86%, 100% { transform: translateY(12px) rotate(-4deg); } 90% { transform: translateY(4px) rotate(3deg); } 94% { transform: translateY(10px) rotate(-5deg); } }
+@keyframes box-drop { 0% { opacity: 1; transform: translateY(-24px) rotate(-14deg); } 65% { opacity: 1; transform: translateY(42px) rotate(3deg); } 100% { opacity: 1; transform: translateY(80px) rotate(0); } }
+@keyframes box-gulp { 0% { transform: none; } 30% { transform: scale(1.12, .86); } 60% { transform: scale(.94, 1.1) translateY(-6px); } 100% { transform: none; } }
 :fullscreen .box-button { display: none; }
-#box textarea { display: block; width: 100%; margin-top: 6px; padding: 10px 12px; border: 2px solid var(--ink); border-radius: 4px; background: #fff; color: var(--ink); font: inherit; font-size: 16px; line-height: 1.4; resize: vertical; }
-#box .box-count { display: block; margin: 4px 0 10px; text-align: right; font-size: 12px; color: #55626f; }
-#box .box-trap { position: absolute; left: -9999px; width: 1px; height: 1px; overflow: hidden; }
 @media print { .box-button { display: none; } }
 /* On a phone the reading buttons own the bottom edge: the box sits above them, smaller. */
-@media (max-width: 640px) { .box-button { bottom: 84px; right: 8px; padding: 7px 11px; font-size: 11px; } }
+@media (max-width: 640px) { .box-button { width: 62px; height: 60px; right: 6px; bottom: 84px; } .box-bubble { bottom: 64px; font-size: 12px; } }
+
+/* The note paper: ruled lines, a margin, a strip of tape */
+.sheet.note { background: #fffdf4 linear-gradient(90deg, transparent 43px, #f3a3a3 43px, #f3a3a3 45px, transparent 45px); transform: rotate(-.6deg); overflow: visible; padding-left: 62px; }
+.sheet.note::before { content: ""; position: absolute; top: -13px; left: 50%; width: 110px; height: 26px; margin-left: -55px; background: rgba(255, 200, 87, .78); border: 1px solid rgba(13, 17, 23, .18); transform: rotate(-2deg); }
+.sheet.note h2 { font-size: 28px; }
+.note .box-dear { display: block; margin: 4px 0 0; font-family: "Bradley Hand", "Segoe Print", "Comic Sans MS", "Chalkboard SE", cursive; font-size: 20px; font-weight: 700; }
+#box textarea { display: block; width: 100%; margin: 0; padding: 0 4px; border: 0; border-radius: 0; outline-offset: 4px; background: transparent repeating-linear-gradient(transparent 0 31px, #b9cfe6 31px 32px); background-attachment: local; color: var(--ink); font-family: "Bradley Hand", "Segoe Print", "Comic Sans MS", "Chalkboard SE", cursive; font-size: 19px; line-height: 32px; min-height: 160px; resize: vertical; }
+#box textarea:focus-visible { outline: 2px dashed #8fa3b8; }
+#box .box-count { display: block; margin: 4px 0 10px; text-align: right; font-size: 12px; color: #55626f; }
+#box .box-trap { position: absolute; left: -9999px; width: 1px; height: 1px; overflow: hidden; }
+@media (max-width: 640px) { .sheet.note { padding-left: 44px; background-image: linear-gradient(90deg, transparent 27px, #f3a3a3 27px, #f3a3a3 29px, transparent 29px); } }
