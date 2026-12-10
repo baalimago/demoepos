@@ -731,6 +731,7 @@ function publish(story, chapter) {
     nextNote: chapter.usedNote && chapter.usedNote === story.nextNote ? '' : story.nextNote,
     facts: [...story.facts, ...(chapter.script.facts || [])].slice(-40),
     state: chapter.script.state || story.state || null,
+    extras: Object.fromEntries(Object.entries({ ...(story.extras || {}), ...Object.fromEntries((chapter.script.extras || []).map(extra => [extra.name, extra.look])) }).slice(-20)),
     marks: [...(story.marks || []), ...(chapter.script.consequences || []).map(text => ({ n: chapter.n, text }))].slice(-30),
   });
 }
@@ -849,9 +850,10 @@ async function paintOne(story, chapter, index, first, fail, complaint = [], step
   // tends to copy a reference's composition, so those are painted from the cast sheet alone.
   const scene = index > 0 && first && shot.size !== 'close' && shot.size !== 'detail' ? artReference(first) : [];
   const lettered = Boolean(panel.caption || panel.lines?.length);
+  const extras = [...Object.entries(story.extras || {}).map(([name, look]) => ({ name, look })), ...(chapter.script.extras || [])];
   const tries = [
-    () => paint({ step, prompt: panelPrompt(story, picture, { wide, sheet: sheet.length > 0, scene: scene.length > 0, complaint, shot, lettered }), references: [...sheet, ...scene], aspectRatio: wide ? '16:9' : '4:5' }),
-    () => paint({ step, prompt: panelPrompt(story, picture, { wide, simple: true, complaint, shot, lettered }), aspectRatio: wide ? '16:9' : '4:5' }),
+    () => paint({ step, prompt: panelPrompt(story, picture, { wide, sheet: sheet.length > 0, scene: scene.length > 0, complaint, shot, lettered, extras }), references: [...sheet, ...scene], aspectRatio: wide ? '16:9' : '4:5' }),
+    () => paint({ step, prompt: panelPrompt(story, picture, { wide, simple: true, complaint, shot, lettered, extras }), aspectRatio: wide ? '16:9' : '4:5' }),
   ];
   for (const attempt of tries) {
     try { return await attempt(); } catch (error) { fail('paint', error); }
@@ -879,13 +881,15 @@ async function look(story, chapter, index, log) {
         'Reply with one JSON object only:',
         '{ "subjects": [ { "name": "who or what", "kind": "face" | "figure" | "object", "box": [x0, y0, x1, y1] } ],',
         '  "people": [ { "name": "who", "arms": number, "hands": number, "legs": number, "heads": number } ],',
-        '  "problems": [ "short description of each anatomy mistake" ] }',
+        '  "problems": [ "short description of each anatomy mistake" ],',
+        '  "mixups": [ "short description of each casting mistake" ] }',
         'Coordinates are fractions of the image from 0 to 1: x0,y0 is the top-left corner of the box, x1,y1 the bottom-right; x runs left to right, y top to bottom.',
         '"subjects": every visible face (kind "face", a tight box around the head), every main character\'s whole body (kind "figure") and the few objects the scene is about (kind "object"). At most 10 entries. Do not list sky, water or background.',
         '"people": for every person in the foreground, trace each limb from the shoulder or hip and count what is actually drawn as belonging to that person: arms, hands, legs and heads you can see. Limbs hidden behind something are simply not counted. Count carefully: a hand resting on a ledge, rope or shoulder belongs to somebody.',
         '"problems": list only clear painting mistakes a reader would notice: a person with more than two arms, hands or legs; a hand with six or more fingers or a mangled hand in plain view; a limb that belongs to nobody or bends impossibly; two bodies fused together; a duplicated face or character. Each entry names the person and the mistake in under 20 words. An empty list when the anatomy is fine. Do not report style, costume, props (a wooden hand is intended) or things merely out of frame.',
+        '"mixups": compare the picture with its description and the character looks, person by person. List only clear mistakes that would confuse a reader about who is who: a named person who is missing; the same character drawn twice; a person wearing another character\'s signature clothes or hair; two different people who look alike; the action done by the wrong person (for example the weapon is in the wrong hands, or it points at the wrong person). Each entry under 25 words, naming the people. An empty list when everyone is who and where the description says.',
       ].join('\n'),
-      user: `The characters who may appear: ${story.cast.map(c => `${c.name} (${c.look})`).join('; ')}. Use their names where you recognise them.\nThe picture was described as: ${chapter.script.panels[index].picture}`,
+      user: `The characters who may appear: ${story.cast.map(c => `${c.name} (${c.look})`).join('; ')}. Use their names where you recognise them.${chapter.script.extras?.length ? `\nOther people who may appear: ${chapter.script.extras.map(extra => `${extra.name} (${extra.look})`).join('; ')}.` : ''}\nThe picture was described as: ${chapter.script.panels[index].picture}`,
     });
     const subjects = cleanSubjects(reply.value?.subjects);
     const anatomy = cleanAnatomy(reply.value);
@@ -922,6 +926,7 @@ export function cleanAnatomy(raw) {
       }
     }
   }
+  for (const mixup of Array.isArray(raw?.mixups) ? raw.mixups : []) { const words = text(mixup, 200); if (words) problems.push(`Who is who: ${words}`); }
   return problems.slice(0, 6);
 }
 
@@ -961,7 +966,7 @@ export function cleanShot(raw, index = 0) {
   };
 }
 
-function panelPrompt(story, picture, { wide, sheet = false, scene = false, simple = false, complaint = [], shot = null, lettered = true }) {
+function panelPrompt(story, picture, { wide, sheet = false, scene = false, simple = false, complaint = [], shot = null, lettered = true, extras = [] }) {
   const inScene = story.cast.filter(c => picture.toLowerCase().includes(c.name.split(' ')[0].toLowerCase()));
   const plan = cleanShot(shot, wide ? 0 : 1);
   const tight = plan.size === 'close' || plan.size === 'detail';
@@ -973,6 +978,12 @@ function panelPrompt(story, picture, { wide, sheet = false, scene = false, simpl
     `Mood: ${plan.mood || 'plain and natural'}. Paint exactly this mood and no more.`,
     'Direction: this is one beat of a story, not a poster or a cover. Use restraint. One clear focal point, a simple readable composition, a quiet background with little detail. People behave naturally and look at each other or at what they are doing, never posing for the viewer. Do not add spectacle the description does not ask for: no storm, no crashing waves, no god rays, no glowing haze, no sweeping vista, no distant castle or fleet, no crowd, no heroic stance. A quiet moment must look quiet. Draw it like a comic artist would: economical, clear shapes, deliberate empty space.',
     ...(inScene.length ? ['Characters:', ...inScene.map(c => `- ${c.name}: ${c.look}`)] : []),
+    ...(() => {
+      const last = name => name.toLowerCase().replace(/^(the|a|an)\s+/, '').split(/\s+/).at(-1);
+      const others = extras.filter(extra => picture.toLowerCase().includes(last(extra.name)));
+      return others.length ? ['Other people in the picture, who are NOT on the model sheet:', ...others.map(extra => `- ${extra.name}: ${extra.look}`)] : [];
+    })(),
+    'Who is who matters more than anything else in this picture. Each named person appears exactly once. Each keeps their own face, hair and clothes: nobody wears another person\'s coat, hat or colours, and no two people look alike. Anyone named who is not on the model sheet is a different person from all of the sheet\'s characters, with different hair and differently coloured clothes. Do exactly who-does-what as described: the one said to hold a weapon holds it, the one said to raise their hands raises them. Do not add people the description does not mention, and do not leave out anyone it names.',
     ...(sheet ? [`The ${scene ? 'first ' : ''}attached image is the character model sheet. Match faces, hair, clothes and colours to it exactly.`] : []),
     ...(scene ? [`The ${sheet ? 'second' : ''} attached image is an earlier panel of the same scene. Use it only for continuity: the same place, time of day, clothes and props. Do NOT reuse its composition, poses, framing or background layout. This panel has its own camera, given above, and must look clearly different at a glance.`] : []),
     ...(tight ? [] : [`Setting, for reference only (show no more of it than this shot needs): ${story.world[0]}`]),
@@ -980,7 +991,7 @@ function panelPrompt(story, picture, { wide, sheet = false, scene = false, simpl
       ? `Speech bubbles are added on top afterwards: leave one calm, low-detail area of about a fifth of the picture at the top or in an upper corner (plain wall, sky, shadow or soft background), and keep faces out of it and away from the edges.${plan.size === 'detail' ? '' : ' Show the face of everyone who is named.'}`
       : 'No lettering will be added, so use the whole frame.',
     'Anatomy must be right: each person has exactly two arms, two hands with five fingers, two legs and one head; every limb clearly joins its own body; bodies never merge.',
-    ...(complaint.length ? [`An earlier attempt at this picture was thrown away for these mistakes, so avoid them: ${complaint.join('; ')}. Choose a simpler pose with both hands of each person clearly placed.`] : []),
+    ...(complaint.length ? [`An earlier attempt at this picture was thrown away for these mistakes, so avoid them: ${complaint.join('; ')}. Choose a simpler pose with both hands of each person clearly placed, and keep every person clearly themselves.`] : []),
     'A single continuous picture. No text, no lettering, no captions, no speech bubbles, no panel borders, no watermark.',
   ].join('\n');
 }
@@ -1084,7 +1095,7 @@ function narratorPrompt(story, chapter) {
     '{',
     '  "title": "chapter title, at most 6 words",',
     '  "recap": "one or two sentences of what happened, for your own memory",',
-    '  "panels": [ exactly 3 panels: { "picture": "what the painter paints: who is in it (at most 3 characters, by name; often 1 or 2 is better), exactly what each is doing with their hands and eyes, and the few things around them that matter. Plain and physical, at most 45 words. No adjectives of grandeur. No text in the picture.", "shot": { "size": "wide | full | medium | close | detail | over-shoulder", "angle": "eye | low | high | top | side | behind", "light": "where the light comes from and how strong, at most 12 words", "mood": "at most 4 words, matching what happens in this panel, e.g. tense and still / weary / playful / sudden alarm" }, "caption": "narration box, at most 22 words, or empty string", "lines": [ { "speaker": "name", "text": "at most 16 words" } ] } ],',
+    '  "panels": [ exactly 3 panels: { "picture": "what the painter paints: who is in it (at most 3 characters, by name; often 1 or 2 is better), exactly what each is doing with their hands and eyes, and the few things around them that matter. Plain and physical, at most 45 words. No adjectives of grandeur. No text in the picture.", "shot": { "size": "wide | full | medium | close | detail | over-shoulder", "angle": "eye | low | high | top | side | behind", "light": "where the light comes from and how strong, at most 12 words", "mood": "at most 4 words, matching what happens in this panel, e.g. tense and still / weary / playful / sudden alarm" }, "caption": "narration box, at most 20 words, or empty string", "lines": [ { "speaker": "name", "text": "at most 16 words" } ] } ],',
     last
       ? '  "tempo": "quiet | rising | peak",\n  "dilemma": "",\n  "options": [],'
       : asking
@@ -1092,9 +1103,19 @@ function narratorPrompt(story, chapter) {
   : '  "tempo": "quiet | rising | peak",\n  "dilemma": "the one question the heroes must answer right now, as a plain question of at most 22 words that names what is at stake, e.g. The bridge guard wants a name. Who does Maren say she is?",\n  "options": [ 2 or 3 different answers to the dilemma: { "label": "what they do, imperative, plain words, at most 8 words", "detail": "one sentence: what it could win, but what it puts at risk" } ],',
     '  "consequences": [ up to 3 lasting changes this chapter caused, each one plain sentence naming who or what and how it limits them from now on, e.g. \\"Tomas\'s left hand is crushed; he cannot pick locks with it.\\" Only what really follows; an empty list is right when nothing lasting happened, and that is common. ],',
     '  "state": { "when": "time of day and day of the journey, moved on by however long this chapter really took, e.g. late afternoon, day 2", "weather": "weather and temperature in plain terms", "place": "where they are now, with the shelter and ways out that matter", "supplies": "food, water, fuel, tools and money that matter, and how much is left", "forces": "what the unseen things of this world (magic, spirits, the enemy elsewhere, the season) are doing right now; none if nothing", "people": [ { "name": "each hero by name", "condition": "one line: hunger, tiredness, warmth, injuries, mood" } ] },',
+    '  "extras": [ everyone who appears in a picture or speaks and is not one of the heroes: { "name": "the name or plain label you use for them in the pictures, e.g. Sergeant Vane / the ferryman", "look": "for the painter, at most 25 words: man or woman, age, build, hair, clothes with their colours. Clearly different from every hero: other hair, other colours, no garment a hero is known by." } ],',
     '  "facts": [ up to 3 short new facts about the world that later chapters must respect ]',
     '}',
     'Each panel has its own picture, and a caption, lines, or both; at most 2 lines per panel, because the lines become speech bubbles inside the picture and must leave it visible. Whoever speaks in a panel must be in its picture, face visible.',
+    [
+      'CLARITY COMES FIRST. The reader sees only the three pictures, the captions and the lines. Nothing in your plan, the recap or the course you were given reaches them. A chapter nobody can follow has failed, however good the idea.',
+      '- The three panels are three moments of one scene, minutes apart, each following from the one before. Do not summarise a journey, a fight and its aftermath in three panels; pick the one stretch that matters and show it. If the place changes between two panels, the caption of the later one opens by saying where they are now.',
+      '- Nobody acts on the heroes from off the page. Whoever stops, helps, threatens or captures them is seen in a picture, and named for what they are in that panel\'s caption or lines (for example: "Fort guards level their bayonets."), before or as they act.',
+      '- Each picture says who is in it by name, where each of them stands and who faces whom. If one person points a weapon at another, say exactly who holds it and at whom. Every hero who is present is named in the picture; do not leave one out and do not let the painter guess.',
+      '- A lie, a bluff, a disguise or a trick is invisible in a drawing, so a caption says it outright in plain words (for example: "Maren lies: she passes herself off as an officer with two prisoners."). The same goes for a plan, a thought or a reason that the pictures cannot show.',
+      '- Captions tell what happens, literally: who does what. No hints, no themes, no poetry ("gambles on her faded coat" tells the reader nothing). A caption does not repeat what the picture already shows, and does not pack in three facts.',
+      '- Before you answer, read only your captions and lines in order, as a stranger. Could they say what happened, who each speaker is, and why the chapter ends where it does? If not, rewrite.',
+    ].join('\n'),
     'CINEMATOGRAPHY. You are also the director of photography; plan the three shots like a good comic artist. The three panels must use three different shot sizes and should not all share one angle. The page layout changes from chapter to chapter, and the user message says which panels are landscape and which portrait this time; compose each picture for its format. Landscape suits a place, a group, or movement across the frame; portrait suits one or two figures, a face, height, or a look down or up. One panel places the reader in the scene, but it does not have to be the first and it does not have to be a vista: a wide or full shot of the people where they are is usually better than scenery. The others move in: a medium shot, a close-up of a face, a detail of hands or an object, an over-the-shoulder look at what someone sees. Vary which panel carries the widest shot. Match the mood to the beat. Most beats are small (talking, waiting, looking, deciding) and must be staged small, still and plain. Allow at most one dramatic picture per chapter, and only where something dramatic actually happens in that panel. Never ask for storms, crashing waves, epic vistas or heroic poses as decoration. Each picture shows one moment and one action.',
     last ? 'This is the final chapter: bring the story to a satisfying end and leave "dilemma", "questions" and "options" empty.'
       : asking ? [
@@ -1125,6 +1146,7 @@ function narratorPrompt(story, chapter) {
     story.objective ? `THE HEROES' OBJECTIVE: ${story.objective}${story.stakes ? `\nIF THEY FAIL: ${story.stakes}` : ''}${story.opposition ? `\nIN THEIR WAY: ${story.opposition}` : ''}\nA reader should always know what they are after, but not every chapter has to advance it: some chapters are about the people, and some set the heroes back for good.` : '',
     stateBrief(story),
     story.marks?.length ? `LASTING CONSEQUENCES OF EARLIER CHOICES (all still true; they limit the heroes now, and this chapter must respect and show them where they apply):\n${story.marks.map(mark => `- (chapter ${mark.n}) ${mark.text}`).join('\n')}` : '',
+    Object.keys(story.extras || {}).length ? `PEOPLE MET SO FAR (if one returns, use the same name and the same look):\n${Object.entries(story.extras).map(([name, look]) => `- ${name}: ${look}`).join('\n')}` : '',
     story.facts.length ? `FACTS SO FAR:\n${story.facts.map(fact => `- ${fact}`).join('\n')}` : '',
     recaps.length ? `STORY SO FAR:\n${recaps.join('\n')}` : '',
     previous ? `PREVIOUS CHAPTER IN FULL:\n${JSON.stringify({ title: previous.script.title, panels: previous.script.panels.map(({ caption, lines }) => ({ caption, lines })) })}` : '',
@@ -1149,7 +1171,7 @@ function narratorPrompt(story, chapter) {
 const text = (value, max) => String(value ?? '').replace(/\s+/g, ' ').trim().slice(0, max);
 
 // Returns a cleaned script or throws with a message the narrator can act on.
-export function validateScript(raw, { last = false, strict = false, known = '', tempo = 'free', asking = false, layout = null } = {}) {
+export function validateScript(raw, { last = false, strict = false, known = '', tempo = 'free', asking = false, layout = null, cast = [] } = {}) {
   const problems = [];
   const script = {
     title: text(raw?.title, 80), recap: text(raw?.recap, 500), dilemma: last ? '' : text(raw?.dilemma, 220),
@@ -1172,6 +1194,24 @@ export function validateScript(raw, { last = false, strict = false, known = '', 
     if (!caption && !lines.length) problems.push('a panel has neither caption nor lines');
     if (picture.length < 15) problems.push('a panel has no "picture" description');
     script.panels.push({ picture, shot: cleanShot(panel?.shot, script.panels.length), caption, lines });
+  }
+  script.extras = cleanExtras(raw?.extras);
+  if (strict && cast.length) {
+    // The page must be readable: whoever speaks is in the picture, and whoever is not a hero
+    // has a look the painter can follow instead of borrowing a hero's.
+    const first = name => name.toLowerCase().replace(/^(the|a|an)\s+/, '').split(/\s+/).at(-1);
+    const heroes = cast.map(name => name.toLowerCase());
+    const isHero = speaker => heroes.some(hero => hero === speaker.toLowerCase() || hero.split(/\s+/)[0] === speaker.toLowerCase().split(/\s+/)[0]);
+    script.panels.forEach((panel, index) => {
+      const picture = panel.picture.toLowerCase();
+      for (const line of panel.lines) {
+        if (!line.speaker || panel.shot.size === 'detail') continue; // a detail shot may carry a voice from outside the frame
+        const key = isHero(line.speaker) ? line.speaker.toLowerCase().split(/\s+/)[0] : first(line.speaker);
+        if (!picture.includes(key)) problems.push(`panel ${index + 1}: ${line.speaker} speaks but its "picture" does not name them; name everyone who is there and say where they stand`);
+        if (!isHero(line.speaker) && !script.extras.some(extra => first(extra.name) === first(line.speaker))) problems.push(`${line.speaker} is not a hero, so "extras" must give their look for the painter`);
+      }
+      if (panel.caption.split(/\s+/).length > 26) problems.push(`panel ${index + 1}: the caption is too long; at most 20 words, saying plainly who does what`);
+    });
   }
   if (strict && new Set(script.panels.map(panel => panel.shot.size)).size < script.panels.length) problems.push('the three panels must use three different shot sizes (for example wide, medium, close)');
   script.questions = [];
@@ -1223,6 +1263,10 @@ export function validateScript(raw, { last = false, strict = false, known = '', 
   script.facts = (Array.isArray(raw?.facts) ? raw.facts : []).map(fact => text(fact, 200)).filter(Boolean).slice(0, 3);
   if (problems.length) throw new Error(`script rejected: ${problems.join('; ')}`);
   return script;
+}
+
+export function cleanExtras(raw) {
+  return (Array.isArray(raw) ? raw : []).map(item => ({ name: text(item?.name, 50), look: text(item?.look, 220) })).filter(item => item.name && item.look).slice(0, 5);
 }
 
 // The fail-safe for decision points: a second reader with no stake in the script tries to break
@@ -1323,7 +1367,7 @@ async function writeScript(story, chapter) {
     cost += reply.cost;
     try {
       // The last round only has to be well-formed, so a fussy check never stalls the story.
-      const script = validateScript(reply.value, { last, strict: round < 2, known, tempo, asking, layout });
+      const script = validateScript(reply.value, { last, strict: round < 2, known, tempo, asking, layout, cast: story.cast.map(c => c.name) });
       // One sceptical read per chapter: it may send the narrator back once.
       if (!last && !checks.length) {
         const check = await critique(story, script);

@@ -283,3 +283,6 @@ a.jump { display: inline-block; color: inherit; font-weight: 800; }
 .sound { flex: none; }
 #sound[hidden] + .account { margin-left: auto; }
 @media (max-width: 480px) { .masthead .strap { display: none; } }
+
+.pager > button { display: grid; place-items: center; padding: 0; line-height: 0; }
+.star[hidden] { display: none; }

@@ -165,6 +165,7 @@ $('signin-form').addEventListener('submit', async event => {
   } catch (error) { $('signin-error').textContent = error.message; }
 });
 function paintStar(star) {
+  star.hidden = !me.user; // favourites belong to an account
   const on = isFav(Number(star.dataset.n));
   star.classList.toggle('on', on);
   star.textContent = on ? '★' : '☆';
