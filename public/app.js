@@ -1,5 +1,6 @@
 // The reader. It draws everything from GET /api/story; all story text goes in with textContent.
 import { placeLetters, tailOf, toFrame } from './layout.js';
+import { weather } from './fx.js';
 
 const $ = id => document.getElementById(id);
 const el = (tag, cls, text) => {
@@ -408,12 +409,14 @@ function go(n, push = true) {
 }
 
 let behindOpen = (() => { try { return localStorage.getItem('behind') === '1'; } catch { return false; } })();
-// One effect from the library over one picture: a CSS layer, aimed at the spot it comes from
+// One effect from the library over one picture, aimed at the spot it comes from
 // and blown the way the picture check saw.
 function addFx(figure, art, fx) {
   art.querySelector('.fx')?.remove();
   figure.classList.remove('hit-shake', 'hit-flash');
   if (!fx?.kind) return;
+  // Weather and particles are drawn live on a canvas (fx.js); light and impact stay in the style sheet.
+  if (weather(art, fx, art.querySelector('img'))) return;
   const layer = el('i', `fx fx-${fx.kind}${fx.at ? ' spot' : ''}${fx.wind ? ` wind-${fx.wind}` : ''}`);
   if (fx.at) { layer.style.setProperty('--x', `${fx.at[0] * 100}%`); layer.style.setProperty('--y', `${fx.at[1] * 100}%`); }
   art.append(layer);
@@ -494,7 +497,7 @@ function drawChapter(chapter) {
         // The director picks the moving effect per panel while arranging; saved for all readers.
         const pick = el('select', 'fx-pick');
         pick.setAttribute('aria-label', 'Effect on this panel');
-        for (const name of ['none', 'rain', 'snow', 'fog', 'dust', 'sparks', 'embers', 'glare', 'flicker', 'shake', 'flash']) { const option = el('option', '', name === 'none' ? 'no effect' : name); option.value = name; option.selected = name === (panel.fx?.kind || 'none'); pick.append(option); }
+        for (const name of ['none', 'rain', 'snow', 'fog', 'dust', 'ash', 'sparks', 'embers', 'fireflies', 'glare', 'flicker', 'shake', 'flash']) { const option = el('option', '', name === 'none' ? 'no effect' : name); option.value = name; option.selected = name === (panel.fx?.kind || 'none'); pick.append(option); }
         pick.onchange = async () => {
           const response = await fetch('/api/admin/effect', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ chapter: chapter.n, panel: index, effect: pick.value }) });
           if (!response.ok) return;

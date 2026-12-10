@@ -369,6 +369,8 @@ body.arranging .frame { cursor: default; }
 .frame .art { position: absolute; inset: 0; overflow: hidden; }
 .frame.blank .art { display: none; }
 .frame .fx { position: absolute; inset: 0; pointer-events: none; z-index: 1; --x: 50%; --y: 50%; }
+/* Weather and particles are drawn live on a canvas by fx.js. */
+.frame canvas.fx { width: 100%; height: 100%; display: block; }
 @media (prefers-reduced-motion: no-preference) {
   .frame .art img { animation: drift-a 13s ease-in-out infinite alternate; transform-origin: 50% 50%; will-change: transform; }
   .frame .art.drift-1 img { animation-name: drift-b; animation-duration: 16s; }
