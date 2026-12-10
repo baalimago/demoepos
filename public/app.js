@@ -424,12 +424,12 @@ function go(n, push = true) {
 let behindOpen = (() => { try { return localStorage.getItem('behind') === '1'; } catch { return false; } })();
 // One effect from the library over one picture, aimed at the spot it comes from
 // and blown the way the picture check saw.
-function addFx(figure, art, fx, keep = null, ground = null) {
+function addFx(figure, art, fx, keep = null, ground = null, ledges = null) {
   art.querySelectorAll('.fx').forEach(old => old.remove());
   figure.classList.remove('hit-shake', 'hit-flash');
   // The glow of the picture's lights, and weather and particles, are drawn live on a canvas (fx.js);
   // strong light and impact stay in the style sheet.
-  if (weather(art, fx, art.querySelector('img'), keep, ground) || !fx?.kind) return;
+  if (weather(art, fx, art.querySelector('img'), keep, ground, ledges) || !fx?.kind) return;
   const layer = el('i', `fx fx-${fx.kind}${fx.at ? ' spot' : ''}${fx.wind ? ` wind-${fx.wind}` : ''}`);
   if (fx.at) { layer.style.setProperty('--x', `${fx.at[0] * 100}%`); layer.style.setProperty('--y', `${fx.at[1] * 100}%`); }
   art.append(layer);
@@ -504,7 +504,7 @@ function drawChapter(chapter) {
       figure.classList.add(`energy-${panel.energy || 'calm'}`);
       figure.addEventListener('click', event => { if (figure.classList.contains('later')) { event.stopPropagation(); stepPanel(1); } }, true);
       art.append(img);
-      if (!calm) addFx(figure, art, panel.fx, panel.keep, panel.ground);
+      if (!calm) addFx(figure, art, panel.fx, panel.keep, panel.ground, panel.ledges);
       frame.append(art);
       if (director) {
         // The director picks the moving effect per panel while arranging; saved for all readers.
@@ -515,7 +515,7 @@ function drawChapter(chapter) {
           const response = await fetch('/api/admin/effect', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ chapter: chapter.n, panel: index, effect: pick.value }) });
           if (!response.ok) return;
           panel.fx = pick.value === 'none' ? null : { kind: pick.value, at: panel.fx?.at || null, wind: panel.fx?.wind || null };
-          void figure.offsetWidth; addFx(figure, art, panel.fx, panel.keep, panel.ground);
+          void figure.offsetWidth; addFx(figure, art, panel.fx, panel.keep, panel.ground, panel.ledges);
         };
         frame.append(pick);
       }

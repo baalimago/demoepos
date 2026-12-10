@@ -218,13 +218,17 @@ function floorOf(layer) {
   for (let c = 0; c < cols; c++) { const near = Array.from(raw.slice(Math.max(0, c - 8), c + 9)).sort(); floor[c] = near[near.length >> 1] * h; }
   return floor;
 }
-// ---- lying snow ----
-// Snow that has come to rest lies in blankets, not dots: along a ledge it is one smooth cap, thickest
-// in the middle of the span and thinning to nothing at the ends, bright on top and blue-grey in its
-// own shadow underneath; on the ground it lies in low, long drifts. Every blanket is a row of
-// heights that the flakes add to and that slumps toward its neighbours, so it stays smooth.
-// Blankets form in three places: on the floor painted in the picture, on the picture's long level
-// ledges, and on top of the captions and speech bubbles. Never on a person.
+// ---- lying snow: a sand table laid over the picture ----
+// Snow that comes to rest is simulated the way falling-sand games do it: the picture is covered by
+// a grid of small cells, and every cell is empty, part of a ledge, or a grain of snow. A flake that
+// reaches a cell with something to rest on becomes a grain there; a grain with nothing under it
+// falls, and one perched on a steep edge rolls off (snow holds a steeper slope than sand, so it
+// rolls only where the drop is two cells or more). Grains that roll off the end of a ledge fall on
+// as small clumps and land on whatever is below. Nothing tests flake against flake: the grid is the
+// only record of where the snow is.
+// The picture is flat but the scene is deep, so every ledge and every grain has a depth, and a
+// flake rests only on things at its own depth: a far flake passes behind a near ledge. The floor is
+// a plane seen at a slant: a far flake lands at its back, a near one at the front. Never on a person.
 function onPerson(layer, x, y, loose = 0) {
   for (const subject of layer.keep || []) {
     if (subject.kind !== 'figure' && subject.kind !== 'face') continue;
@@ -233,111 +237,196 @@ function onPerson(layer, x, y, loose = 0) {
   }
   return false;
 }
-function blanket(xs, base, most, deep = 1) { return { xs, base, h: new Float32Array(xs.length), most, deep, top: Math.min(...base), foot: Math.max(...base) }; }
-function addSnow(cap, x, amount) {
-  const n = cap.xs.length; let i = clamp(Math.round(((x - cap.xs[0]) / (cap.xs[n - 1] - cap.xs[0] || 1)) * (n - 1)), 0, n - 1);
-  for (let hop = 0; hop < 4; hop++) { const next = i + (Math.random() < 0.5 ? -1 : 1); if (next >= 0 && next < n && cap.h[next] < cap.h[i] - 0.15) i = next; else break; } // it rolls to a lower place
-  const limit = cap.most * Math.sin((Math.PI * (i + 0.5)) / n) ** (cap.ground ? 1.3 : 0.7); // thin at the ends of the span
-  if (cap.h[i] >= limit) return;
-  cap.h[i] += amount;
-  for (let k = Math.max(1, i - 4); k < Math.min(n - 1, i + 5); k++) cap.h[k] += ((cap.h[k - 1] + cap.h[k + 1]) / 2 - cap.h[k]) * 0.4;
-}
-function buildBlankets(layer) {
-  const { w, h, u } = layer, m = layer.map, caps = [];
-  // the floor: a few long drifts lying across it, small and thin far back, broad up front
-  const floor = layer.floor = floorOf(layer);
-  for (let tries = 0, made = 0; tries < 40 && made < clamp(Math.round(w / (30 * u)), 7, 20); tries++) {
-    const x = rnd(0.03, 0.97) * w, top = floor[clamp((x / w) * GW | 0, 0, GW - 1)]; if (!(top < h)) continue;
-    const deep = Math.random() ** 0.8, y = top + (h - top) * (0.08 + 0.9 * deep), half = (9 + 22 * deep) * u * rnd(0.7, 1.3);
-    if (onPerson(layer, x, y, 0.02) || onPerson(layer, x - half, y) || onPerson(layer, x + half, y)) continue;
-    const n = Math.max(7, Math.round((half * 2) / (3 * u))), xs = Float32Array.from({ length: n }, (_, i) => x - half + (i / (n - 1)) * half * 2);
-    caps.push({ ...blanket(xs, new Float32Array(n).fill(y), (4 + 10 * deep) * u, deep), ground: true }); made++;
+const EMPTY = 0, LEDGE = 1, ON_LEDGE = 2, ON_FLOOR = 3, BARRED = 4;
+const DEBUG = typeof location !== 'undefined' && /[?&]fxdebug\b/.test(location.search);
+function buildSand(layer) {
+  const { w, h, u } = layer, m = layer.map;
+  const cols = Math.round(w / (2 * u)), rows = Math.round((h * cols) / w), size = cols * rows, cell = w / cols;
+  const sand = layer.sand = { cols, rows, cell, what: new Uint8Array(size), depth: new Uint8Array(size), floor: new Int16Array(cols).fill(-1), count: 0, dirty: true, shown: -9, clumps: [], trickle: 0 };
+  // people first: nothing rests on them and no ledge is read off them
+  for (const subject of layer.keep || []) {
+    if (subject.kind !== 'figure' && subject.kind !== 'face') continue;
+    const [x0, y0, x1, y1] = subject.box, loose = 0.015;
+    for (let y = Math.max(0, Math.floor((y0 - loose) * rows)); y < Math.min(rows, Math.ceil((y1 + loose) * rows)); y++) for (let x = Math.max(0, Math.floor((x0 - loose) * cols)); x < Math.min(cols, Math.ceil((x1 + loose) * cols)); x++) sand.what[x + cols * y] = BARRED;
   }
-  // the ledges: runs of level edge at least a twentieth of the picture long, none of them on a person
-  if (m) {
-    const used = new Uint8Array(m.gw * m.gh), cw = w / m.gw, ch = h / m.gh;
-    for (let y = 2; y < m.gh * 0.9; y++) for (let x = 1; x < m.gw - 1; x++) {
-      if (!m.ledge[x + m.gw * y] || used[x + m.gw * y]) continue;
-      const run = []; let cx = x, cy = y;
-      for (;;) { used[cx + m.gw * cy] = 1; run.push([cx, cy]); const next = [0, -1, 1].map(d => cy + d).find(ny => ny > 0 && ny < m.gh && m.ledge[cx + 1 + m.gw * ny] && !used[cx + 1 + m.gw * ny]); if (next === undefined || cx + 1 >= m.gw - 1) break; cx++; cy = next; }
-      if (run.length < 5 || run.some(([rx, ry]) => onPerson(layer, (rx + 0.5) * cw, (ry + 0.5) * ch, 0.03))) continue;
-      const xs = Float32Array.from(run, ([rx]) => (rx + 0.5) * cw), base = Float32Array.from(run, ([, ry], i) => ((run[Math.max(0, i - 1)][1] + ry + run[Math.min(run.length - 1, i + 1)][1]) / 3 + 0.5) * ch);
-      caps.push(blanket(xs, base, clamp(2 + run.length * 0.22, 2.5, 5.5) * u));
+  const floor = floorOf(layer);
+  for (let x = 0; x < cols; x++) { const top = floor[clamp(((x + 0.5) / cols) * GW | 0, 0, GW - 1)]; if (top < h) sand.floor[x] = clamp(Math.round(top / cell), 0, rows - 2); }
+  // The ledges. The picture check names them for new chapters (lines along the tops of things, each
+  // with a depth); each is then pulled onto the nearest real edge in the picture. A picture with no
+  // named ledges gathers snow on its floor only: edges read off the picture alone put snow on the wrong things.
+  const lines = [];
+  if (layer.ledgeLines?.length) {
+    for (const { line: [x0, y0, x1, y1], depth } of layer.ledgeLines) {
+      const n = Math.max(2, Math.round((x1 - x0) * cols)), points = [];
+      for (let i = 0; i <= n; i++) points.push([(x0 + ((x1 - x0) * i) / n) * w, (y0 + ((y1 - y0) * i) / n) * h]);
+      if (m) { // move each end up or down, by up to 4% of the picture, to where the edge under the line is strongest
+        let best = [0, 0], most = -1; const last = points.length - 1;
+        for (let s0 = -4; s0 <= 4; s0++) for (let s1 = -4; s1 <= 4; s1++) {
+          let sum = 0;
+          for (let i = 0; i <= last; i++) { const gx = clamp((points[i][0] / w) * m.gw | 0, 1, m.gw - 2), gy = clamp(Math.round((points[i][1] / h) * m.gh + s0 + ((s1 - s0) * i) / last), 1, m.gh - 2), k = gx + m.gw * gy; sum += Math.abs(m.lum[k + m.gw] - m.lum[k - m.gw]); }
+          sum *= 1 - (Math.abs(s0) + Math.abs(s1)) * 0.03; if (sum > most) { most = sum; best = [s0, s1]; }
+        }
+        for (let i = 0; i <= last; i++) points[i][1] += ((best[0] + ((best[1] - best[0]) * i) / last) / m.gh) * h;
+      }
+      lines.push({ points, depth: depth === 'near' ? 0.88 : depth === 'far' ? 0.4 : 0.64 });
     }
   }
-  layer.caps = caps;
-}
-function lettering(layer) { // the tops of the captions and bubbles, measured now and then, since they can move
-  if (layer.t - (layer.topsAt ?? -9) < 1.5) return layer.tops;
-  layer.topsAt = layer.t; layer.tops = [];
-  const frame = layer.art.parentElement, box = layer.canvas.getBoundingClientRect(), u = layer.u; if (!frame) return layer.tops;
-  frame.querySelectorAll('.caption, .bubble').forEach((letter, index) => {
-    const r = letter.getBoundingClientRect(); if (r.width < 30 || getComputedStyle(letter).opacity === '0') return;
-    const round = Math.min(parseFloat(getComputedStyle(letter).borderTopLeftRadius) || 0, r.height / 2), x0 = r.left - box.left + round * 0.6, x1 = r.right - box.left - round * 0.6, y = r.top - box.top;
-    if (y < 6 * u || x1 - x0 < 20) return; // nothing lies on a caption pressed against the top of the frame
-    const key = `${index}:${Math.round(x0)}:${Math.round(y)}`, n = Math.max(6, Math.round((x1 - x0) / (4 * u)));
-    layer.tops.push(layer.onLetters[key] ||= blanket(Float32Array.from({ length: n }, (_, i) => x0 + (i / (n - 1)) * (x1 - x0)), new Float32Array(n).fill(y + 0.5), 4.5 * u));
-  });
-  return layer.tops;
-}
-function landOn(layer, p) { // does this flake come to rest on a ledge or on the lettering?
-  if (p.z < 0.4) return false;
-  for (const group of [lettering(layer), layer.caps || []]) for (const cap of group) {
-    if (cap.ground || p.x < cap.xs[0] || p.x > cap.xs[cap.xs.length - 1] || p.y < cap.top - 4 || p.y > cap.foot + 3) continue;
-    const i = clamp(Math.round(((p.x - cap.xs[0]) / (cap.xs[cap.xs.length - 1] - cap.xs[0])) * (cap.xs.length - 1)), 0, cap.xs.length - 1);
-    if (Math.abs(p.y - (cap.base[i] - cap.h[i])) > 2.5 * layer.u) continue;
-    addSnow(cap, p.x, (0.5 + p.z * 0.6) * layer.u); return true;
-  }
-  return false;
-}
-function paintBlankets(layer, g) {
-  const u = layer.u;
-  for (const cap of [...(layer.caps || []), ...(layer.tops || [])]) {
-    const n = cap.xs.length; let most = 0; for (let i = 0; i < n; i++) if (cap.h[i] > most) most = cap.h[i];
-    if (most < 0.35 * u) continue;
-    const flat = cap.ground ? 0.85 : 1, show = Math.min(1, most / (1.2 * u)); // ground drifts are seen at a slant
-    // its own shadow first: a soft dark line under the overhang
-    g.globalAlpha = 0.32 * show; g.strokeStyle = '#000'; g.lineWidth = 1.4 * u; g.lineCap = 'round'; g.beginPath();
-    for (let i = 0; i < n; i++) if (cap.h[i] > 0.3 * u) { const y = cap.base[i] + (cap.ground ? cap.h[i] * 0.3 : 0) + 1.1 * u; g.moveTo(cap.xs[i] - 2 * u, y); g.lineTo(cap.xs[i] + 2 * u, y); }
-    g.stroke();
-    const shade = g.createLinearGradient(0, cap.top - most * flat, 0, cap.foot + 1.5 * u);
-    shade.addColorStop(0, 'rgb(250,252,255)'); shade.addColorStop(0.55, 'rgb(232,240,250)'); shade.addColorStop(1, 'rgb(158,176,202)');
-    g.globalAlpha = 0.97 * show; g.fillStyle = shade; g.beginPath();
-    g.moveTo(cap.xs[0] - 1.5 * u, cap.base[0] + 0.8 * u);
-    for (let i = 0; i < n; i++) { // a smooth rounded top through the heights
-      const x = cap.xs[i], y = cap.base[i] - cap.h[i] * flat, nx = i < n - 1 ? cap.xs[i + 1] : x + 1.5 * u, ny = i < n - 1 ? cap.base[i + 1] - cap.h[i + 1] * flat : cap.base[i] + 0.8 * u;
-      if (i === 0) g.quadraticCurveTo(x - 1.5 * u, y, x, y);
-      g.quadraticCurveTo(x, y, (x + nx) / 2, (y + ny) / 2);
+  for (const { points, depth } of lines) {
+    let last = -1;
+    for (let x = Math.max(0, Math.round(points[0][0] / cell)); x <= Math.round(points[points.length - 1][0] / cell) && x < cols; x++) {
+      const px = (x + 0.5) * cell; let i = 0; while (i < points.length - 2 && points[i + 1][0] < px) i++;
+      const f = clamp((px - points[i][0]) / (points[i + 1][0] - points[i][0] || 1), 0, 1), y = clamp(Math.round((points[i][1] * (1 - f) + points[i + 1][1] * f) / cell), 1, rows - 1);
+      // a ledge that steps down or up is filled in, so no grain slips through the corner of a step
+      for (let yy = last < 0 ? y : Math.min(last, y); yy <= (last < 0 ? y : Math.max(last, y)); yy++) { const k = x + cols * yy; if (sand.what[k] === EMPTY) { sand.what[k] = LEDGE; sand.depth[k] = Math.round(255 * depth); } }
+      last = y;
     }
-    g.lineTo(cap.xs[n - 1] + 1.5 * u, cap.base[n - 1] + 0.8 * u);
-    for (let i = n - 1; i >= 0; i--) g.lineTo(cap.xs[i], cap.base[i] + (cap.ground ? cap.h[i] * 0.3 : cap.h[i] > 0.3 * u ? 0.9 * u : 0)); // a drift's near edge curves toward us; a cap bulges a little over its ledge
-    g.closePath(); g.shadowColor = 'rgba(236,243,252,0.9)'; g.shadowBlur = 2.5 * u * layer.ratio; g.fill(); g.shadowBlur = 0; g.shadowColor = 'transparent';
+  }
+  // it has been snowing for a while before we looked
+  for (let n = 0; n < 30 * 14 * (w / 600); n++) fine(layer);
+}
+// Would the cell (x, y) hold up a grain at depth z (0 far to 255 near)?
+function holds(sand, x, y, z) {
+  if (x < 0 || x >= sand.cols) return false;
+  if (y >= sand.rows) return sand.floor[x] >= 0 && z > 240;
+  const k = x + sand.cols * y, what = sand.what[k];
+  if (what === LEDGE || what === ON_LEDGE) return Math.abs(sand.depth[k] - z) < 44;
+  if (what === ON_FLOOR) return Math.abs(sand.depth[k] - z) < 26;
+  if (what === BARRED) return false;
+  const top = sand.floor[x]; // the floor holds a far grain at its back and a near grain at its front
+  if (top < 0) return false;
+  const row = top + (sand.rows - 1 - top) * clamp((z - 64) / 191, 0, 1);
+  return y > row && y <= row + 2;
+}
+const isSnow = what => what === ON_LEDGE || what === ON_FLOOR;
+// A grain arrives in the empty cell (x, y): it falls, rolls off anything too steep, and comes to rest.
+function settle(layer, x, y, z) {
+  const sand = layer.sand, { cols, rows, what, depth, cell } = sand;
+  for (let step = 0, fell = 0; step < 60; step++) {
+    if (x < 0 || x >= cols || y < 0 || y >= rows || what[x + cols * y] !== EMPTY) return; // off the picture, or onto a person: gone
+    if (!holds(sand, x, y + 1, z)) { // nothing under it: it drops, and after a short drop it is a clump in the air again
+      y++; if (++fell > 3) { sand.clumps.push({ x: (x + 0.5) * cell, y: (y + 0.5) * cell, z, v: 34 * layer.u, row: y }); return; }
+      continue;
+    }
+    fell = 0;
+    const first = Math.random() < 0.5 ? -1 : 1; let rolled = false;
+    for (const side of [first, -first]) {
+      const nx = x + side; if (nx < 0 || nx >= cols || y + 2 >= rows) continue;
+      if (what[nx + cols * y] === EMPTY && what[nx + cols * (y + 1)] === EMPTY && what[nx + cols * (y + 2)] === EMPTY && !holds(sand, nx, y + 1, z) && !holds(sand, nx, y + 2, z) && Math.random() < 0.85) { x = nx; y++; rolled = true; break; }
+    }
+    if (!rolled) break;
+  }
+  const k = x + cols * y, under = y + 1 < rows ? what[k + cols] : EMPTY, onLedge = under === LEDGE || under === ON_LEDGE;
+  const d = isSnow(under) || under === LEDGE ? depth[k + cols] : z;
+  // a far ledge carries a thin cap and a near one a thick one; the floor only ever a dusting with small heaps
+  let below = 0; while (y + 1 + below < rows && isSnow(what[k + cols * (1 + below)])) below++;
+  if (below >= (onLedge ? 2 + Math.round((d / 255) * 4) : 1 + Math.round((d / 255) * 3))) return;
+  // On bare floor most flakes melt; snow takes where snow already lies, so the floor gathers small heaps, not an even speckle.
+  if (!onLedge && !isSnow(under) && !isSnow(what[k - 1]) && !isSnow(what[k + 1]) && !isSnow(what[k - 2]) && !isSnow(what[k + 2]) && Math.random() > 0.12) return;
+  what[k] = onLedge ? ON_LEDGE : ON_FLOOR; depth[k] = d; sand.count++; sand.dirty = true;
+}
+// Does something moving down column x from row r0 to row r1 come to rest? Returns the row, or -1.
+function rest(sand, x, r0, r1, z) {
+  if (x < 0 || x >= sand.cols) return -1;
+  for (let r = Math.max(0, r0); r <= r1 && r < sand.rows; r++) if (sand.what[x + sand.cols * r] === EMPTY && holds(sand, x, r + 1, z)) return r;
+  return -1;
+}
+// The fine snow, too small to see falling, comes straight down and settles as well.
+function fine(layer) {
+  const sand = layer.sand, x = rnd(sand.cols) | 0, z = Math.round(255 * (Math.random() ** 1.6 * 0.75 + 0.25)), r = rest(sand, x, 0, sand.rows - 1, z);
+  if (r >= 0) settle(layer, x, r, z);
+}
+function stepSand(layer) {
+  const sand = layer.sand, { cols, rows, what, cell } = sand, dt = layer.dt;
+  for (sand.trickle += dt * 14 * (layer.w / 600); sand.trickle >= 1; sand.trickle--) fine(layer);
+  for (let i = sand.clumps.length - 1; i >= 0; i--) { // what rolled off a ledge falls on to the next thing below
+    const c = sand.clumps[i]; c.v = Math.min(c.v + 160 * layer.u * dt, 150 * layer.u); c.y += c.v * dt;
+    const x = c.x / cell | 0, r1 = c.y / cell | 0, r = rest(sand, x, c.row, r1, c.z); c.row = r1;
+    if (r >= 0 || r1 >= rows) { sand.clumps.splice(i, 1); if (r >= 0) settle(layer, x, r, c.z); }
+  }
+  // it never buries the picture: past a fair covering, the top of a heap somewhere melts away
+  for (let tries = 0; sand.count > cols * rows * 0.03 && tries < 8; tries++) {
+    const x = rnd(cols) | 0; for (let y = 0; y < rows; y++) { const k = x + cols * y; if (isSnow(what[k])) { what[k] = EMPTY; sand.count--; sand.dirty = true; break; } }
+  }
+}
+// The grid says where the snow is; what is drawn is its surface. Every run of snow cells that
+// touch becomes one smooth shape through the tops and undersides of its columns: white on top,
+// blue-grey along its underside, with a thin shadow where it meets what it lies on.
+function drawSand(layer) {
+  const sand = layer.sand, { cols, rows, what, depth, cell } = sand, strips = [], open = [];
+  for (let x = 0; x <= cols; x++) {
+    const next = [];
+    if (x < cols) for (let y = 0; y < rows; y++) {
+      if (!isSnow(what[x + cols * y])) continue;
+      const top = y; let sum = 0; while (y < rows && isSnow(what[x + cols * y])) { sum += depth[x + cols * y]; y++; }
+      const seg = { top, bot: y, near: sum / (y - top) / 255 };
+      const at = open.findIndex(strip => !strip.taken && top <= strip.last.bot + 1 && y >= strip.last.top - 1);
+      const strip = at >= 0 ? open[at] : { x0: x, tops: [], bots: [], near: 0 };
+      strip.tops.push(top); strip.bots.push(y); strip.near += seg.near; strip.last = seg; strip.taken = true; next.push(strip);
+    }
+    for (const strip of open) if (!strip.taken) strips.push(strip);
+    open.length = 0; for (const strip of next) { strip.taken = false; open.push(strip); }
+  }
+  const [canvas, g] = sand.sheet || (sand.sheet = sheet(layer));
+  g.clearRect(0, 0, layer.w, layer.h);
+  const even = values => { let out = Float32Array.from(values); for (let pass = 0; pass < 2; pass++) { const from = out; out = from.map((v, i) => (from[Math.max(0, i - 1)] + 2 * v + from[Math.min(from.length - 1, i + 1)]) / 4); } return out; };
+  const curve = (path, xs, ys, back) => { // a smooth line through the points, forwards or backwards
+    const n = xs.length;
+    for (let j = 0; j < n; j++) { const i = back ? n - 1 - j : j, k = back ? Math.max(0, i - 1) : Math.min(n - 1, i + 1); path.quadraticCurveTo(xs[i], ys[i], (xs[i] + xs[k]) / 2, (ys[i] + ys[k]) / 2); }
+  };
+  const shapes = [];
+  for (const strip of strips) {
+    const n = strip.tops.length, near = strip.near / n, lone = n < 3;
+    const xs = Float32Array.from({ length: n }, (_, i) => (strip.x0 + i + 0.5) * cell), tops = even(strip.tops).map(v => v * cell), bots = even(strip.bots).map(v => v * cell);
+    const left = xs[0] - cell * (lone ? 0.9 : 1.1), right = xs[n - 1] + cell * (lone ? 0.9 : 1.1), y0 = bots[0] - Math.min(cell * 0.5, (bots[0] - tops[0]) / 2), y1 = bots[n - 1] - Math.min(cell * 0.5, (bots[n - 1] - tops[n - 1]) / 2);
+    const body = new Path2D(); body.moveTo(left, y0); curve(body, xs, tops, false); body.quadraticCurveTo(right, tops[n - 1], right, y1); body.quadraticCurveTo(right, bots[n - 1], xs[n - 1], bots[n - 1]); curve(body, xs, bots, true); body.quadraticCurveTo(left, bots[0], left, y0); body.closePath();
+    const foot = new Path2D(); foot.moveTo(left, bots[0]); curve(foot, xs, bots, false); foot.lineTo(right, bots[n - 1]);
+    shapes.push({ body, foot, near, thick: Math.max(...strip.bots.map((bot, i) => bot - strip.tops[i])) });
+  }
+  g.lineCap = 'round'; g.lineJoin = 'round';
+  for (const { foot, near } of shapes) { g.globalAlpha = 0.34; g.strokeStyle = '#000'; g.lineWidth = cell * (0.9 + near * 0.5); g.translate(0, cell * 0.45); g.stroke(foot); g.translate(0, -cell * 0.45); } // its shadow on what it lies on
+  for (const { body, near } of shapes) { g.globalAlpha = 0.74 + 0.22 * near; g.fillStyle = 'rgb(246,249,255)'; g.fill(body); }
+  g.globalCompositeOperation = 'source-atop'; // its own shade, along the underside, only where there is snow
+  for (const { foot, thick } of shapes) { g.globalAlpha = 0.6; g.strokeStyle = 'rgb(150,170,204)'; g.lineWidth = cell * Math.min(2.6, 0.7 + thick * 0.5); g.stroke(foot); }
+  g.globalCompositeOperation = 'source-over'; g.globalAlpha = 1;
+  sand.picture = canvas;
+}
+function paintSand(layer, g) {
+  const sand = layer.sand, { cols, rows, what, depth } = sand;
+  if (sand.dirty && layer.t - sand.shown > 0.15) { sand.dirty = false; sand.shown = layer.t; drawSand(layer); }
+  g.globalAlpha = 1;
+  if (sand.picture) g.drawImage(sand.picture, 0, 0, layer.w, layer.h);
+  for (const c of sand.clumps) stamp(g, SNOW, c.x, c.y, (1.2 + c.z / 255) * layer.u, 0.85);
+  if (DEBUG) {
+    const cell = sand.cell; g.globalAlpha = 0.8;
+    for (let k = 0; k < cols * rows; k++) { if (what[k] === LEDGE) { g.fillStyle = `hsl(${depth[k]}, 100%, 50%)`; g.fillRect((k % cols) * cell, (k / cols | 0) * cell, cell, cell); } }
+    g.fillStyle = '#0f0'; for (let x = 0; x < cols; x++) if (sand.floor[x] >= 0) g.fillRect(x * cell, sand.floor[x] * cell, cell, 1);
+    g.strokeStyle = '#08f'; for (const subject of layer.keep || []) { const [x0, y0, x1, y1] = subject.box; g.strokeRect(x0 * layer.w, y0 * layer.h, (x1 - x0) * layer.w, (y1 - y0) * layer.h); }
+    g.globalAlpha = 1;
   }
 }
 
 const KINDS = {
   snow: {
     count: (area, u) => clamp(area / (4200 * u * u), 44, 180),
-    init(layer) { layer.caps = null; layer.onLetters = {}; layer.tops = []; layer.topsAt = -9; layer.trickle = 0; },
-    birth: (layer, p, first) => fallBirth(layer, p, first, SNOW_OPTS),
+    init(layer) { layer.sand = null; },
+    birth(layer, p, first) { fallBirth(layer, p, first, SNOW_OPTS); p.row = null; },
     move(layer, p, dt, t) {
+      const before = p.y;
       fallMove(layer, p, dt, t, SNOW_OPTS);
-      if (!layer.caps) { if (!layer.map && !layer.groundBoxes) return; buildBlankets(layer); }
-      // The ground: each flake is bound for one of the drifts lying under it, and adds to it.
-      if (p.land === undefined && p.y > layer.h * 0.4) {
-        const under = layer.caps.filter(cap => cap.ground && p.x > cap.xs[0] && p.x < cap.xs[cap.xs.length - 1]);
-        p.drift = under.length && p.z > 0.35 ? under[rnd(under.length) | 0] : null; p.land = p.drift ? p.drift.base[0] : Infinity;
-      }
-      if (p.drift && p.y >= p.land - p.drift.h[0]) { addSnow(p.drift, p.x, (0.9 + p.z * 1.1) * layer.u); fallBirth(layer, p, false, SNOW_OPTS); return; }
-      if (landOn(layer, p)) fallBirth(layer, p, false, SNOW_OPTS);
+      const sand = layer.sand; if (!sand) return;
+      const x = p.x / sand.cell | 0, r1 = p.y / sand.cell | 0, z = Math.round(p.z * 255);
+      const r = p.y >= before ? rest(sand, x, p.row ?? r1, r1, z) : -1; p.row = r1;
+      if (r < 0) return;
+      settle(layer, x, r, z); if (p.z > 0.7) settle(layer, x + 1, r, z); // a big near flake is more than one grain
+      fallBirth(layer, p, false, SNOW_OPTS); p.row = null;
     },
-    tick(layer) { // the fine snow, too small to see falling, settles everywhere as well
-      if (!layer.caps || (layer.trickle += layer.dt * 30) < 1) return;
-      const all = [...layer.caps, ...layer.tops];
-      for (; layer.trickle >= 1; layer.trickle--) { const cap = all[rnd(all.length) | 0]; if (cap) addSnow(cap, rnd(cap.xs[0], cap.xs[cap.xs.length - 1]), (cap.ground ? 1 : 0.35) * layer.u); }
+    tick(layer) {
+      if (!layer.sand) { if (!layer.map && !layer.groundBoxes) return; buildSand(layer); }
+      stepSand(layer);
     },
     paint(layer, g) {
-      paintBlankets(layer, g); g.globalAlpha = 1;
+      if (layer.sand) paintSand(layer, g);
+      g.globalAlpha = 1;
       for (const p of layer.parts) stamp(g, SNOW, p.x, p.y, p.r, p.a);
     },
   },
@@ -689,11 +778,11 @@ document.addEventListener('visibilitychange', wake);
 // Put a live layer over a picture: the glow of its lights always, and the weather when the
 // effect is one drawn here. Returns false when the kind is one the style sheet draws
 // (glare, flicker, flash, shake), so the caller adds that layer too.
-export function weather(art, fx, img, keep = null, ground = null) {
+export function weather(art, fx, img, keep = null, ground = null, ledges = null) {
   const drawn = CANVAS_KINDS.includes(fx?.kind);
   fx = drawn ? fx : { kind: null, at: null, wind: null };
   const canvas = document.createElement('canvas'); canvas.className = `fx fx-canvas fx-live-${fx.kind || 'lights'}`; canvas.setAttribute('aria-hidden', 'true');
-  const layer = { canvas, g: canvas.getContext('2d'), kind: fx.kind, fx, img, art, keep, groundBoxes: ground, panel: art.closest('.panel'), w: 0, h: 0, u: 1, t: rnd(50), dt: 0.016, seed: rnd(TAU), parts: [], air: makeAir(), seen: false, slow: 0, thin: 1, map: null, tried: false };
+  const layer = { canvas, g: canvas.getContext('2d'), kind: fx.kind, fx, img, art, keep, groundBoxes: ground, ledgeLines: ledges, panel: art.closest('.panel'), w: 0, h: 0, u: 1, t: rnd(50), dt: 0.016, seed: rnd(TAU), parts: [], air: makeAir(), seen: false, slow: 0, thin: 1, map: null, tried: false };
   if (fx.kind === 'frost') { // the clouded pane itself: it blurs and whitens what is behind it, least in the middle
     layer.glass = document.createElement('i'); layer.glass.className = 'fx fx-glass'; layer.glass.setAttribute('aria-hidden', 'true'); art.append(layer.glass);
   }
