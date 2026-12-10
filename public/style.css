@@ -291,7 +291,7 @@ a.jump { display: inline-block; color: inherit; font-weight: 800; }
 .crew summary { cursor: pointer; font-size: 13px; letter-spacing: .1em; text-transform: uppercase; color: var(--muted); padding: 6px 0; }
 .crew .cast { margin-top: 10px; color: var(--ink); }
 .cast li .kind { display: block; font-size: 11.5px; letter-spacing: .12em; text-transform: uppercase; opacity: .7; margin-bottom: 4px; }
-.cast .scores { display: grid; grid-template-columns: repeat(3, 1fr); gap: 4px; margin: 10px 0 8px; }
+.cast .scores { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 4px; margin: 10px 0 8px; }
 .cast .scores div { display: flex; justify-content: space-between; align-items: baseline; gap: 6px; padding: 3px 7px; border: 1.5px solid var(--ink); background: #fff; }
 .cast .scores dt { font-size: 11px; letter-spacing: .06em; text-transform: uppercase; }
 .cast .scores dd { margin: 0; font-weight: 800; font-variant-numeric: tabular-nums; }
