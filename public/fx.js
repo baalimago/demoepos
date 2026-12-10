@@ -153,7 +153,7 @@ function paintShadows(layer, g) {
   const reach = Math.min(layer.w, layer.h);
   for (const shade of shadows) {
     curl(shade.x * 3 + shade.ph, shade.y * 3, layer.t * 0.15, tmp);
-    stamp(g, SHADE, shade.x * layer.w + tmp[0] * 0.03 * reach, shade.y * layer.h + tmp[1] * 0.03 * reach, reach * 0.3, 0.26 + 0.2 * Math.sin(layer.t * shade.fq + shade.ph));
+    stamp(g, SHADE, shade.x * layer.w + tmp[0] * 0.03 * reach, shade.y * layer.h + tmp[1] * 0.03 * reach, reach * 0.32, 0.3 + 0.22 * Math.sin(layer.t * shade.fq + shade.ph));
   }
 }
 // Every light breathes a soft glow of its own colour, a little unevenly, as a lamp does.
@@ -163,8 +163,8 @@ function paintLights(layer, g) {
   for (const light of lights) {
     const beat = 0.72 + 0.28 * (0.6 * Math.sin(layer.t * light.f1 + light.ph) + 0.4 * Math.sin(layer.t * light.f2 + light.ph * 2.3));
     const r = (light.size * layer.w * 3.6 + 14 * layer.u) * (0.9 + 0.14 * beat);
-    stamp(g, dot(light.rgb, 0.08), light.x * layer.w, light.y * layer.h, r, 0.34 * beat);
-    stamp(g, dot(light.rgb, 0.02), light.x * layer.w, light.y * layer.h, r * 2.6, 0.13 * beat);
+    stamp(g, dot(light.rgb, 0.08), light.x * layer.w, light.y * layer.h, r, 0.4 * beat);
+    stamp(g, dot(light.rgb, 0.02), light.x * layer.w, light.y * layer.h, r * 2.8, 0.16 * beat);
   }
   g.globalCompositeOperation = 'source-over';
 }
@@ -201,38 +201,80 @@ function fallMove(layer, p, dt, t, opts) {
   p.y += (p.fall + tmp[1] * opts.swirl * 0.5 * u + tmp2[1]) * dt;
   if (p.y > layer.h + 10 || p.x < -0.15 * layer.w || p.x > 1.15 * layer.w) fallBirth(layer, p, false, opts);
 }
-const SNOW_OPTS = { r0: 0.7, r1: 2.3, v0: 16, v1: 46, a0: 0.3, a1: 0.55, sway: 1, wind: 60, swirl: 16, churn: 0.5 };
+const SNOW_OPTS = { r0: 0.8, r1: 2.5, v0: 16, v1: 46, a0: 0.36, a1: 0.6, sway: 1, wind: 60, swirl: 16, churn: 0.5 };
 const ASH_OPTS = { r0: 0.6, r1: 1.7, v0: 7, v1: 20, a0: 0.3, a1: 0.45, sway: 1.5, wind: 34, swirl: 26, churn: 0.7 };
 
-// Snow that meets a ledge may stay there: a thin line of white that thickens a little, and the oldest flakes melt.
+// Snow that meets a ledge may stay there: on the tops of the captions and speech bubbles lying over
+// the picture, where it builds a small cap, and on ledges in the picture itself, where it draws a
+// line of white that thickens a little. The oldest flakes melt.
+function tops(layer) { // where the lettering's top edges are, measured now and then, since it can move
+  if (layer.t - (layer.topsAt ?? -9) < 1.5) return layer.tops;
+  layer.topsAt = layer.t; layer.tops = [];
+  const frame = layer.art.parentElement, box = layer.canvas.getBoundingClientRect(); if (!frame) return layer.tops;
+  frame.querySelectorAll('.caption, .bubble').forEach((letter, index) => {
+    const r = letter.getBoundingClientRect(); if (!r.width || getComputedStyle(letter).opacity === '0') return;
+    const key = `${index}:${Math.round(r.left - box.left)}:${Math.round(r.top - box.top)}`, round = Math.min(parseFloat(getComputedStyle(letter).borderTopLeftRadius) || 0, r.height / 2);
+    layer.tops.push({ x0: r.left - box.left + round * 0.5, x1: r.right - box.left - round * 0.5, y: r.top - box.top, heap: (layer.heaps[key] ||= {}) });
+  });
+  return layer.tops;
+}
 function settle(layer, p) {
-  const m = layer.map; if (!m || p.z < 0.5) return false;
+  if (p.z < 0.45) return false;
+  for (const top of tops(layer)) {
+    if (p.x < top.x0 || p.x > top.x1 || p.y < top.y - 3 || p.y > top.y + 5 || Math.random() > 0.8) continue;
+    const bin = (p.x - top.x0) / (3.2 * layer.u) | 0, high = top.heap[bin] || 0, edge = Math.min(p.x - top.x0, top.x1 - p.x);
+    if (high >= Math.min(4, 1 + edge / (5 * layer.u)) || high > Math.min(top.heap[bin - 1] ?? 9, top.heap[bin + 1] ?? 9) + 1) continue; // a cap, rounded at its ends, with no towers
+    top.heap[bin] = high + 1;
+    layer.settled.push({ heap: top.heap, bin, x: top.x0 + (bin + rnd(0.2, 0.8)) * 3.2 * layer.u, y: top.y - (0.4 + high * 1.25) * layer.u, r: rnd(1.7, 2.4) * layer.u, round: true, a: 0 });
+    if (layer.settled.length > layer.cap) melt(layer);
+    return true;
+  }
+  const m = layer.map; if (!m) return false;
   const gx = (p.x / layer.w) * m.gw | 0, gy = (p.y / layer.h) * m.gh | 0; if (gx < 1 || gx >= m.gw - 1 || gy < 2 || gy >= m.gh) return false;
   const k = gx + m.gw * gy;
-  if (!m.ledge[k] || Math.random() > 0.4) return false;
+  if (!m.ledge[k] || Math.random() > 0.65) return false;
   if (!m.pile[k]) return settleAt(layer, k, p);
   // Snow is already lying here: build one cell up, or spill to the side. Never a tall stack.
   const side = Math.random() < 0.5 ? -1 : 1;
   if (m.ledge[k + side] && !m.pile[k + side]) return settleAt(layer, k + side, p);
   return !m.pile[k - m.gw] && Math.random() < 0.3 ? settleAt(layer, k - m.gw, p) : false;
 }
+function melt(layer) { const old = layer.settled.shift(); if (old.heap) old.heap[old.bin]--; else layer.map.pile[old.k] = 0; }
 function settleAt(layer, k, p) {
   const m = layer.map; if (m.pile[k]) return false;
   m.pile[k] = 1;
   const cw = layer.w / m.gw, ch = layer.h / m.gh;
   layer.settled.push({ k, x: ((k % m.gw) + rnd(0.2, 0.8)) * cw, y: ((k / m.gw | 0) + rnd(0.3, 0.7)) * ch, r: Math.max(cw * 0.5, p.r), a: 0, born: layer.t });
-  if (layer.settled.length > layer.cap) { const old = layer.settled.shift(); m.pile[old.k] = 0; }
+  if (layer.settled.length > layer.cap) melt(layer);
   return true;
 }
 
 const KINDS = {
   snow: {
-    count: (area, u) => clamp(area / (5200 * u * u), 36, 150),
-    init(layer) { layer.settled = []; layer.cap = 160; },
+    count: (area, u) => clamp(area / (4200 * u * u), 44, 180),
+    init(layer) { layer.settled = []; layer.cap = 420; layer.heaps = {}; layer.topsAt = -9; layer.ground = new Float32Array(Math.ceil(layer.w / 4) + 1).fill(layer.u); },
     birth: (layer, p, first) => fallBirth(layer, p, first, SNOW_OPTS),
-    move(layer, p, dt, t) { fallMove(layer, p, dt, t, SNOW_OPTS); if (settle(layer, p)) fallBirth(layer, p, false, SNOW_OPTS); },
+    move(layer, p, dt, t) {
+      fallMove(layer, p, dt, t, SNOW_OPTS);
+      // The ground: every flake that reaches the foot of the picture adds to a drift there, which
+      // slumps sideways when it gets steep, so it lies in soft uneven banks.
+      const ground = layer.ground, bin = clamp(p.x / 4 | 0, 0, ground.length - 1);
+      if (p.y >= layer.h - ground[bin] && p.x >= 0 && p.x <= layer.w) {
+        const most = layer.h * (0.05 + 0.03 * Math.sin(bin * 0.21 + layer.seed) + 0.02 * Math.sin(bin * 0.057 + layer.seed * 3));
+        let at = bin; for (let hop = 0; hop < 6; hop++) { const next = at + (Math.random() < 0.5 ? -1 : 1); if (next >= 0 && next < ground.length && ground[next] < ground[at] - 1.2 * layer.u) at = next; else break; }
+        if (ground[at] < most) { const add = (0.9 + p.z * 1.6) * layer.u; ground[at] += add; if (at > 0) ground[at - 1] += add * 0.5; if (at < ground.length - 1) ground[at + 1] += add * 0.5; }
+        fallBirth(layer, p, false, SNOW_OPTS); return;
+      }
+      if (settle(layer, p)) fallBirth(layer, p, false, SNOW_OPTS);
+    },
     paint(layer, g) {
-      for (const s of layer.settled) { s.a = Math.min(0.6, s.a + 0.008); g.globalAlpha = s.a; g.drawImage(SNOW, s.x - s.r * 1.6, s.y - s.r * 0.8, s.r * 3.2, s.r * 1.6); }
+      const ground = layer.ground, { w, h } = layer;
+      g.globalAlpha = 0.92; g.fillStyle = 'rgb(238,244,252)'; g.shadowColor = 'rgba(238,244,252,0.9)'; g.shadowBlur = 5 * layer.u * layer.ratio;
+      g.beginPath(); g.moveTo(-8, h + 8); g.lineTo(-8, h - ground[0]);
+      for (let bin = 0; bin < ground.length; bin++) g.lineTo(bin * 4 + 2, h - (ground[Math.max(0, bin - 2)] + ground[Math.max(0, bin - 1)] * 2 + ground[bin] * 3 + ground[Math.min(ground.length - 1, bin + 1)] * 2 + ground[Math.min(ground.length - 1, bin + 2)]) / 9);
+      g.lineTo(w + 8, h - ground[ground.length - 1]); g.lineTo(w + 8, h + 8); g.closePath(); g.fill();
+      g.shadowBlur = 0; g.shadowColor = 'transparent';
+      for (const s of layer.settled) { s.a = Math.min(s.round ? 0.95 : 0.65, s.a + 0.02); if (s.round) stamp(g, SNOW, s.x, s.y, s.r, s.a); else { g.globalAlpha = s.a; g.drawImage(SNOW, s.x - s.r * 1.6, s.y - s.r * 0.8, s.r * 3.2, s.r * 1.6); } }
       for (const p of layer.parts) stamp(g, SNOW, p.x, p.y, p.r, p.a);
     },
   },
@@ -270,7 +312,7 @@ const KINDS = {
       g.strokeStyle = 'rgb(214,228,250)'; g.lineCap = 'round';
       for (let band = 0; band < 3; band++) { // far, middle, near: one stroke each
         const lo = 0.2 + band * 0.27, hi = band === 2 ? 2 : lo + 0.27;
-        g.globalAlpha = 0.2 + band * 0.13; g.lineWidth = (0.7 + band * 0.4) * layer.u; g.beginPath();
+        g.globalAlpha = 0.25 + band * 0.15; g.lineWidth = (0.7 + band * 0.4) * layer.u; g.beginPath();
         for (const p of layer.parts) { if (p.z < lo || p.z >= hi) continue; const len = 0.04 + p.z * 0.02; g.moveTo(p.x, p.y); g.lineTo(p.x - p.vx * len, p.y - p.fall * len); }
         g.stroke();
       }
@@ -283,7 +325,7 @@ const KINDS = {
     },
   },
   dust: {
-    count: (area, u) => clamp(area / (8500 * u * u), 22, 90),
+    count: (area, u) => clamp(area / (6800 * u * u), 28, 110),
     birth(layer, p, first) { p.x = rnd(layer.w); p.y = rnd(layer.h); p.z = rnd(0.2, 1); p.r = (1.6 + p.z * 2.6) * layer.u; p.life = first ? rnd(9) : 0; p.span = rnd(7, 14); p.ph = rnd(TAU); p.fq = rnd(0.7, 2.2); p.vx = p.vy = 0; },
     move(layer, p, dt, t) {
       const { u } = layer; curl(p.x / (130 * u), p.y / (130 * u), t * 0.35, tmp); airAt(layer, p.x, p.y, tmp2);
@@ -294,7 +336,7 @@ const KINDS = {
     paint(layer, g) {
       for (const p of layer.parts) {
         const fade = Math.min(1, p.life / 1.5, (p.span - p.life) / 1.5), light = lumAt(layer, p.x, p.y); // dust shows where the light is
-        stamp(g, MOTE, p.x, p.y, p.r, Math.max(0, fade) * (0.4 + 0.6 * light) * (0.6 + 0.4 * Math.sin(layer.t * p.fq + p.ph)) * (0.5 + 0.5 * p.z));
+        stamp(g, MOTE, p.x, p.y, p.r, Math.max(0, fade) * (0.5 + 0.5 * light) * 1.2 * (0.6 + 0.4 * Math.sin(layer.t * p.fq + p.ph)) * (0.5 + 0.5 * p.z));
       }
     },
   },
@@ -315,7 +357,7 @@ const KINDS = {
     },
   },
   embers: {
-    count: (area, u) => clamp(area / (11000 * u * u), 18, 60),
+    count: (area, u) => clamp(area / (9000 * u * u), 22, 72),
     birth(layer, p, first) {
       const { w, h, u, fx } = layer;
       if (fx.at) { p.x = fx.at[0] * w + rnd(-1, 1) * 0.05 * w; p.y = fx.at[1] * h + rnd(-1, 1) * 0.03 * h; } else { p.x = rnd(w); p.y = h * rnd(0.8, 1.05); }
@@ -377,7 +419,7 @@ const KINDS = {
     birth(layer, p, first) {
       const { w, h } = layer;
       p.r = rnd(0.2, 0.42) * Math.max(w, h * 0.8); p.y = h * (0.35 + 0.7 * Math.random() ** 0.7); // fog lies low
-      p.x = first ? rnd(-0.2 * w, 1.2 * w) : (p.wx >= 0 ? -p.r : w + p.r); p.a = rnd(0.16, 0.3); p.ph = rnd(TAU); p.fq = rnd(0.08, 0.2); p.squash = rnd(0.45, 0.7); p.wx = p.wx || 0;
+      p.x = first ? rnd(-0.2 * w, 1.2 * w) : (p.wx >= 0 ? -p.r : w + p.r); p.a = rnd(0.2, 0.36); p.ph = rnd(TAU); p.fq = rnd(0.08, 0.2); p.squash = rnd(0.45, 0.7); p.wx = p.wx || 0;
     },
     move(layer, p, dt, t) {
       const { u } = layer; curl(p.x / (260 * u), p.y / (260 * u) + p.ph, t * 0.25, tmp); airAt(layer, p.x, p.y, tmp2);
@@ -391,35 +433,46 @@ const KINDS = {
   },
 };
 
-// Frost: a faint rime of fine ice grains gathers at the frame's edges, and through it grow ferns of
-// ice: a straight stem that throws branches at sixty degrees, each of which branches again, smaller,
-// the way frost does on a window. Fine and pale; it stays once grown, with a rare glint.
+// Frost, as on a window in a hard winter. Three things together: the glass clouds over (a milky
+// haze that blurs the picture behind it, thickest at the frame, the middle left clear); fine grains
+// of rime gather at the edges; and fern frost grows in from the frame: a curving stem with a dense
+// row of side branches down each flank, longest low on the stem and shorter toward the tip, each
+// branch feathered with barbs of its own.
 function sheet(layer) { const c = document.createElement('canvas'); c.width = Math.round(layer.w * layer.ratio); c.height = Math.round(layer.h * layer.ratio); const g = c.getContext('2d'); g.scale(layer.ratio, layer.ratio); return [c, g]; }
+const FERN = [{ speed: 30, width: 1.5, alpha: 0.5, gap: 4.6 }, { speed: 24, width: 1.0, alpha: 0.42, gap: 3.1 }, { speed: 18, width: 0.7, alpha: 0.34, gap: 0 }];
 KINDS.frost = {
   count: (area, u) => clamp(area / (40000 * u * u), 5, 14),
-  init(layer) { [layer.ice, layer.iceG] = sheet(layer); layer.age = 0; layer.grains = 0; layer.want = clamp((layer.w + layer.h) * 0.9 / layer.u, 400, 1500);
+  init(layer) {
+    [layer.ice, layer.iceG] = sheet(layer); layer.age = 0; layer.grains = 0; layer.want = clamp((layer.w + layer.h) * 0.9 / layer.u, 400, 1500);
     const { w, h, u } = layer, reach = Math.min(w, h); layer.tips = [];
-    const seed = (x, y, angle) => { const corner = 1 - Math.min(Math.min(x, w - x) / w, Math.min(y, h - y) / h) * 2, left = reach * rnd(0.035, 0.085) * (0.45 + 1.5 * corner ** 3); layer.tips.push({ x, y, angle: angle + rnd(-0.4, 0.4), left, full: left, gap: 0, gen: 0, wait: rnd(7) }); };
-    for (let x = rnd(30) * u; x < w; x += rnd(26, 64) * u) { seed(x, 0, Math.PI / 2); seed(x + rnd(20) * u, h, -Math.PI / 2); }
-    for (let y = rnd(30) * u; y < h; y += rnd(26, 64) * u) { seed(0, y, 0); seed(w, y + rnd(20) * u, Math.PI); }
+    const frond = (x, y, angle, length, wait) => layer.tips.push({ x, y, angle, left: length, full: length, gap: 0, gen: 0, side: Math.random() < 0.5 ? 1 : -1, curve: (Math.random() < 0.5 ? -1 : 1) * rnd(0.003, 0.009) / u, wait });
+    for (const [x, y] of [[0, 0], [w, 0], [0, h], [w, h]]) frond(x, y, Math.atan2(h / 2 - y, w / 2 - x) + rnd(-0.35, 0.35), reach * rnd(0.3, 0.46), rnd(2));
+    const along = (from, to, place, inward) => { for (let at = from + rnd(60, 130) * u; at < to - 50 * u; at += rnd(45, 105) * u) { const big = Math.random() < 0.45; frond(...place(at), inward + rnd(-0.6, 0.6), reach * (big ? rnd(0.2, 0.36) : rnd(0.07, 0.15)), rnd(1, 9)); } };
+    along(0, w, at => [at, 0], Math.PI / 2); along(0, w, at => [at, h], -Math.PI / 2); along(0, h, at => [0, at], 0); along(0, h, at => [w, at], Math.PI);
+    if (layer.glass) { layer.glass.style.transition = 'none'; layer.glass.style.opacity = '0'; void layer.glass.offsetWidth; layer.glass.style.transition = 'opacity 9s ease-out'; layer.glass.style.opacity = '1'; }
   },
   tick(layer) {
     layer.age += layer.dt;
     const g = layer.iceG, { w, h, u } = layer, reach = Math.min(w, h), spread = Math.min(1, 0.3 + layer.age / 10);
-    g.strokeStyle = 'rgb(228,240,255)'; g.lineCap = 'round';
+    g.strokeStyle = 'rgb(232,243,255)'; g.lineCap = 'round';
+    g.shadowColor = 'rgba(225,238,255,0.9)'; g.shadowBlur = 5 * u * layer.ratio; // lit from behind, like a pane
     for (let i = layer.tips.length - 1; i >= 0; i--) {
       const tip = layer.tips[i]; if ((tip.wait -= layer.dt) > 0) continue;
-      const step = Math.min(tip.left, (13 - tip.gen * 3) * u * layer.dt * rnd(0.6, 1.4)), x = tip.x + Math.cos(tip.angle) * step, y = tip.y + Math.sin(tip.angle) * step;
-      g.globalAlpha = (0.2 * 0.72 ** tip.gen) * (0.35 + 0.65 * tip.left / tip.full); g.lineWidth = Math.max(0.35, 0.85 - tip.gen * 0.2) * u;
+      const kind = FERN[tip.gen], step = Math.min(tip.left, kind.speed * u * layer.dt * rnd(0.6, 1.4));
+      tip.angle += tip.curve * step + rnd(-0.02, 0.02);
+      const x = tip.x + Math.cos(tip.angle) * step, y = tip.y + Math.sin(tip.angle) * step, grown = 1 - tip.left / tip.full;
+      g.globalAlpha = kind.alpha * (1 - 0.45 * grown); g.lineWidth = kind.width * u * (1 - 0.5 * grown);
       g.beginPath(); g.moveTo(tip.x, tip.y); g.lineTo(x, y); g.stroke();
       tip.x = x; tip.y = y; tip.left -= step; tip.gap += step;
-      // at even steps along itself it throws a pair of branches, each half of what it has left to grow
-      if (tip.gap >= tip.full * 0.17 && tip.gen < 3 && tip.left * 0.5 > 2 * u && layer.tips.length < 900) {
-        tip.gap = 0;
-        for (const side of [-1, 1]) if (Math.random() < 0.8) { const left = tip.left * rnd(0.4, 0.58); layer.tips.push({ x, y, angle: tip.angle + side * Math.PI / 3, left, full: left, gap: 0, gen: tip.gen + 1, wait: rnd(0.4) }); }
+      if (kind.gap && tip.gap >= kind.gap * u && layer.tips.length < 2200) {
+        tip.gap = 0; tip.side = -tip.side;
+        // a stem's branches swell just above its foot and shrink to nothing at the tip; a branch's barbs just shrink
+        const length = tip.gen === 0 ? tip.full * 0.4 * (grown < 0.1 ? 0.3 + grown * 7 : (1 - grown) ** 0.85) * rnd(0.75, 1.1) : Math.min(8 * u, tip.left * 0.5) * rnd(0.6, 1.1);
+        if (length > 1.6 * u) layer.tips.push({ x, y, angle: tip.angle + tip.side * rnd(0.85, 1.05), left: length, full: length, gap: 0, gen: tip.gen + 1, side: tip.side, curve: -tip.side * rnd(0.004, 0.012) / u, wait: rnd(0.25) });
       }
-      if (tip.left <= 0.01) layer.tips.splice(i, 1);
+      if (tip.left <= 0.01 || x < -20 || y < -20 || x > w + 20 || y > h + 20) layer.tips.splice(i, 1);
     }
+    g.shadowBlur = 0; g.shadowColor = 'transparent';
     if (layer.grains >= layer.want) return;
     for (let n = Math.min(layer.want - layer.grains, Math.ceil(layer.want * layer.dt / 9) + 1); n > 0; n--, layer.grains++) {
       // each grain sits a short, random way in from one edge; corners gather more because two edges meet there
@@ -427,20 +480,15 @@ KINDS.frost = {
       const x = edge < w ? edge : edge < 2 * w ? edge - w : edge < 2 * w + h ? depth : w - depth;
       const y = edge < w ? depth : edge < 2 * w ? h - depth : edge < 2 * w + h ? edge - 2 * w : edge - 2 * w - h;
       const thin = Math.exp(-depth / (reach * 0.05));
-      stamp(g, SNOW, x + rnd(-2, 2) * u, y + rnd(-2, 2) * u, rnd(0.6, 2.4) * u, rnd(0.04, 0.16) * (0.35 + 0.65 * thin));
+      stamp(g, SNOW, x + rnd(-2, 2) * u, y + rnd(-2, 2) * u, rnd(0.6, 2.4) * u, rnd(0.05, 0.18) * (0.35 + 0.65 * thin));
     }
   },
-  birth(layer, p) { const { w, h } = layer, edge = rnd(4) | 0, depth = rnd(0.01, 0.06) * Math.min(w, h); p.x = edge === 0 ? depth : edge === 1 ? w - depth : rnd(w); p.y = edge === 2 ? depth : edge === 3 ? h - depth : rnd(h); p.ph = rnd(TAU); p.fq = rnd(0.3, 0.9); p.r = rnd(1.2, 2.2) * layer.u; },
+  birth(layer, p) { const { w, h } = layer, edge = rnd(4) | 0, depth = rnd(0.01, 0.1) * Math.min(w, h); p.x = edge === 0 ? depth : edge === 1 ? w - depth : rnd(w); p.y = edge === 2 ? depth : edge === 3 ? h - depth : rnd(h); p.ph = rnd(TAU); p.fq = rnd(0.3, 0.9); p.r = rnd(1.2, 2.4) * layer.u; },
   move() {},
   paint(layer, g) {
-    const { w, h } = layer, grown = Math.min(1, 0.3 + layer.age / 10), band = Math.min(w, h) * 0.07;
-    g.globalAlpha = 0.1 * grown; // the palest breath of white right at the frame
-    for (const [x0, y0, x1, y1, rx, ry, rw, rh] of [[0, 0, 0, band, 0, 0, w, band], [0, h, 0, h - band, 0, h - band, w, band], [0, 0, band, 0, 0, 0, band, h], [w, 0, w - band, 0, w - band, 0, band, h]]) {
-      const fade = g.createLinearGradient(x0, y0, x1, y1); fade.addColorStop(0, 'rgba(214,232,250,1)'); fade.addColorStop(1, 'rgba(214,232,250,0)'); g.fillStyle = fade; g.fillRect(rx, ry, rw, rh);
-    }
-    g.globalAlpha = 0.8; g.drawImage(layer.ice, 0, 0, w, h);
+    g.globalAlpha = 0.9; g.drawImage(layer.ice, 0, 0, layer.w, layer.h);
     g.globalCompositeOperation = 'lighter';
-    for (const p of layer.parts) stamp(g, SNOW, p.x, p.y, p.r, 0.5 * Math.max(0, Math.sin(layer.t * p.fq + p.ph)) ** 10);
+    for (const p of layer.parts) stamp(g, SNOW, p.x, p.y, p.r, 0.55 * Math.max(0, Math.sin(layer.t * p.fq + p.ph)) ** 10);
   },
 };
 // Wet: beads of water gather on the picture, swell, then run down in fits and starts.
@@ -470,18 +518,47 @@ const SHADE = dot('0,0,0', 0.35);
 // slowly thickens and thins, so what it hides is half seen. The picture's lights still glow through it.
 KINDS.dark = {
   under: true,
-  count: (area, u, layer) => (layer.fx.at ? 7 : 10),
-  birth(layer, p) {
+  count: (area, u, layer) => (layer.fx.at ? 8 : 10) + 26,
+  birth(layer, p, first) {
     const { w, h, fx } = layer, reach = Math.min(w, h);
-    if (fx.at) { p.hx = fx.at[0] * w + rnd(-1, 1) * 0.09 * reach; p.hy = fx.at[1] * h + rnd(-1, 1) * 0.11 * reach; p.r = rnd(0.16, 0.3) * reach; p.a = rnd(0.3, 0.5); }
-    else { const side = rnd(4) | 0; p.hx = side === 0 ? 0 : side === 1 ? w : rnd(w); p.hy = side === 2 ? 0 : side === 3 ? h : rnd(h); p.r = rnd(0.28, 0.45) * reach; p.a = rnd(0.35, 0.55); }
+    if (p.wisp === undefined) p.wisp = layer.parts.length >= (fx.at ? 8 : 10);
+    if (p.wisp) { // a wisp of dark seeps out of the shadow's heart (or in from the frame) and dissolves
+      const side = rnd(4) | 0;
+      p.x = fx.at ? fx.at[0] * w + rnd(-1, 1) * 0.08 * reach : side === 0 ? 0 : side === 1 ? w : rnd(w);
+      p.y = fx.at ? fx.at[1] * h + rnd(-1, 1) * 0.1 * reach : side === 2 ? 0 : side === 3 ? h : rnd(h);
+      const out = fx.at ? rnd(TAU) : Math.atan2(h / 2 - p.y, w / 2 - p.x) + rnd(-0.7, 0.7);
+      p.vx = Math.cos(out) * rnd(5, 16) * layer.u; p.vy = Math.sin(out) * rnd(5, 16) * layer.u;
+      p.r = rnd(0.05, 0.12) * reach; p.span = rnd(5, 11); p.life = first ? rnd(p.span) : 0; p.a = rnd(0.25, 0.45); p.ph = rnd(TAU);
+      return;
+    }
+    if (fx.at) { p.hx = fx.at[0] * w + rnd(-1, 1) * 0.1 * reach; p.hy = fx.at[1] * h + rnd(-1, 1) * 0.12 * reach; p.r = rnd(0.2, 0.36) * reach; p.a = rnd(0.42, 0.62); }
+    else { const side = rnd(4) | 0; p.hx = side === 0 ? 0 : side === 1 ? w : rnd(w); p.hy = side === 2 ? 0 : side === 3 ? h : rnd(h); p.r = rnd(0.32, 0.5) * reach; p.a = rnd(0.45, 0.65); }
     p.x = p.hx; p.y = p.hy; p.ph = rnd(TAU); p.fq = rnd(0.12, 0.3);
   },
-  move(layer, p, dt, t) { // it shifts about its place like something breathing
-    const { u } = layer; curl(p.hx / (200 * u) + p.ph, p.hy / (200 * u), t * 0.2, tmp); airAt(layer, p.x, p.y, tmp2);
-    p.x += ((p.hx + tmp[0] * 16 * u - p.x) * 0.6 + tmp2[0] * 0.5) * dt; p.y += ((p.hy + tmp[1] * 16 * u - p.y) * 0.6 + tmp2[1] * 0.5) * dt;
+  move(layer, p, dt, t) {
+    const { u } = layer; airAt(layer, p.x, p.y, tmp2);
+    if (p.wisp) {
+      curl(p.x / (140 * u) + p.ph, p.y / (140 * u), t * 0.3, tmp);
+      p.x += (p.vx + tmp[0] * 14 * u + tmp2[0]) * dt; p.y += (p.vy + tmp[1] * 14 * u + tmp2[1]) * dt; p.life += dt;
+      if (p.life > p.span) this.birth(layer, p, false);
+      return;
+    }
+    curl(p.hx / (200 * u) + p.ph, p.hy / (200 * u), t * 0.2, tmp); // the mass shifts about its place like something breathing
+    p.x += ((p.hx + tmp[0] * 22 * u - p.x) * 0.6 + tmp2[0] * 0.5) * dt; p.y += ((p.hy + tmp[1] * 22 * u - p.y) * 0.6 + tmp2[1] * 0.5) * dt;
   },
-  paint(layer, g) { for (const p of layer.parts) stamp(g, SHADE, p.x, p.y, p.r * (1 + 0.08 * Math.sin(layer.t * p.fq * 0.7 + p.ph * 2)), p.a * (0.72 + 0.28 * Math.sin(layer.t * p.fq + p.ph))); },
+  paint(layer, g) {
+    // One slow breath runs through all of it: the dark swells, holds, and eases back, never fully letting go.
+    const { w, h } = layer, breath = 0.5 + 0.5 * Math.sin(layer.t * 0.62 + layer.seed), swell = breath * breath * (3 - 2 * breath);
+    const band = Math.min(w, h) * (0.3 + 0.16 * swell);
+    g.globalAlpha = 0.5 + 0.3 * swell; // the frame closes in
+    for (const [x0, y0, x1, y1, rx, ry, rw, rh] of [[0, 0, 0, band, 0, 0, w, band], [0, h, 0, h - band, 0, h - band, w, band], [0, 0, band, 0, 0, 0, band, h], [w, 0, w - band, 0, w - band, 0, band, h]]) {
+      const fade = g.createLinearGradient(x0, y0, x1, y1); fade.addColorStop(0, 'rgba(0,0,0,1)'); fade.addColorStop(0.5, 'rgba(0,0,0,.35)'); fade.addColorStop(1, 'rgba(0,0,0,0)'); g.fillStyle = fade; g.fillRect(rx, ry, rw, rh);
+    }
+    for (const p of layer.parts) {
+      if (p.wisp) { const age = p.life / p.span; stamp(g, SHADE, p.x, p.y, p.r * (0.6 + age * 1.3), p.a * Math.sin(Math.PI * age) * (0.6 + 0.4 * swell)); }
+      else stamp(g, SHADE, p.x, p.y, p.r * (1 + 0.14 * swell), Math.min(0.9, p.a * (0.7 + 0.5 * swell)));
+    }
+  },
 };
 
 // ---- one loop for every layer on the page; it sleeps when nothing is in view ----
@@ -543,6 +620,9 @@ export function weather(art, fx, img) {
   fx = drawn ? fx : { kind: null, at: null, wind: null };
   const canvas = document.createElement('canvas'); canvas.className = `fx fx-canvas fx-live-${fx.kind || 'lights'}`; canvas.setAttribute('aria-hidden', 'true');
   const layer = { canvas, g: canvas.getContext('2d'), kind: fx.kind, fx, img, art, panel: art.closest('.panel'), w: 0, h: 0, u: 1, t: rnd(50), dt: 0.016, seed: rnd(TAU), parts: [], air: makeAir(), seen: false, slow: 0, thin: 1, map: null, tried: false };
+  if (fx.kind === 'frost') { // the clouded pane itself: it blurs and whitens what is behind it, least in the middle
+    layer.glass = document.createElement('i'); layer.glass.className = 'fx fx-glass'; layer.glass.setAttribute('aria-hidden', 'true'); art.append(layer.glass);
+  }
   canvas.fxLayer = layer; art.append(canvas);
   layer.panel = layer.panel || art.closest('.panel');
   layers.add(layer); inView.observe(canvas); sized.observe(canvas);
