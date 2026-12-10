@@ -1,5 +1,6 @@
 // The director's desk. One state object from /api/admin/state, redrawn when it changes.
 // All story text is set with textContent or input values, never as HTML.
+import { createPipeline } from './pipeline.js';
 const $ = id => document.getElementById(id);
 function h(tag, props = {}, ...children) {
   const node = document.createElement(tag);
@@ -110,7 +111,8 @@ const when = iso => (iso ? new Date(iso).toLocaleString([], { dateStyle: 'medium
 const field = (label, control, hint) => h('label', { class: 'field' }, h('span', {}, label), control, hint && h('small', {}, hint));
 const mark = () => { dirty = true; };
 
-const TABS = [['now', 'Now'], ['story', 'Story'], ['direction', 'Direction'], ['chapters', 'Chapters'], ['costs', 'Costs'], ['models', 'Models'], ['people', 'People'], ['engine', 'Engine room']];
+const pipeline = createPipeline({ h, api, act, toast, usd: (value, digits) => usd(value, digits), when: iso => when(iso), isOpen: () => tab === 'pipeline' && !$('desk').hidden && pipeline.root.isConnected });
+const TABS = [['now', 'Now'], ['story', 'Story'], ['direction', 'Direction'], ['chapters', 'Chapters'], ['pipeline', 'Pipeline'], ['costs', 'Costs'], ['models', 'Models'], ['people', 'People'], ['engine', 'Engine room']];
 let tab = location.hash.slice(1) || 'now';
 
 function draw() {
@@ -129,11 +131,15 @@ function draw() {
   const waiting = (S.genesis?.suggestions || []).filter(item => item.state === 'pending').length;
   const badge = { now: current?.state === 'review' ? 'draft' : waiting ? String(waiting) : '', people: S.boxNew ? String(S.boxNew) : '', engine: story.error ? '!' : '' };
   if (!TABS.some(([id]) => id === tab)) tab = 'now';
+  // The Pipeline tab draws itself and keeps its place (an open prompt, a scroll position), so
+  // while it is on screen a change of state only renews the status on top.
+  if (tab === 'pipeline' && pipeline.root.isConnected && desk.firstElementChild?.classList.contains('summary')) { desk.firstElementChild.replaceWith(summary(story, current)); return; }
   const body = {
     now: () => [stage(story, current)],
     story: () => [bible(story) || h('section', { class: 'card' }, h('h2', {}, 'The story'), h('p', { class: 'muted' }, 'This story was not founded by a vote, so it has no written premise here.'), artStyle(story)), h('section', { class: 'card' }, h('h2', {}, 'Sound'), soundtrack(story))],
     direction: () => [direction(story)],
     chapters: () => [chapterList() || h('section', { class: 'card' }, h('h2', {}, 'Chapters and votes'), h('p', { class: 'muted' }, 'Finished chapters and how their votes went will be listed here.'))],
+    pipeline: () => [pipeline.show()],
     costs: () => [costs(story), ...costPage()],
     models: () => [modelsCard()],
     people: () => people(),
@@ -145,7 +151,7 @@ function draw() {
       class: id === tab ? 'tab on' : 'tab', type: 'button', role: 'tab', 'aria-selected': String(id === tab),
       onclick: () => { if (dirty && !window.confirm('You have unsaved edits on this tab. Leave them?')) return; dirty = false; tab = id; history.replaceState(null, '', `#${id}`); draw(); },
     }, label, badge[id] ? h('span', { class: 'badge' }, badge[id]) : null))),
-    h('div', { class: tab === 'costs' ? 'tab-body wide' : 'tab-body', role: 'tabpanel' }, body),
+    h('div', { class: tab === 'costs' || tab === 'pipeline' ? 'tab-body wide' : 'tab-body', role: 'tabpanel' }, body),
   );
 }
 

@@ -340,6 +340,13 @@ async function admin(req, res, pathname) {
     }
     if (action === 'models') return send(res, 200, await engine.modelsView(new URL(req.url, 'http://localhost').searchParams.get('fresh') === '1'));
     if (action === 'costs') return send(res, 200, engine.costReport());
+    // The pipeline view: every generation run, and one run step by step (from `after` on, for following a run that is under way).
+    if (action === 'runs') return send(res, 200, engine.pipelineList());
+    if (action === 'run') {
+      const query = new URL(req.url, 'http://localhost').searchParams;
+      const found = engine.pipelineRun(query.get('id'), Number.parseInt(query.get('after') || '0', 10));
+      return found ? send(res, 200, found) : send(res, 404, { error: 'Unknown run' });
+    }
     if (action === 'box') return send(res, 200, await box.list({ status: new URL(req.url, 'http://localhost').searchParams.get('status') }));
     // One user, with what they wrote and how they voted.
     if (action === 'user') {
@@ -395,7 +402,7 @@ async function admin(req, res, pathname) {
     case 'draft/save': engine.saveDraft(body.script); break;
     case 'draft/publish': engine.publishDraft(); break;
     case 'draft/rewrite': job = engine.rewriteDraft(body.note); break;
-    case 'repaint': job = engine.repaint(body.chapter); break;
+    case 'repaint': job = engine.repaint(body.chapter, body.panel, body.note); break;
     case 'letters': engine.setLetters(body.chapter, body.panel, body.spots); break;
     case 'effect': engine.setEffect(body.chapter, body.panel, body.effect, body.at, body.wind, body.sfx); break;
     case 'cast/sheets': job = engine.writeSheets(body.note); break;

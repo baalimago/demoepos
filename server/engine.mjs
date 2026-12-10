@@ -12,7 +12,8 @@ import { config } from './config.mjs';
 import { seed } from './seed.mjs';
 import { QUESTIONS, builderPrompt, validateBible, cleanSheet, sheetLine, SHEET_SHAPE, SHEET_RULES, foundingPrompt, freshQuestions, castingPrompt, cleanCasting, recastPrompt } from './genesis.mjs';
 import { startJob, getJob } from './jobs.mjs';
-import { chatJson, paint, setMeter, compose } from './openrouter.mjs';
+import { chatJson, paint, setMeter, compose, setTracer, markCall } from './openrouter.mjs';
+import * as trace from './trace.mjs';
 import { makeCopy, makeVariants } from './images.mjs';
 import { ROLES, QUALITIES, modelOf, setChooser, catalogue, checkChoices, painterAbilities } from './models.mjs';
 import {
@@ -124,6 +125,7 @@ function phase(id, patch = {}) {
   progress.steps = progress.steps.map((step, index) => ({ ...step, state: index < at ? 'done' : index === at ? 'doing' : step.state === 'done' ? 'done' : 'todo' }));
   Object.assign(progress, patch);
   saveProgress();
+  trace.emit(jobNow, { t: 'phase', id, label: STEPS[id] });
 }
 // One panel's state within the paint step: 'waiting' | 'painting' | 'checking' | 'repainting' | 'done'.
 function panelStage(index, stage) {
@@ -145,6 +147,14 @@ let doing = { chapter: null, step: 'unknown' };
 let jobNow = null; // the background job the next call belongs to, so the cost page can tell runs apart
 const mark = (chapter, step) => { doing = { chapter, step }; };
 setMeter(entry => appendCost({ at: iso(), story: STORY_ID, storyStarted: loadStory(STORY_ID)?.createdAt || null, chapter: doing.chapter, job: jobNow, ...entry, step: entry.step || doing.step }));
+// The pipeline trace (trace.mjs): every call of a job with what it was sent and what came back,
+// and the notes below for what the code decided by itself. Read on the desk's Pipeline tab.
+setTracer({
+  start: info => trace.emit(jobNow, { t: 'call', chapter: doing.chapter, ...info, step: info.step || doing.step }),
+  end: (seq, outcome) => { if (seq) trace.emit(jobNow, { t: 'done', seq, ...outcome }); },
+  mark: (seq, patch) => { if (seq) trace.emit(jobNow, { t: 'mark', seq, ...patch }); },
+});
+const traceNote = (title, words = '', data = null, step = null) => { trace.emit(jobNow, { t: 'note', chapter: doing.chapter, step: step || doing.step, title, text: words, ...(data ? { data } : {}) }); };
 // Which model does which job: the running story's own choices (story.ai), set on the desk.
 setChooser(() => loadStory(STORY_ID)?.ai);
 
@@ -235,10 +245,16 @@ function dispatch(kind, input, work) {
   return startJob(kind, input, async ({ id, log }) => {
     jobNow = id;
     const timer = setInterval(() => { try { const lease = readLease(); if (lease?.owner === owner) holdLease(owner, lease.epoch); } catch {} }, 10_000);
+    const began = loadStory(STORY_ID);
+    trace.begin(id, { kind, input, storyStarted: began?.createdAt || null, storyTitle: began?.title || null });
+    const close = outcome => trace.end(id, { ...outcome, storyTitle: loadStory(STORY_ID)?.title || null });
     try {
-      return await work({ owner, log });
+      const result = await work({ owner, log });
+      close({ status: 'done', result });
+      return result;
     } catch (error) {
-      if (error instanceof LeaseLost) return { stopped: error.message };
+      if (error instanceof LeaseLost) { close({ status: 'stopped', error: error.message }); return { stopped: error.message }; }
+      close({ status: 'error', error: String(error?.message || error).slice(0, 600) });
       throw error;
     } finally {
       clearInterval(timer);
@@ -376,6 +392,7 @@ async function runFounding({ owner, log }) {
     const reply = await chatJson({ step: 'genesis', system, user, maxTokens: 8000, temperature: 1, reasoning: 'low' });
     fence(owner);
     const made = freshQuestions(reply.value);
+    markCall(reply.span, made.fresh < 4 ? { verdict: 'rejected', why: 'Too few usable options came back.' } : { verdict: 'accepted', why: `${made.fresh} questions got options of their own; the founding vote opens with them.` });
     if (made.fresh < 4) throw new Error('too few usable options came back');
     open(made.questions, 'done');
     log({ step: 'founding', ok: true, fresh: made.fresh });
@@ -398,7 +415,9 @@ async function castCandidates(story, n, owner, log) {
   const reply = await chatJson({ step: 'cast', system, user, maxTokens: 12000, temperature: 0.9, reasoning: 'low' });
   fence(owner);
   const parts = cleanCasting(reply.value, story.cast);
-  if (!parts.some(candidates => candidates.length > 1)) throw new Error('no usable alternatives came back');
+  const usable = parts.some(candidates => candidates.length > 1);
+  markCall(reply.span, usable ? { verdict: 'accepted', why: `Candidates per part: ${parts.map(candidates => candidates.length).join(', ')}. Each part's line-up is painted next.` } : { verdict: 'rejected', why: 'No usable alternatives came back; the pitch shows the cast as written.' });
+  if (!usable) throw new Error('no usable alternatives came back');
   mark(null, 'sheet');
   const lineups = await Promise.all(parts.map(async (candidates, part) => {
     if (candidates.length < 2) return null;
@@ -411,6 +430,7 @@ async function castCandidates(story, n, owner, log) {
       ].join('\n') });
       const file = `lineup-${n}-${part}-${randomBytes(3).toString('hex')}.${art.ext}`;
       writeBytes(join(storyDir(STORY_ID), 'img', file), art.bytes);
+      markCall(art.span, { file, verdict: 'kept', why: `The line-up readers pick from for part ${part + 1}.` });
       return { file, mediaType: art.mediaType };
     } catch (error) {
       if (error instanceof LeaseLost) throw error;
@@ -454,15 +474,16 @@ async function runGenesis({ owner, log }) {
   const rejected = story.pitch?.rejected || [];
   const { system, user } = builderPrompt(choices, story.foundingNote ?? story.direction, rejected, { picks: Boolean(story.heroPicks) });
   startProgress('pitch', first ? ['count', 'world', 'cast'] : ['world', 'cast'], ['count']);
-  phase('world');
   mark(null, 'genesis');
+  traceNote('The founding vote, as counted', again ? `Pitch ${story.pitch.n} was voted down, so the world is built again from the same choices.` : 'These winning choices go to the world-builder.', { choices: choices.map(choice => ({ question: choice.title, winner: choice.label, decidedBy: choice.by })), ...(rejected.length ? { rejectedPitches: rejected } : {}) });
+  phase('world');
   let bible = null, complaint = '', model = null;
   try {
     for (let round = 0; round < 2 && !bible; round += 1) {
       // Room to spare: the model's thinking counts against the limit, and a bible cut off
       // mid-JSON cost three paid attempts on the first live run. Low reasoning effort for the same reason.
       const reply = await chatJson({ system, user: complaint ? `${user}\n\nYour previous reply was rejected: ${complaint}. Send the full corrected JSON.` : user, maxTokens: 24000, reasoning: 'low' });
-      try { bible = validateBible(reply.value); model = reply.model; } catch (error) { complaint = error.message; }
+      try { bible = validateBible(reply.value); model = reply.model; markCall(reply.span, { verdict: 'accepted', why: 'The story bible passed the checks in code (title, world, rules, cast, objective).' }); } catch (error) { complaint = error.message; markCall(reply.span, { verdict: 'rejected', why: `The check in code refused it: ${complaint}` }); }
     }
     if (!bible) throw new Error(complaint);
   } catch (error) {
@@ -749,6 +770,7 @@ async function runSetup({ owner, log }) {
       fence(owner);
       const ok = Object.keys(fields).every(key => !fields[key] || (typeof reply.value?.[key] === 'string' && reply.value[key].trim().length > 10));
       if (ok) words = Object.fromEntries(Object.keys(fields).filter(key => fields[key]).map(key => [key, text(reply.value[key], 1000)]));
+      markCall(reply.span, ok ? { verdict: 'accepted', why: 'The story\'s own words now name the heroes the readers picked.' } : { verdict: 'rejected', why: 'Fields were missing; the names are swapped in by code instead.' });
     } catch (error) {
       if (error instanceof LeaseLost) throw error;
       log({ step: 'recast', ok: false, error: String(error.message || error) });
@@ -774,6 +796,7 @@ async function runSetup({ owner, log }) {
       fence(owner);
       const file = `sheet.${sheet.ext}`;
       writeBytes(join(storyDir(STORY_ID), 'img', file), sheet.bytes);
+      markCall(sheet.span, { file, verdict: 'kept', why: 'The cast sheet: sent along with every panel so the heroes look the same.' });
       story = { ...loadStory(STORY_ID), sheet: { file, mediaType: sheet.mediaType } };
       saveStory(story);
       log({ step: 'sheet', ok: true, cost: sheet.cost });
@@ -804,6 +827,12 @@ async function runChapter({ owner, log }) {
     pauseStory(`Chapter ${chapter.n} could not be written in ${MAX_ATTEMPTS} attempts.`);
     return { chapter: chapter.n, paused: true };
   }
+  mark(chapter.n, 'tally');
+  if (chapter.chosen) {
+    const chosen = chapter.chosen;
+    traceNote('What the readers decided, and the dice', `${chosen.by === 'director' ? 'The director decided' : chosen.by === 'narrator' ? 'Nobody voted, so the narrator picks' : 'The vote decided'}. The d20 rolled ${chosen.d20}: ${chosen.outcome}. Both are fixed before anything is written.`, { decided: chosen.picks?.length ? chosen.picks.map(pick => ({ question: pick.about, winner: pick.label, votes: `${pick.votes} of ${pick.total}` })) : { action: chosen.label, detail: chosen.detail, votes: chosen.votes == null ? null : `${chosen.votes} of ${chosen.total}` }, decidedBy: chosen.by, d20: chosen.d20, outcome: chosen.outcome });
+  } else if (!chapter.script) traceNote('A first chapter', 'There is no vote before chapter 1: it starts from the opening situation of the story bible.');
+  if (chapter.attempts > 1) traceNote(`Attempt ${chapter.attempts} of ${MAX_ATTEMPTS}`, `An earlier job for this chapter stopped before it finished. This one picks up where that left off: ${chapter.script ? 'the script is kept' : 'the script is written again'}${chapter.images?.some(Boolean) ? `, ${chapter.images.filter(Boolean).length} finished picture(s) are kept` : ''}.`);
   const fail = (step, error) => {
     chapter.errors = [...(chapter.errors || []), { step, at: iso(), error: String(error.message || error).slice(0, 400) }].slice(-10);
     saveChapter(STORY_ID, chapter);
@@ -862,6 +891,7 @@ async function runChapter({ owner, log }) {
     // Fallbacks: a panel without its own picture borrows panel 1's; a chapter with no picture
     // at all runs over the previous chapter's art and says so. A chapter is never skipped.
     chapter.images = images;
+    if (images.some(image => !image)) traceNote(images.some(Boolean) ? 'A panel has no picture of its own' : 'No picture could be painted', images.some(Boolean) ? `Panel ${images.map((image, index) => (image ? null : index + 1)).filter(Boolean).join(' and ')} failed every try, so the page shows panel 1's picture there.` : 'Every paint failed, so the chapter runs over the previous chapter\'s art and says so. A chapter is never skipped.', null, 'paint');
     if (!images.some(Boolean)) {
       chapter.artLate = true;
       const previous = loadChapter(STORY_ID, chapter.n - 1);
@@ -883,6 +913,7 @@ async function runChapter({ owner, log }) {
   }
 
   // 3. Publish and open the poll, or hold the chapter for the director when approval is on.
+  mark(chapter.n, 'publish');
   phase('publish');
   fence(owner);
   story = loadStory(STORY_ID);
@@ -890,9 +921,11 @@ async function runChapter({ owner, log }) {
     chapter.state = 'review';
     chapter.draftAt = iso();
     saveChapter(STORY_ID, chapter);
+    traceNote('Held for the director', 'Approval is switched on, so the chapter waits on the desk as a draft instead of going out.');
     return { chapter: chapter.n, published: false, awaitingReview: true };
   }
   publish(story, chapter);
+  traceNote(chapter.state === 'closed' ? 'Published, the last chapter' : 'Published, the poll is open', chapter.state === 'closed' ? 'The story ends here; there is no poll.' : `Readers can vote until ${chapter.closesAt}. The chapter's facts, consequences and the state of the world are carried into the next chapter.`, { carriedForward: { facts: chapter.script.facts || [], consequences: chapter.script.consequences || [], state: chapter.script.state || null, newFigures: (chapter.script.extras || []).map(extra => extra.name) } });
   return { chapter: chapter.n, published: true, artLate: Boolean(chapter.artLate) };
 }
 
@@ -914,22 +947,29 @@ function publish(story, chapter) {
 }
 
 // Paints every panel of the current chapter again without touching its state (admin: "repaint").
-async function runRepaint({ owner, log }, n = null) {
+// With `only` (a panel index) just that panel is painted again, and `wish` is the director's
+// own words to the painter about what to change.
+async function runRepaint({ owner, log }, n = null, only = null, wish = '') {
   const story = await ensureSheet(owner, log);
   const chapter = loadChapter(STORY_ID, n || story.current);
   if (!chapter?.script) return { skipped: true };
+  if (only != null && !chapter.script.panels[only]) return { skipped: true };
   const images = chapter.script.panels.map(() => null);
   const looked = chapter.script.panels.map(() => null);
   const fail = (step, error) => log({ step, ok: false, error: String(error.message || error) });
   mark(chapter.n, 'repaint');
+  traceNote(only == null ? 'The director asked for new pictures' : `The director asked for panel ${only + 1} again`, `${only == null ? 'Every panel of this chapter is painted again from the same script.' : 'Only this panel is painted again, from the same script; the others stay.'}${wish ? ` The director's words to the painter: ${wish}` : ''} A panel whose new picture fails keeps its old one.`);
   const paintPanel = async index => {
-    const done = await paintChecked(story, chapter, index, images[0], fail, log, 'repaint');
+    const done = await paintChecked(story, chapter, index, only == null ? images[0] : chapter.images?.[0] || null, fail, log, 'repaint', wish);
     if (done) { images[index] = done.image; looked[index] = done.vision; }
   };
-  await paintPanel(0);
-  await Promise.all(images.slice(1).map((_, offset) => paintPanel(offset + 1)));
+  if (only != null) await paintPanel(only);
+  else {
+    await paintPanel(0);
+    await Promise.all(images.slice(1).map((_, offset) => paintPanel(offset + 1)));
+  }
   fence(owner);
-  if (!images.some(Boolean)) throw new Error('The painter failed for every panel; the old art is kept.');
+  if (!images.some(Boolean)) throw new Error(only == null ? 'The painter failed for every panel; the old art is kept.' : 'The painter failed; the old picture is kept.');
   // A panel that failed keeps its old picture.
   const merged = images.map((image, index) => image || chapter.images?.[index] || null);
   const visions = looked.map((vision, index) => vision || chapter.visions?.[index] || null);
@@ -940,11 +980,11 @@ async function runRepaint({ owner, log }, n = null) {
 
 const sheetReference = story => {
   if (!story.sheet) return [];
-  try { return [{ bytes: readFileSync(join(storyDir(STORY_ID), 'img', story.sheet.file)), mediaType: story.sheet.mediaType }]; } catch { return []; }
+  try { return [{ bytes: readFileSync(join(storyDir(STORY_ID), 'img', story.sheet.file)), mediaType: story.sheet.mediaType, file: story.sheet.file, what: 'the cast sheet' }]; } catch { return []; }
 };
 const MEDIA = { png: 'image/png', jpg: 'image/jpeg', webp: 'image/webp' };
-const artReference = image => {
-  try { return [{ bytes: readFileSync(join(storyDir(STORY_ID), 'img', image.file)), mediaType: MEDIA[image.file.split('.').pop()] || 'image/png' }]; } catch { return []; }
+const artReference = (image, what = 'panel 1 of this chapter, for place and light') => {
+  try { return [{ bytes: readFileSync(join(storyDir(STORY_ID), 'img', image.file)), mediaType: MEDIA[image.file.split('.').pop()] || 'image/png', file: image.file, what }]; } catch { return []; }
 };
 // Saves the painter's original (kept as the reference for later panels) and, when it is a JPEG,
 // copies cropped to the panel's shape at the widths the page shows. Returns the image record.
@@ -975,6 +1015,7 @@ async function ensureSheet(owner, log) {
     fence(owner);
     const file = `sheet-${randomBytes(3).toString('hex')}.${sheet.ext}`;
     writeBytes(join(storyDir(STORY_ID), 'img', file), sheet.bytes);
+    markCall(sheet.span, { file, verdict: 'kept', why: 'The cast sheet: sent along with every panel so the heroes look the same.' });
     story = { ...loadStory(STORY_ID), sheet: { file, mediaType: sheet.mediaType }, sheetWanted: false };
     saveStory(story);
     log({ step: 'sheet', ok: true });
@@ -997,11 +1038,11 @@ const dropArt = image => {
 // Paints one panel, looks at it, and paints it again when the look finds an extra limb, a
 // missing hand or bodies grown together. Every paint and every look is its own ledger line.
 // Keeps the cleanest attempt. Returns { image, vision, paints } or null when painting failed.
-async function paintChecked(story, chapter, index, first, fail, log, step = 'paint') {
+async function paintChecked(story, chapter, index, first, fail, log, step = 'paint', wish = '') {
   let best = null, complaint = [], paints = 0;
   for (let round = 0; round <= MAX_REPAINTS; round += 1) {
     panelStage(index, round ? 'repainting' : 'painting');
-    const art = await paintOne(story, chapter, index, first, fail, complaint, round ? 'repaint' : step, round);
+    const art = await paintOne(story, chapter, index, first, fail, complaint, round ? 'repaint' : step, round, wish);
     if (!art) break;
     panelStage(index, 'checking');
     paints += 1;
@@ -1009,16 +1050,20 @@ async function paintChecked(story, chapter, index, first, fail, log, step = 'pai
     const vision = await look(story, { ...chapter, images: chapter.script.panels.map((_, i) => (i === index ? image : null)) }, index, log, art.id);
     const flaws = vision.failed ? 0 : vision.anatomy.length;
     const thumb = image.variants?.[0]?.file || null;
-    const discard = (id, why) => appendCostNote({ at: iso(), story: STORY_ID, chapter: chapter.n, panel: index + 1, art: id, kept: false, why });
+    markCall(art.span, { file: thumb || image.file, ...(flaws ? { flaws: vision.anatomy.slice(0, 6) } : {}) });
+    const spans = { [art.id]: art.span };
+    if (best) spans[best.id] = best.span;
+    const discard = (id, why) => { appendCostNote({ at: iso(), story: STORY_ID, chapter: chapter.n, panel: index + 1, art: id, kept: false, why }); markCall(spans[id], { verdict: 'discarded', why: `Thrown away: ${why}.` }); };
     if (flaws) appendCostNote({ at: iso(), story: STORY_ID, chapter: chapter.n, panel: index + 1, art: art.id, thumb, flaws: vision.anatomy.slice(0, 6) });
     else if (thumb) appendCostNote({ at: iso(), story: STORY_ID, chapter: chapter.n, panel: index + 1, art: art.id, thumb });
-    if (!best || flaws < best.flaws) { if (best) { dropArt(best.image); discard(best.id, 'a later attempt had fewer mistakes'); } best = { image, vision, flaws, id: art.id }; } else { dropArt(image); discard(art.id, 'an earlier attempt had fewer mistakes'); }
+    if (!best || flaws < best.flaws) { if (best) { dropArt(best.image); discard(best.id, 'a later attempt had fewer mistakes'); } best = { image, vision, flaws, id: art.id, span: art.span }; } else { dropArt(image); discard(art.id, 'an earlier attempt had fewer mistakes'); }
     if (!flaws) break;
     log({ step: 'anatomy', panel: index + 1, round: round + 1, problems: vision.anatomy });
     complaint = vision.anatomy;
   }
   panelStage(index, 'done');
   if (!best) return null;
+  markCall(best.span, { verdict: 'kept', why: best.flaws ? `Kept although the check still found ${best.flaws} mistake(s): it was the cleanest of ${paints} attempts and ${MAX_REPAINTS + 1} is the limit.` : paints > 1 ? `Kept: the check found nothing wrong on attempt ${paints}.` : 'Kept: the check found nothing wrong.' });
   return { image: best.image, vision: { ...best.vision, paints }, paints };
 }
 
@@ -1039,17 +1084,18 @@ function modelPrompt(story, extra) {
 async function modelFor(story, extra, log = () => {}) {
   const key = modelKey(extra.name);
   const known = loadStory(STORY_ID)?.models?.[key];
-  if (known) { try { return { name: extra.name, ref: { bytes: readFileSync(join(storyDir(STORY_ID), 'img', known.file)), mediaType: known.mediaType } }; } catch { return null; } }
+  if (known) { try { return { name: extra.name, ref: { bytes: readFileSync(join(storyDir(STORY_ID), 'img', known.file)), mediaType: known.mediaType, file: known.file, what: `figure sheet: ${extra.name}` } }; } catch { return null; } }
   if (!modelJobs.has(key)) {
     modelJobs.set(key, (async () => {
       try {
         const art = await paint({ step: 'model', prompt: modelPrompt(story, extra), aspectRatio: '3:2' });
         const file = `model-${randomBytes(3).toString('hex')}.${art.ext}`;
         writeBytes(join(storyDir(STORY_ID), 'img', file), art.bytes);
+        markCall(art.span, { file, verdict: 'kept', why: `The figure sheet for ${extra.name}: every later picture that names it is painted from this.` });
         const fresh = loadStory(STORY_ID);
         saveStory({ ...fresh, models: { ...(fresh.models || {}), [key]: { name: extra.name, look: extra.look, file, mediaType: art.mediaType } } });
         log({ step: 'model', ok: true, name: extra.name });
-        return { name: extra.name, ref: { bytes: art.bytes, mediaType: art.mediaType } };
+        return { name: extra.name, ref: { bytes: art.bytes, mediaType: art.mediaType, file, what: `figure sheet: ${extra.name}` } };
       } catch (error) { log({ step: 'model', ok: false, name: extra.name, error: String(error.message || error) }); return null; }
       finally { modelJobs.delete(key); }
     })());
@@ -1058,7 +1104,7 @@ async function modelFor(story, extra, log = () => {}) {
 }
 
 // One panel's picture: with references first, then a plainer prompt without them. Null if both fail.
-async function paintOne(story, chapter, index, first, fail, complaint = [], step = 'paint', round = 0) {
+async function paintOne(story, chapter, index, first, fail, complaint = [], step = 'paint', round = 0, wish = '') {
   const wide = shapesOf(chapter.script)[index] === 'wide';
   // A painter that takes no reference images is not sent any, and is not told about them.
   const can = await painterAbilities();
@@ -1079,8 +1125,8 @@ async function paintOne(story, chapter, index, first, fail, complaint = [], step
   const id = artId(chapter.n, index);
   const tag = { panel: index + 1, art: id, round: round + 1, ...(complaint.length ? { why: complaint.join(' ').slice(0, 300) } : {}) };
   const tries = [
-    () => paint({ step, tag: { ...tag, refs: sheet.length + scene.length + models.length }, prompt: panelPrompt(story, picture, { wide, sheet: sheet.length > 0, scene: scene.length > 0, complaint, shot, lettered, extras, models: models.map((model, i) => ({ name: model.name, at: sheet.length + scene.length + i + 1 })) }), references: [...sheet, ...scene, ...models.map(model => model.ref)], aspectRatio: wide ? '16:9' : '4:5' }),
-    () => paint({ step, tag: { ...tag, refs: 0, plain: true }, prompt: panelPrompt(story, picture, { wide, simple: true, complaint, shot, lettered, extras }), aspectRatio: wide ? '16:9' : '4:5' }),
+    () => paint({ step, tag: { ...tag, refs: sheet.length + scene.length + models.length }, prompt: panelPrompt(story, picture, { wide, sheet: sheet.length > 0, scene: scene.length > 0, complaint, shot, lettered, extras, wish, models: models.map((model, i) => ({ name: model.name, at: sheet.length + scene.length + i + 1 })) }), references: [...sheet, ...scene, ...models.map(model => model.ref)], aspectRatio: wide ? '16:9' : '4:5' }),
+    () => paint({ step, tag: { ...tag, refs: 0, plain: true }, prompt: panelPrompt(story, picture, { wide, simple: true, complaint, shot, lettered, extras, wish }), aspectRatio: wide ? '16:9' : '4:5' }),
   ];
   for (const attempt of tries) {
     try { return { ...(await attempt()), id }; } catch (error) { fail('paint', error); }
@@ -1102,7 +1148,7 @@ async function look(story, chapter, index, log, art = null) {
     const reply = await chatJson({
       step: 'look', temperature: 0, maxTokens: 4000, reasoning: 'low', tag: { panel: index + 1, ...(art ? { art } : {}) },
       // A mid-size copy is plenty and costs fewer tokens than the original.
-      image: artReference(image.variants?.find(variant => variant.w >= 800) || image.variants?.at(-1) || image)[0],
+      image: artReference(image.variants?.find(variant => variant.w >= 800) || image.variants?.at(-1) || image, `panel ${index + 1} as painted`)[0],
       system: [
         'You inspect one comic illustration. Lettering will be placed on it, and it must be free of anatomy mistakes.',
         'Reply with one JSON object only:',
@@ -1126,6 +1172,7 @@ async function look(story, chapter, index, log, art = null) {
     });
     const subjects = cleanSubjects(reply.value?.subjects);
     const anatomy = cleanAnatomy(reply.value);
+    markCall(reply.span, anatomy.length ? { verdict: 'flawed', why: `The code read ${anatomy.length} mistake(s) from this check: ${anatomy.join(' ')}`, flaws: anatomy } : { verdict: 'clean', why: `No mistakes. ${subjects.length} faces and subjects were located for the lettering.` });
     log({ step: 'look', panel: index + 1, ok: true, subjects: subjects.length, anatomy: anatomy.length });
     return { subjects, anatomy, fx: cleanFx(reply.value?.effect), ground: cleanGround(reply.value?.ground), ledges: cleanLedges(reply.value?.ledges), energy: ENERGIES.includes(String(reply.value?.energy || '').toLowerCase()) ? String(reply.value.energy).toLowerCase() : null, model: reply.model };
   } catch (error) {
@@ -1255,7 +1302,7 @@ export function cleanShot(raw, index = 0) {
   };
 }
 
-function panelPrompt(story, picture, { wide, sheet = false, scene = false, simple = false, complaint = [], shot = null, lettered = true, extras = [], models = [] }) {
+function panelPrompt(story, picture, { wide, sheet = false, scene = false, simple = false, complaint = [], shot = null, lettered = true, extras = [], models = [], wish = '' }) {
   const inScene = story.cast.filter(c => picture.toLowerCase().includes(c.name.split(' ')[0].toLowerCase()));
   const plan = cleanShot(shot, wide ? 0 : 1);
   const tight = plan.size === 'close' || plan.size === 'detail';
@@ -1284,6 +1331,7 @@ function panelPrompt(story, picture, { wide, sheet = false, scene = false, simpl
       ? `Speech bubbles are added on top afterwards: leave one calm, low-detail area of about a fifth of the picture at the top or in an upper corner (plain wall, sky, shadow or soft background), and keep faces out of it and away from the edges.${plan.size === 'detail' ? '' : ' Show the face of everyone who is named.'}`
       : 'No lettering will be added, so use the whole frame.',
     'Anatomy must be right: each person has exactly two arms, two hands with five fingers, two legs and one head; every limb clearly joins its own body; bodies never merge.',
+    ...(wish ? [`The director looked at the previous version of this picture and asks for this change, which comes before everything else: ${wish}`] : []),
     ...(complaint.length ? [`An earlier attempt at this picture was thrown away for these mistakes, so avoid them: ${complaint.join('; ')}. Choose a simpler pose with both hands of each person clearly placed, and keep every person clearly themselves.`] : []),
     'A single continuous picture. No text, no lettering, no captions, no speech bubbles, no panel borders, no watermark.',
   ].join('\n');
@@ -1610,6 +1658,7 @@ async function critique(story, script) {
     const reply = await chatJson({ system, user, maxTokens: 4000, temperature: 0.2, reasoning: 'low', step: 'check' });
     const problems = (Array.isArray(reply.value?.problems) ? reply.value.problems : []).map(item => text(item, 300)).filter(Boolean).slice(0, 4);
     const redo = String(reply.value?.verdict).toLowerCase().includes('redo') && problems.length > 0;
+    markCall(reply.span, redo ? { verdict: 'redo', why: 'The sceptical reader found flaws a normal reader would notice, so the narrator is sent back once with them.' } : { verdict: 'passed', why: 'The vote holds up; the script goes on to the painter.' });
     return { cost: reply.cost, problems: redo ? problems : [], better: redo ? text(reply.value?.better, 300) : '' };
   } catch {
     return { cost: 0, problems: [], better: '' };
@@ -1634,6 +1683,7 @@ async function planCourse(situation) {
     });
     cost += drafts.cost;
     const courses = (Array.isArray(drafts.value?.courses) ? drafts.value.courses : []).map(item => text(item?.summary ?? item, 700)).filter(Boolean).slice(0, 4);
+    markCall(drafts.span, courses.length < 2 ? { verdict: 'rejected', why: 'Fewer than two usable courses came back, so the narrator writes without a plan.' } : { verdict: 'accepted', why: `${courses.length} courses go to the judge of realism.` });
     if (courses.length < 2) return { cost, course: null };
     const verdict = await chatJson({
       step: 'judge', maxTokens: 2000, temperature: 0.1, reasoning: 'low',
@@ -1648,7 +1698,8 @@ async function planCourse(situation) {
     });
     cost += verdict.cost;
     const pick = Number(verdict.value?.pick);
-    if (!Number.isInteger(pick) || pick < 1 || pick > courses.length) return { cost, course: null };
+    if (!Number.isInteger(pick) || pick < 1 || pick > courses.length) { markCall(verdict.span, { verdict: 'rejected', why: 'The judge named no course on the list, so the narrator writes without a plan.' }); return { cost, course: null }; }
+    markCall(verdict.span, { verdict: 'accepted', why: `Course ${pick} was chosen; the narrator must follow it.` });
     return { cost, course: courses[pick - 1], pick, courses, why: text(verdict.value?.why, 300), fixes: (Array.isArray(verdict.value?.fixes) ? verdict.value.fixes : []).map(item => text(item, 240)).filter(Boolean).slice(0, 3) };
   } catch {
     return { cost, course: null };
@@ -1658,6 +1709,7 @@ async function planCourse(situation) {
 async function writeScript(story, chapter) {
   const prompt = narratorPrompt(story, chapter);
   const { system, last, note, tempo, asking, layout } = prompt;
+  traceNote('Set by code before writing', 'The tempo and the page layout are not the narrator\'s choice: code picks them from the chapters before, so quiet chapters follow peaks and pages do not all look alike.', { tempo, layout: LAYOUTS[layout], pollStyle: asking ? 'three questions' : 'one decision', lastChapter: last, ...(note || chapter.directorNote ? { directorNote: [note, chapter.directorNote].filter(Boolean).join(' / ') } : {}) }, 'plan');
   const plan = await planCourse(prompt.user);
   const user = plan.course
     ? `${prompt.user}\n\nTHE COURSE OF THIS CHAPTER. A judge of realism compared several ways this chapter could go and chose this one as what would most plausibly happen. Follow it:\n${plan.course}${plan.fixes.length ? `\nThe judge's corrections, which you must also respect:\n${plan.fixes.map(fix => `- ${fix}`).join('\n')}` : ''}`
@@ -1668,6 +1720,7 @@ async function writeScript(story, chapter) {
   for (let round = 0; round < 3; round += 1) {
     const reply = await chatJson({ system, user: complaint ? `${user}\n\nYour previous reply was rejected: ${complaint}. Send the full corrected JSON.` : user , reasoning: 'low', tag: { round: round + 1, ...(complaint ? { why: complaint.slice(0, 300) } : {}) } });
     cost += reply.cost;
+    let checked = false;
     try {
       // The last round only has to be well-formed, so a fussy check never stalls the story.
       const script = validateScript(reply.value, { last, strict: round < 2, known, tempo, asking, layout, cast: story.cast.map(c => c.name) });
@@ -1676,11 +1729,14 @@ async function writeScript(story, chapter) {
         const check = await critique(story, script);
         cost += check.cost;
         checks.push({ round: round + 1, problems: check.problems });
+        checked = true;
         if (check.problems.length) throw new Error(`a sceptical reader says the vote does not hold up: ${check.problems.join(' ')}${check.better ? ` A truer dilemma might be: ${check.better}` : ''} Rewrite the chapter's last panel, the dilemma and the options so that the choice survives common sense; change earlier panels too if the dilemma needs a different set-up`);
       }
+      markCall(reply.span, { verdict: 'accepted', why: round < 2 ? 'The script passed every check in code, and the sceptical reader did not send it back.' : 'Third try: the script only had to be well-formed, so the story does not stall.' });
       return { script, cost, model: reply.model, note, checks, plan: plan.course ? { courses: plan.courses, pick: plan.pick, why: plan.why, fixes: plan.fixes } : null };
     } catch (error) {
       complaint = error.message;
+      markCall(reply.span, { verdict: 'rejected', why: checked ? `Sent back: ${complaint}` : `The check in code refused it: ${complaint}` });
     }
   }
   throw new Error(complaint);
@@ -2136,6 +2192,7 @@ async function runSoundtrack({ log }) {
     const made = await compose({ prompt: musicPrompt(story) });
     const file = `theme-${createHash('sha256').update(made.bytes).digest('hex').slice(0, 6)}.${made.ext}`;
     writeBytes(join(storyDir(STORY_ID), 'img', file), made.bytes);
+    markCall(made.span, { audio: file, verdict: 'kept', why: 'The story\'s theme, looped quietly for readers who switch the sound on.' });
     const fresh = loadStory(STORY_ID);
     saveStory({ ...fresh, audio: { file, mediaType: made.mediaType, bytes: made.bytes.length, model: made.model, at: iso() }, audioError: null });
     log({ step: 'music', ok: true, cost: made.cost, bytes: made.bytes.length });
@@ -2287,12 +2344,15 @@ export function setEffect(n, index, effect, at = null, wind = null, sfx = undefi
   saveChapter(STORY_ID, { ...chapter, script: { ...chapter.script, panels } });
 }
 
-export function repaint(n = null) {
+export function repaint(n = null, panel = null, note = '') {
   idle();
   const story = loadStory(STORY_ID);
   const chapter = n ? loadChapter(STORY_ID, Number(n)) : currentOf(story);
   if (!chapter?.script || !['review', 'open', 'closed'].includes(chapter.state)) throw bad('That chapter has no script to paint from.');
-  return dispatch('repaint', { chapter: chapter.n }, job => runRepaint(job, chapter.n));
+  const only = panel == null ? null : Number(panel) - 1; // panels are numbered from 1 on the desk
+  if (only != null && !chapter.script.panels[only]) throw bad('That chapter has no such panel.', 400);
+  const wish = text(note, 400);
+  return dispatch('repaint', { chapter: chapter.n, by: 'director', ...(only != null ? { panel: only + 1 } : {}), ...(wish ? { note: wish } : {}) }, job => runRepaint(job, chapter.n, only, wish));
 }
 
 // Director: write (or rewrite) the heroes' character sheets for a story that is already under
@@ -2328,6 +2388,7 @@ async function runCast({ owner, log }, note) {
     const look = text(mine.look, 400);
     return { ...member, sheet, look: look.length >= 20 ? look : member.look };
   });
+  markCall(reply.span, changed ? { verdict: 'accepted', why: `${changed} character sheet(s) were usable; the cast picture is painted again from them.` } : { verdict: 'rejected', why: 'No usable sheet came back; the cast is unchanged.' });
   if (!changed) throw new Error('The sheets came back unusable; the cast is unchanged.');
   saveStory({ ...fresh, cast, sheet: null, sheetWanted: true });
   log({ step: 'cast', ok: true, sheets: changed });
@@ -2559,4 +2620,92 @@ export function costReport() {
     stages: STAGES.map(([id, label, kind]) => ({ id, label, kind })),
     entries: rows, jobs, stories, chapters: stories.find(story => story.current)?.chapters || [], summary: costSummary(), modelRoles: rolesView(current), time: iso(),
   };
+}
+
+// ---- the pipeline view ---------------------------------------------------------------------------
+// Every generation run, newest first, and one run step by step: what each model was sent, what it
+// answered, and what the code decided. Runs made since the trace exists (trace.mjs) carry the full
+// transcripts; older ones are rebuilt from the cost ledger, which knows the calls but not the words.
+// Covers the running story and every archived one.
+const PIPELINE_STAGES = [['tally', 'Votes and dice', 'code'], ...STAGES, ['publish', 'Publish', 'code']];
+const RUN_KINDS = { founding: 'Founding vote options', genesis: 'World and pitch', setup: 'Cast and chapter 1', chapter: 'Chapter', repaint: 'Repaint', soundtrack: 'Soundtrack', cast: 'Character sheets', relayout: 'Lettering check' };
+
+function storiesByStart() {
+  const current = loadStory(STORY_ID);
+  const folders = [...(current ? [{ id: STORY_ID, story: current }] : []), ...listArchive().map(old => ({ id: old.id, story: loadStory(old.id) })).filter(folder => folder.story)];
+  return new Map(folders.map(folder => [folder.story.createdAt, { folder: folder.id, title: folder.story.title, running: folder.id === STORY_ID, current: folder.story.current || 0 }]));
+}
+const ledgerKey = (entry, index) => entry.job || `old-${entry.storyStarted || 'none'}-${entry.chapter ?? 'setup'}`;
+// Ledger lines grouped into runs: by job, or (before jobs were written down) by story and chapter.
+function ledgerRuns(entries) {
+  const groups = new Map();
+  entries.forEach((entry, index) => {
+    const key = ledgerKey(entry, index);
+    if (!groups.has(key)) groups.set(key, { first: index, entries: [] });
+    groups.get(key).entries.push(entry);
+  });
+  return groups;
+}
+const ledgerId = (key, group) => (/^[0-9]{8}-[0-9a-f]{8}$/.test(key) ? key : `old-${group.first}`);
+
+function decorate(run, stories) {
+  const story = stories.get(run.storyStarted);
+  const kind = RUN_KINDS[run.kind] || run.kind;
+  const what = run.kind === 'chapter' || run.kind === 'repaint' ? `${run.input?.rewrite ? 'Rewrite of chapter' : run.kind === 'repaint' ? (run.input?.panel ? `Repaint of panel ${run.input.panel}, chapter` : 'Repaint of chapter') : 'Chapter'} ${run.chapter ?? run.input?.chapter ?? '?'}` : run.kind === 'setup' && run.chapter ? 'Cast and chapter 1' : kind;
+  return { ...run, label: what, storyTitle: story?.title || run.storyTitle || (run.storyStarted ? 'A story that was not kept' : 'Before a story existed'), media: `/media/${story?.folder || STORY_ID}/`, by: run.input?.by || 'clock' };
+}
+
+export function pipelineList() {
+  const stories = storiesByStart();
+  const traced = trace.listRuns(id => getJob(id)?.status || 'lost');
+  const have = new Set(traced.map(run => run.id));
+  const older = [];
+  for (const [key, group] of ledgerRuns(readCosts(STORY_ID))) {
+    const id = ledgerId(key, group);
+    if (have.has(id)) continue;
+    const job = id === key ? getJob(id) : null;
+    const first = group.entries[0], last = group.entries.at(-1);
+    const chapters = [...new Set(group.entries.map(entry => entry.chapter).filter(n => n != null))];
+    older.push({
+      id, kind: job?.kind || (chapters.length ? 'chapter' : 'genesis'), input: job?.input || {}, storyStarted: first.storyStarted || null, storyTitle: null, chapter: chapters.at(-1) ?? null,
+      startedAt: job?.startedAt || new Date(Date.parse(first.at) - (first.ms || 0)).toISOString(), endedAt: last.at, lastAt: last.at, status: job?.status === 'error' ? 'error' : job?.status === 'lost' ? 'lost' : 'done', error: job?.error || null,
+      calls: group.entries.length, failed: group.entries.filter(entry => !entry.ok).length, open: 0, costUsd: Math.round(group.entries.reduce((total, entry) => total + (entry.costUsd || 0), 0) * 1e6) / 1e6,
+      steps: [...new Set(group.entries.map(entry => entry.step))], recorded: false,
+    });
+  }
+  const runs = [...traced, ...older].map(run => decorate(run, stories)).sort((a, b) => String(b.startedAt).localeCompare(String(a.startedAt)));
+  return { runs, stages: PIPELINE_STAGES.map(([id, label, kind]) => ({ id, label, kind })), jobRunning: leaseAlive(), time: iso() };
+}
+
+export function pipelineRun(id, after = 0) {
+  const stories = storiesByStart();
+  const found = trace.readRun(id, after);
+  if (found?.run) {
+    let run = found.run;
+    if (run.status === 'running') { const status = getJob(id)?.status || 'lost'; if (status !== 'running') run = { ...run, status: status === 'done' ? 'done' : 'lost', endedAt: run.lastAt }; }
+    const story = stories.get(run.storyStarted);
+    // What can still be changed from the desk: only the running story's newest chapter is open to it.
+    const chapter = story?.running && run.chapter != null ? loadChapter(STORY_ID, run.chapter) : null;
+    return { run: { ...decorate(run, stories), chapterState: chapter?.state || null, newest: Boolean(story?.running && run.chapter === story.current), hasVotes: chapter?.script && chapter.state === 'open' ? hasVotes(chapter) : false }, events: found.events, next: found.next, jobRunning: leaseAlive(), time: iso() };
+  }
+  // No transcript on file: rebuild the steps from the ledger, with what the chapter kept.
+  const report = costReport();
+  const groups = ledgerRuns(report.entries);
+  const hit = [...groups].find(([key, group]) => ledgerId(key, group) === String(id));
+  if (!hit) return null;
+  const run = pipelineList().runs.find(item => item.id === String(id));
+  if (!run) return null;
+  const events = [{ t: 'run', id: run.id, at: run.startedAt, kind: run.kind, input: run.input }];
+  hit[1].entries.forEach((entry, index) => {
+    const seq = index + 1;
+    events.push({ t: 'call', seq, at: new Date(Date.parse(entry.at) - (entry.ms || 0)).toISOString(), chapter: entry.chapter ?? null, step: entry.step, role: entry.role || null, api: entry.api, model: entry.requestedModel || entry.model, panel: entry.panel, round: entry.round, art: entry.art, why: entry.why, request: null });
+    events.push({ t: 'done', seq, at: entry.at, ok: entry.ok, model: entry.model, costUsd: entry.costUsd, promptTokens: entry.promptTokens, completionTokens: entry.completionTokens, ms: entry.ms, error: entry.error, response: null });
+    if (entry.thumb || entry.kept != null || entry.flaws?.length) events.push({ t: 'mark', seq, at: entry.at, ...(entry.thumb ? { src: entry.thumb } : {}), ...(entry.flaws?.length ? { flaws: entry.flaws } : {}), ...(entry.kept != null ? { verdict: entry.kept ? 'kept' : 'discarded', why: entry.kept ? 'This is what readers got.' : `Not used: ${entry.lost}.` } : {}) });
+  });
+  const story = stories.get(run.storyStarted);
+  const chapter = story && run.chapter != null ? loadChapter(story.folder, run.chapter) : null;
+  if (chapter?.script) events.push({ t: 'note', at: run.endedAt, chapter: run.chapter, step: 'publish', title: 'What the chapter kept', text: 'The prompts and replies of this run were not recorded. This is what is stored with the chapter: the courses the planner proposed with the judge\'s pick, and the script readers got.', data: { ...(chapter.chosen ? { decided: chapter.chosen } : {}), ...(chapter.plan ? { plan: chapter.plan } : {}), script: chapter.script } });
+  events.push({ t: 'end', at: run.endedAt, status: run.status, error: run.error });
+  const from = Number.isInteger(after) && after > 0 ? after : 0;
+  return { run: { ...run, chapterState: story?.running ? chapter?.state || null : null, newest: Boolean(story?.running && run.chapter === story.current), hasVotes: false }, events: events.slice(from), next: events.length, jobRunning: leaseAlive(), time: iso() };
 }

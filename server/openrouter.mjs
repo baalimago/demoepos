@@ -8,15 +8,35 @@ import { pick, roleOfStep, painterAbilities, painterQuality } from './models.mjs
 // never as zero.
 let meter = () => {};
 export function setMeter(fn) { meter = fn; }
+// The tracer (the engine's pipeline trace) is told what each call was sent and what came back:
+// start(info) returns a handle, end(handle, outcome) closes it, mark(handle, patch) adds what
+// the code made of the reply. Pictures are named, never passed as bytes.
+let tracer = null;
+export function setTracer(hooks) { tracer = hooks; }
+const traced = (name, ...args) => { try { return tracer?.[name]?.(...args) ?? null; } catch (failure) { console.error('tracer failed', failure); return null; } };
+export const markCall = (span, patch) => { if (span) traced('mark', span, patch); };
+// The reply as the model sent it: its text, its thinking where the provider shows it, and why it stopped.
+function replyOf(json) {
+  const choice = json?.choices?.[0];
+  if (!choice) return json?.data ? { pictures: json.data.length } : null;
+  const answer = choice.message?.content;
+  return {
+    text: Array.isArray(answer) ? answer.map(part => part.text || '').join('') : answer ?? null,
+    ...(choice.message?.reasoning ? { reasoning: choice.message.reasoning } : {}),
+    ...(choice.finish_reason ? { finish: choice.finish_reason } : {}),
+  };
+}
 
-async function post(path, body, timeoutMs, step, tag = null) {
+async function post(path, body, timeoutMs, step, tag = null, shown = null) {
   if (!config.openrouterKey) throw new Error('OPENROUTER_API_KEY is not set');
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
   const started = Date.now();
+  const span = traced('start', { ...(tag || {}), step, api: path, model: body.model, request: shown });
   const report = (ok, json, error) => {
     const usage = json?.usage || {};
     const cost = Number(usage.cost);
+    traced('end', span, { ok, model: json?.model || body.model, costUsd: usage.cost != null && Number.isFinite(cost) ? cost : null, promptTokens: usage.prompt_tokens ?? null, completionTokens: usage.completion_tokens ?? null, ms: Date.now() - started, error: error ? String(error).slice(0, 600) : null, response: replyOf(json) });
     try {
       meter({
         ...(tag || {}), ...(step ? { step } : {}), api: path, ok, model: json?.model || body.model, requestedModel: body.model, generationId: json?.id || null,
@@ -46,6 +66,7 @@ async function post(path, body, timeoutMs, step, tag = null) {
     }
     if (!json) throw new Error(`OpenRouter ${path}: response was not JSON`);
     report(true, json, null);
+    Object.defineProperty(json, 'span', { value: span, enumerable: false });
     return json;
   } catch (error) {
     const message = error?.name === 'AbortError' ? `OpenRouter ${path}: timed out after ${Math.round(timeoutMs / 1000)} s` : error.message;
@@ -82,10 +103,15 @@ export async function chatJson({ system, user, maxTokens = 12000, image = null, 
     max_tokens: maxTokens,
     temperature,
     ...(reasoning ? { reasoning: { effort: reasoning } } : {}),
-  }, 240_000, step, { role, ...(tag || {}) });
+  }, 240_000, step, { role, ...(tag || {}) }, {
+    system, user, ...(image ? { pictures: [{ what: image.what || 'the picture to check', file: image.file || null }] } : {}),
+    settings: { model: models[0], ...(models.length > 1 ? { fallbacks: models.slice(1) } : {}), max_tokens: maxTokens, temperature, ...(reasoning ? { reasoning } : {}), response_format: 'json_object' },
+  });
   const answer = json.choices?.[0]?.message?.content;
   const text = Array.isArray(answer) ? answer.map(part => part.text || '').join('') : answer;
-  return { value: parseJsonLoose(text), cost: Number(json.usage?.cost) || 0, model: json.model || models[0] };
+  let value;
+  try { value = parseJsonLoose(text); } catch (error) { markCall(json.span, { verdict: 'unusable', why: 'The reply was not JSON, so the code could not read it.' }); throw error; }
+  return { value, cost: Number(json.usage?.cost) || 0, model: json.model || models[0], span: json.span };
 }
 
 const EXT = { 'image/png': 'png', 'image/jpeg': 'jpg', 'image/webp': 'webp' };
@@ -122,7 +148,11 @@ export async function paint({ prompt, references = [], aspectRatio = '16:9', ste
         image_url: { url: `data:${ref.mediaType};base64,${ref.bytes.toString('base64')}` },
       })),
     } : {}),
-  }, 240_000, step, { role: 'image', ...(tag || {}) });
+  }, 240_000, step, { role: 'image', ...(tag || {}) }, {
+    prompt, pictures: sent.map((ref, index) => ({ what: ref.what || `reference ${index + 1}`, file: ref.file || null })),
+    ...(references.length > sent.length ? { left_out: `${references.length - sent.length} reference picture(s): this painter takes at most ${can.references}` } : {}),
+    settings: { model, aspect_ratio: aspectRatio, ...painterKnobs(model, can) },
+  });
   const item = json.data?.[0];
   if (!item) throw new Error('OpenRouter /images: no image in the response');
   let bytes, mediaType = item.media_type;
@@ -147,7 +177,7 @@ export async function paint({ prompt, references = [], aspectRatio = '16:9', ste
   }
   if (bytes.length > 25_000_000) throw new Error('OpenRouter /images: image is too large');
   if (bytes.length < 1000) throw new Error('OpenRouter /images: image is suspiciously small');
-  return { bytes, ext: EXT[mediaType] || sniff(bytes), mediaType: mediaType || 'image/png', cost: Number(json.usage?.cost) || 0, model: json.model || model };
+  return { bytes, ext: EXT[mediaType] || sniff(bytes), mediaType: mediaType || 'image/png', cost: Number(json.usage?.cost) || 0, model: json.model || model, span: json.span };
 }
 
 function sniff(bytes) {
@@ -175,9 +205,11 @@ export async function compose({ prompt, step = 'music' }) {
   const timer = setTimeout(() => controller.abort(), 300_000);
   const started = Date.now();
   let last = null;
-  const report = (ok, error) => {
+  const span = traced('start', { role: 'music', step, api: path, model: body.model, request: { prompt, settings: { model: body.model, modalities: body.modalities, format: 'mp3' } } });
+  const report = (ok, error, bytes = 0) => {
     const usage = last?.usage || {};
     const cost = Number(usage.cost);
+    traced('end', span, { ok, model: last?.model || body.model, costUsd: usage.cost != null && Number.isFinite(cost) ? cost : null, promptTokens: usage.prompt_tokens ?? null, completionTokens: usage.completion_tokens ?? null, ms: Date.now() - started, error: error ? String(error).slice(0, 600) : null, response: bytes ? { audio: `${bytes} bytes` } : null });
     try {
       meter({ role: 'music', step, api: path, ok, model: last?.model || body.model, requestedModel: body.model, generationId: last?.id || null,
         costUsd: usage.cost != null && Number.isFinite(cost) ? cost : null,
@@ -220,9 +252,9 @@ export async function compose({ prompt, step = 'music' }) {
     if (bytes.length < 1000) throw new Error('OpenRouter music: no audio in the response');
     const kind = SOUND.find(([test]) => test(bytes));
     if (!kind) throw new Error('OpenRouter music: the audio came in a format a browser cannot play');
-    report(true, null);
+    report(true, null, bytes.length);
     const cost = Number(last?.usage?.cost);
-    return { bytes, ext: kind[1], mediaType: kind[2], cost: Number.isFinite(cost) ? cost : 0, model: last?.model || body.model };
+    return { bytes, ext: kind[1], mediaType: kind[2], cost: Number.isFinite(cost) ? cost : 0, model: last?.model || body.model, span };
   } catch (error) {
     const message = error?.name === 'AbortError' ? 'OpenRouter music: timed out after 300 s' : error.message;
     report(false, message);

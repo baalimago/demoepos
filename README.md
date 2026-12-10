@@ -237,3 +237,11 @@ Each ledger line also carries the job it ran in, its role, and for pictures the 
 The reader page posts `POST /api/view` once a chapter has been on screen for two seconds. A view is one reader opening one chapter; again within half an hour is the same view; desk users are not counted. Counts live in `views.json` in the story folder (salted hashes of readers only) and appear on the Costs tab as views, readers and cost per view.
 
 The cost report covers every story: the running one and each archived one (matched by the story's start time on the ledger line), chosen with a picker on the Costs tab; "all stories" is the default. Long tables on that tab are paged (10 chapters, 25 calls).
+
+## The pipeline view (0.39.0)
+
+Every background job writes a trace: one file of JSON lines per job under `/data/traces` (`server/trace.mjs`), appended as the job goes. A line is the job itself (`run`), a making-of phase, a model call starting (`call`, with the prompts as sent and pictures by file name, never as bytes), that call ending (`done`, with the reply as received, cost, tokens and time), what the code made of the reply (`mark`: accepted or sent back and why, the file a picture was saved as, kept or thrown away), a decision the code took without a model (`note`: votes and dice, tempo and layout, fallbacks, publishing) and the end of the job. The newest 400 runs are kept.
+
+`GET /api/admin/runs` lists every run of every story, newest first; `GET /api/admin/run?id=…&after=N` returns one run's lines from N on, which is how the desk follows a run that is under way. Runs from before the trace existed are rebuilt from the cost ledger (steps, costs and pictures, no words) and marked as such.
+
+The desk's Pipeline tab (`public/pipeline.js`) draws a run as a map of its steps in columns (start, plan, write, paint and check with a lane per panel, publish), follows a live run every two seconds, and shows one step at a time: what was sent, what came back, and what the code decided. Arrow keys step through. From a step the director can correct it: write the newest chapter again with a note (the judge's other courses are one click away), or paint one panel again with words for the painter (`POST /api/admin/repaint` takes `panel` and `note`).
