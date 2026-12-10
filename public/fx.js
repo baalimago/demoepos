@@ -123,6 +123,75 @@ function finePicture(img, w, h) {
     return { lum, gw, gh };
   } catch { return null; }
 }
+// Ledges by the classic route (the steps of a Canny edge detector, then line finding): smooth the
+// picture, take its brightness gradient, keep the cells where it changes fastest going up or down,
+// thin each edge to one cell, link the cells into chains from left to right (a strong cell can carry
+// weak ones along), and keep the chains that are long, straight and not far from level. What is left
+// are the upper and lower rims of beams, pipes, sills, crates and steps.
+function findEdges(layer, fine) {
+  const { lum, gw, gh } = fine, size = gw * gh, { w, h } = layer;
+  const soft = new Float32Array(size), mag = new Float32Array(size), sorted = [];
+  for (let y = 1; y < gh - 1; y++) for (let x = 1; x < gw - 1; x++) { const k = x + gw * y; soft[k] = (lum[k - gw - 1] + 2 * lum[k - gw] + lum[k - gw + 1] + 2 * lum[k - 1] + 4 * lum[k] + 2 * lum[k + 1] + lum[k + gw - 1] + 2 * lum[k + gw] + lum[k + gw + 1]) / 16; }
+  for (let y = 2; y < gh - 2; y++) for (let x = 2; x < gw - 2; x++) {
+    const k = x + gw * y;
+    const down = soft[k + gw - 1] + 2 * soft[k + gw] + soft[k + gw + 1] - soft[k - gw - 1] - 2 * soft[k - gw] - soft[k - gw + 1];
+    const side = soft[k - gw + 1] + 2 * soft[k + 1] + soft[k + gw + 1] - soft[k - gw - 1] - 2 * soft[k - 1] - soft[k + gw - 1];
+    if (Math.abs(down) > Math.abs(side) * 0.75) { mag[k] = Math.abs(down); sorted.push(mag[k]); }
+  }
+  sorted.sort((a, b) => a - b);
+  const high = Math.max(0.1, sorted[Math.floor(sorted.length * 0.87)] || 9), low = high * 0.45, mark = new Uint8Array(size);
+  for (let k = gw; k < size - gw; k++) if (mag[k] >= low && mag[k] >= mag[k - gw] && mag[k] > mag[k + gw]) mark[k] = mag[k] >= high ? 2 : 1;
+  const found = [];
+  for (let x = 2; x < gw - 2; x++) for (let y = Math.round(gh * 0.06); y < gh - 2; y++) {
+    if (!mark[x + gw * y]) continue;
+    const chain = []; let cx = x, cy = y, strong = 0, sum = 0;
+    for (;;) {
+      const k = cx + gw * cy; if (mark[k] === 2) strong++; sum += mag[k]; mark[k] = 0; chain.push([cx, cy]);
+      let next = null;
+      for (const step of [1, 2, 3]) { for (const d of [0, -1, 1]) { const ny = cy + d; if (cx + step < gw - 2 && ny > 1 && ny < gh - 2 && mark[cx + step + gw * ny]) { next = [cx + step, ny]; break; } } if (next) break; } // a gap of a cell or two is bridged
+      if (!next) break; [cx, cy] = next;
+    }
+    const n = chain.length, span = chain[n - 1][0] - chain[0][0];
+    if (span < gw * 0.05 || strong < n * 0.3) continue;
+    let mx = 0, my = 0; for (const [px, py] of chain) { mx += px; my += py; } mx /= n; my /= n;
+    let sxx = 0, sxy = 0; for (const [px, py] of chain) { sxx += (px - mx) ** 2; sxy += (px - mx) * (py - my); }
+    const slope = sxy / sxx; let off = 0; for (const [px, py] of chain) off += (py - my - slope * (px - mx)) ** 2;
+    if (Math.abs(slope) > 0.62 || Math.sqrt(off / n) > 1.6) continue; // steeper than about 30 degrees, or not straight
+    if (chain.some(([px, py], i) => i % 4 === 0 && onPerson(layer, ((px + 0.5) / gw) * w, ((py + 0.5) / gh) * h, 0.02))) continue;
+    found.push({ chain, mx, my, slope, x0: chain[0][0], x1: chain[n - 1][0], score: span * (sum / n) });
+  }
+  const toLine = one => one.chain.map(([px], i) => { let sum = 0, count = 0; for (let j = Math.max(0, i - 3); j <= Math.min(one.chain.length - 1, i + 3); j++) { sum += one.chain[j][1]; count++; } return [((px + 0.5) / gw) * w, ((sum / count + 0.5) / gh) * h]; });
+  return found.sort((a, b) => b.score - a.score).map(one => ({ ...one, points: toLine(one), gw, gh }));
+}
+// With nothing else to go on, the ledges are the strongest of those edges that span a tenth of the picture.
+function pickLedges(edges) {
+  const kept = [];
+  for (const one of edges) { // of two rims of the same beam, or two near twins, the stronger stays
+    if (one.x1 - one.x0 < one.gw * 0.1) continue;
+    const at = x => one.my + one.slope * (x - one.mx);
+    if (kept.some(other => { const from = Math.max(one.x0, other.x0), to = Math.min(one.x1, other.x1), mid = (from + to) / 2; return to - from > 0.3 * (one.x1 - one.x0) && Math.abs(at(mid) - (other.my + other.slope * (mid - other.mx))) < one.gh * 0.035; })) continue;
+    kept.push(one); if (kept.length === 9) break;
+  }
+  return kept.map(one => ({ points: one.points, depth: 0.3 + 0.65 * (one.my / one.gh) })); // lower in the picture is taken to be nearer
+}
+// The picture check names a ledge roughly (two end points and a depth); the edge finder knows exactly
+// where the edges are but not what they belong to. Together: every real edge that runs along a named
+// line, within 5% of the picture of it, takes that line's place, cut to the stretch the line covers.
+function matchLedge(edges, [x0, y0, x1, y1], w, h) {
+  const out = [];
+  for (const one of edges) {
+    const from = Math.max(x0, (one.x0 + 0.5) / one.gw), to = Math.min(x1, (one.x1 + 0.5) / one.gw); if (to - from < 0.03) continue;
+    const mid = (from + to) / 2, named = y0 + ((y1 - y0) * (mid - x0)) / (x1 - x0), real = (one.my + one.slope * (mid * one.gw - one.mx) + 0.5) / one.gh;
+    const lean = Math.abs(one.slope - (((y1 - y0) * one.gh) / ((x1 - x0) * one.gw)));
+    if (Math.abs(real - named) > 0.05 || lean > 0.25) continue;
+    const points = one.points.filter(([px]) => px >= from * w && px <= to * w); if (points.length < 3) continue;
+    out.push({ points, from, to, off: Math.abs(real - named), score: one.score });
+  }
+  // the best edge for each stretch of the line: nearest first, and no two covering the same stretch
+  out.sort((a, b) => a.off - b.off || b.score - a.score);
+  const kept = []; for (const one of out) if (!kept.some(other => Math.min(one.to, other.to) - Math.max(one.from, other.from) > 0.3 * (one.to - one.from))) kept.push(one);
+  return kept;
+}
 // The lights in a picture: small, very bright patches (a lamp, a weld, a glowing eye), each with its own colour.
 function findLights(px, gw, gh) {
   const size = gw * gh, value = new Float32Array(size); let mean = 0;
@@ -226,9 +295,9 @@ function floorOf(layer) {
     for (let c = 0; c < cols; c++) { const x = (c + 0.5) / cols; let top = Infinity; for (const [x0, y0, x1] of layer.groundBoxes) if (x >= x0 && x <= x1) top = Math.min(top, y0 * h); floor[c] = top; }
     return floor;
   }
-  const raw = new Float32Array(cols).fill(0.9);
+  const raw = new Float32Array(cols).fill(NaN); // no level edge down there: no floor to be seen in this column
   if (m) for (let c = 0; c < cols; c++) { const ys = m.columns[c].filter(y => y > m.gh * 0.76 && y < m.gh * 0.97); if (ys.length) raw[c] = Math.min(...ys) / m.gh; }
-  for (let c = 0; c < cols; c++) { const near = Array.from(raw.slice(Math.max(0, c - 8), c + 9)).sort(); floor[c] = near[near.length >> 1] * h; }
+  for (let c = 0; c < cols; c++) { const near = Array.from(raw.slice(Math.max(0, c - 8), c + 9)).filter(v => v === v).sort(); floor[c] = near.length >= 6 ? near[near.length >> 1] * h : Infinity; }
   return floor;
 }
 // ---- lying snow: a sand table laid over the picture ----
@@ -267,9 +336,12 @@ function buildSand(layer) {
   // The ledges. The picture check names them for new chapters (lines along the tops of things, each
   // with a depth); each is then pulled onto the nearest real edge in the picture. A picture with no
   // named ledges gathers snow on its floor only: edges read off the picture alone put snow on the wrong things.
-  const lines = [], fineMap = layer.ledgeLines?.length ? finePicture(layer.img, w, h) : null;
+  const lines = [], fineMap = finePicture(layer.img, w, h), edges = fineMap ? findEdges(layer, fineMap) : [];
   if (layer.ledgeLines?.length) {
     for (const { line: [x0, y0, x1, y1], depth } of layer.ledgeLines) {
+      const deep = depth === 'near' ? 0.88 : depth === 'far' ? 0.4 : 0.64, real = matchLedge(edges, [x0, y0, x1, y1], w, h);
+      if (real.length) { for (const { points } of real) lines.push({ points, depth: deep }); continue; }
+      // no edge chain lies along it: fall back to the best straight line near where it was named
       const n = Math.max(2, Math.round((x1 - x0) * cols)), points = [];
       for (let i = 0; i <= n; i++) points.push([(x0 + ((x1 - x0) * i) / n) * w, (y0 + ((y1 - y0) * i) / n) * h]);
       // The line as named is only roughly right. On a finer copy of the picture, try every straight
@@ -286,9 +358,9 @@ function buildSand(layer) {
         }
         for (let i = 0; i <= last; i++) points[i][1] = ((Math.round(gys[i] + best[0] + ((best[1] - best[0]) * i) / last) + 0.5) / gh) * h;
       }
-      lines.push({ points, depth: depth === 'near' ? 0.88 : depth === 'far' ? 0.4 : 0.64 });
+      if (!points.some(([px, py]) => onPerson(layer, px, py, 0.02))) lines.push({ points, depth: deep });
     }
-  }
+  } else lines.push(...pickLedges(edges));
   for (const { points, depth } of lines) {
     let last = -1;
     for (let x = Math.max(0, Math.round(points[0][0] / cell)); x <= Math.round(points[points.length - 1][0] / cell) && x < cols; x++) {
