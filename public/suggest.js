@@ -111,8 +111,9 @@ async function open() {
   const parts = buildFold(true);
   const frames = road().reverse().map(frame => ({ ...frame, offset: 1 - frame.offset }));
   moving = dialog.animate(frames, { duration: 520, easing: 'cubic-bezier(.2, .6, .3, 1)' });
-  await moving.finished.catch(() => {});
-  await Promise.all([turn(parts.bottom, 'bottom', false, 0), turn(parts.top, 'top', false, 150)]).catch(() => {});
+  await Promise.race([moving.finished.catch(() => {}), new Promise(resolve => setTimeout(resolve, 900))]);
+  // Whatever happens to the animation (a hidden tab, an interrupted frame), the real page comes back.
+  await Promise.race([Promise.all([turn(parts.bottom, 'bottom', false, 0), turn(parts.top, 'top', false, 150)]).catch(() => {}), new Promise(resolve => setTimeout(resolve, 900))]);
   dropFold();
   busy = false;
   text.focus();

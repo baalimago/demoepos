@@ -518,13 +518,13 @@ body.reading .cover { padding-top: 24px; margin-top: 28px; }
 .sheet.note.folding { background: none; border-color: transparent; box-shadow: none; filter: drop-shadow(8px 8px 0 var(--accent)); }
 .sheet.note.folding::before, .sheet.note.folding > :not(.fold) { visibility: hidden; }
 .fold { position: absolute; inset: -3px; perspective: 1500px; transform-style: preserve-3d; pointer-events: none; }
-.fold-part { position: absolute; left: 0; right: 0; height: 33.4%; transform-style: preserve-3d; }
+.fold-part { position: absolute; left: 0; right: 0; height: 33.5%; transform-style: preserve-3d; }
 .fold-top { top: 0; transform-origin: 50% 100%; } .fold-middle { top: 33.3%; } .fold-bottom { top: 66.6%; transform-origin: 50% 0; }
-.fold-face, .fold-back { position: absolute; inset: 0; overflow: hidden; border: 3px solid var(--ink); backface-visibility: hidden; }
-.fold-top .fold-face { border-bottom-color: #d9d3bf; } .fold-middle .fold-face { border-top-color: #d9d3bf; border-bottom-color: #d9d3bf; } .fold-bottom .fold-face { border-top-color: #d9d3bf; }
+/* The strips have no edges of their own: side by side they are the sheet again, with no seam. */
+.fold-face, .fold-back { position: absolute; inset: 0; overflow: hidden; backface-visibility: hidden; }
 /* The back of the paper, seen once a third has turned over. */
-.fold-back { transform: rotateX(180deg); background: #f4efdf linear-gradient(180deg, rgba(13, 17, 23, .1), transparent 30%); }
-.sheet.note.fold-copy { position: absolute; left: -3px; width: calc(100% + 6px); max-height: none; margin: 0; box-shadow: none; transform: none; overflow: hidden; }
+.fold-back { transform: rotateX(180deg); border: 3px solid var(--ink); background: #f4efdf linear-gradient(180deg, rgba(13, 17, 23, .1), transparent 30%); }
+.sheet.note.fold-copy { position: absolute; left: 0; width: 100%; max-height: none; margin: 0; box-shadow: none; transform: none; overflow: hidden; }
 .sheet.note.fold-copy::before { display: none; }
 .fold-words { display: block; width: 100%; margin: 0; padding: 0 4px; border: 0; background: transparent repeating-linear-gradient(transparent 0 31px, #b9cfe6 31px 32px); color: var(--ink); font-family: "Bradley Hand", "Segoe Print", "Comic Sans MS", "Chalkboard SE", cursive; font-size: 19px; line-height: 32px; min-height: 160px; resize: none; }
 .box-button:active { transform: scale(.96); }
