@@ -394,3 +394,19 @@ body.arranging .frame { cursor: default; }
 @keyframes drift-fog { from { transform: translateX(-6%); } to { transform: translateX(6%); } }
 @keyframes hit-shake { 10%, 90% { transform: translate(-2px, 1px); } 20%, 80% { transform: translate(4px, -2px); } 30%, 50%, 70% { transform: translate(-7px, 3px); } 40%, 60% { transform: translate(7px, -3px); } }
 @keyframes hit-flash { 0% { opacity: 0; } 12% { opacity: .85; } 100% { opacity: 0; } }
+
+/* ---- while reading, the comic comes first: a slim bar, the chapter picker, then the page ---- */
+body.reading .masthead { padding-top: 10px; padding-bottom: 6px; }
+body.reading .strap { color: var(--paper); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+body.reading main { display: flex; flex-direction: column; }
+body.reading main > * { order: 1; }
+body.reading .cover { order: 5; padding: 40px 0 0; margin-top: 40px; border-top: 1px solid rgba(255,255,255,.14); }
+body.reading .cover h1 { font-size: clamp(30px, 5vw, 48px); text-shadow: 2px 2px 0 var(--accent); }
+body.reading .cover .issue { display: none; }
+body.reading .cover .tagline { font-size: 16px; margin-top: 10px; color: var(--muted); }
+body.reading .keys { order: 4; margin: 24px 0 0; }
+body.reading .pager { margin: 0 0 6px; gap: 8px; }
+body.reading .pager > button { width: 36px; height: 36px; }
+body.reading .pager ol button { min-width: 34px; height: 34px; }
+body.reading .chapter-head { margin: 0 0 8px; display: flex; align-items: baseline; flex-wrap: wrap; gap: 4px 12px; }
+body.reading .chapter-head h2 { font-size: clamp(22px, 3.4vw, 34px); margin: 0; }

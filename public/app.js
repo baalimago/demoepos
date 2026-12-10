@@ -293,6 +293,10 @@ function render() {
     const reading = Boolean(chapters.length) && !view.pitch && !genesis;
     if ($('about').dataset.reading !== String(reading)) { $('about').dataset.reading = String(reading); $('about').open = !reading; }
     $('about').classList.toggle('folded', reading);
+    // ...and the comic is the first thing on the page: the story's name rides in the top bar
+    // and the cover (title, tagline, about) moves below the chapter.
+    document.body.classList.toggle('reading', reading);
+    document.querySelector('.strap').textContent = reading ? story.title : 'A comic you steer';
     $('goal').hidden = !story.objective;
     if (story.objective) $('goal').replaceChildren(el('b', '', 'The goal'), el('span', '', story.objective));
     $('crew').hidden = Boolean(view.pitch) || !story.cast?.some(member => member.sheet); // the pitch shows its own casting
