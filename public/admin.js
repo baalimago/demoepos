@@ -189,6 +189,7 @@ function pitchCard(story, pitch) {
       : [
         h('p', {}, h('b', {}, `${story.title}. `), story.tagline),
         pitch.sheet && h('img', { class: 'art', src: pitch.sheet, alt: 'The cast sheet for this pitch' }),
+        pitch.casting?.length ? h('ul', { class: 'looks' }, pitch.casting.map((slot, part) => h('li', {}, h('b', {}, `Part ${part + 1} (${slot.role}): `), slot.candidates.map(candidate => `${candidate.name} ${candidate.votes}`).join(' · '), slot.image && h('img', { class: 'art', src: slot.image, alt: `Candidates for part ${part + 1}, left to right` })))) : null,
         h('p', {}, `Run with it: ${pitch.keep}. Roll again: ${pitch.roll} (${share}%). `, pitch.last ? 'This is the last pitch, so it runs whatever the vote.' : `Rolling again needs more than ${Math.round(pitch.needs * 100)}%. `, `The vote closes in about ${left} min; no votes means run with it.`),
         h('div', { class: 'row-actions' },
           h('button', { class: 'primary', type: 'button', onclick: () => act('pitch/proceed', {}, 'Running with it. Chapter 1 is being made.') }, 'Run with it now'),

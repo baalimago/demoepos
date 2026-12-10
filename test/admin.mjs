@@ -12,7 +12,7 @@ const dataDir = mkdtempSync(join(tmpdir(), 'demoepos-admin-'));
 const KEY = 'correct-horse-battery';
 Object.assign(process.env, {
   VOTE_REQUESTS_PER_MINUTE: '80',
-  DATA_DIR: dataDir, OPENROUTER_API_KEY: 'test-key', OPENROUTER_BASE_URL: stub.url, POLL_MINUTES: '60', POLL_STYLE: 'decision',
+  DATA_DIR: dataDir, OPENROUTER_API_KEY: 'test-key', OPENROUTER_BASE_URL: stub.url, POLL_MINUTES: '60', POLL_STYLE: 'decision', FOUNDING_OPTIONS: 'fixed', HERO_PICKS: 'off',
   AUTH_JSON: JSON.stringify({ users: [{ name: 'tester', hash: bcrypt.hashSync(KEY, 4) }, { name: 'broken', hash: 'not-a-hash' }] }),
 });
 const { createServer } = await import('../server/server.mjs');

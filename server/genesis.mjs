@@ -121,6 +121,96 @@ export function sheetLine(sheet) {
   ].filter(Boolean).join(' | ');
 }
 
+// Which founding questions get fresh options for every vote. The others stay fixed because
+// code depends on them: the art styles carry tested painter notes, the size of the company
+// and the opening are read by position, and the character question is the readers' own.
+export const FRESH = ['era', 'place', 'physics', 'magic', 'tone', 'lead', 'objective', 'against'];
+export function foundingPrompt(earlier = []) {
+  const system = [
+    'You write the options readers vote on to found a new community-voted adventure comic. The questions are fixed; you write fresh alternatives for each, so that no two founding votes offer the same choices.',
+    'Reply with one JSON object only, no markdown: { "questions": { "<question id>": [ 4 options: { "label": "2 to 5 plain words", "detail": "one plain sentence of at most 16 words saying what it means for the story" } ] } }, with every question id you are given.',
+    'Rules for the options:',
+    '- Within a question the four are really different from each other and cover a wide range; a reader should be able to prefer one at a glance.',
+    '- Plain words only. No invented names, no franchise names, nothing that needs explaining.',
+    '- Any option of one question must work together with any option of the others.',
+    '- Suitable for a general audience. Fresh and specific rather than the first thing that comes to mind; the examples show the size and tone to match, not what to write.',
+  ].join('\n');
+  const user = [
+    'THE QUESTIONS:',
+    ...QUESTIONS.filter(question => FRESH.includes(question.id)).map(question => `- id "${question.id}": ${question.title}. ${question.prompt} Examples of the size and tone (do not reuse them): ${question.options.slice(0, 2).map(option => `${option.label} (${option.detail})`).join('; ')}`),
+    earlier.length ? `\nEARLIER STORIES WERE FOUNDED ON THESE CHOICES. Offer something else this time:\n${earlier.map(line => `- ${line}`).join('\n')}` : '',
+  ].filter(Boolean).join('\n');
+  return { system, user };
+}
+// The fixed questions with whatever usable fresh options came back; a question whose reply is
+// unusable keeps its fixed options. Returns { questions, fresh } where fresh counts the replaced.
+export function freshQuestions(raw) {
+  let fresh = 0;
+  const questions = QUESTIONS.map(question => {
+    if (!FRESH.includes(question.id)) return question;
+    const seen = new Set();
+    const options = (Array.isArray(raw?.questions?.[question.id]) ? raw.questions[question.id] : [])
+      .map(option => ({ label: text(option?.label, 48), detail: text(option?.detail, 160) }))
+      .filter(option => option.label.length >= 3 && option.detail && !seen.has(option.label.toLowerCase()) && seen.add(option.label.toLowerCase())).slice(0, 5);
+    if (options.length < 3) return question;
+    fresh += 1;
+    return { ...question, options };
+  });
+  return { questions, fresh };
+}
+
+// Casting: for every hero of a pitch, two more people who could play the same part.
+export function castingPrompt(story) {
+  const system = [
+    'You are casting a comic. The story below is written and each hero has a part in it. For every hero, write 2 alternative people who could play the same part, so that readers can choose who they want to follow.',
+    'An alternative keeps the part: the same role in the story, the same reason to be where it starts, the same goal. Everything else is a different person: another sex or age or heritage, another build and face, other clothes, another temperament, another spread of abilities and skills, another weakness, and a name of their own that fits them and this world.',
+    'The alternatives for one part differ clearly from the original and from each other, in looks and in what they are good at. A creature or machine stays a creature or machine of this world, but may be another kind.',
+    'Reply with one JSON object only, no markdown: { "parts": [ one per hero, in the order given: { "for": "the original hero\'s name", "alternatives": [ exactly 2: { "name": "full name", "sheet": ' + SHEET_SHAPE + ', "look": "what the painter needs, at most 45 words: kind and age first, then build, skin, hair, clothes with colours, one unmistakable item", "nature": "who they are and what they want, at most 30 words" } ] } ] }',
+    SHEET_RULES,
+    'Every first name in your reply is different from every other and from the original heroes\' first names.',
+  ].join('\n');
+  const user = [
+    `STORY: ${story.title}. ${story.tagline}`,
+    story.concept ? `THE IDEA: ${story.concept}` : '',
+    `WORLD:\n${story.world.map(line => `- ${line}`).join('\n')}`,
+    story.rules?.length ? `RULES:\n${story.rules.map(line => `- ${line}`).join('\n')}` : '',
+    `OBJECTIVE: ${story.objective}`,
+    story.backstory ? `BACKSTORY: ${story.backstory}` : '',
+    `THE HEROES AS WRITTEN:\n${story.cast.map(c => `- ${c.name} (${c.role}). ${c.nature} Look: ${c.look}${c.sheet ? ` Sheet: ${sheetLine(c.sheet)}` : ''}`).join('\n')}`,
+  ].filter(Boolean).join('\n\n');
+  return { system, user };
+}
+// [[original, alt, alt], ...] per hero; a part with no usable alternative is just [original].
+export function cleanCasting(raw, cast) {
+  const used = new Set(cast.map(member => member.name.split(' ')[0].toLowerCase()));
+  return cast.map((member, index) => {
+    const part = (Array.isArray(raw?.parts) ? raw.parts : []).find(item => text(item?.for, 50).split(' ')[0].toLowerCase() === member.name.split(' ')[0].toLowerCase()) || raw?.parts?.[index];
+    const candidates = [member];
+    for (const item of (Array.isArray(part?.alternatives) ? part.alternatives : []).slice(0, 2)) {
+      const name = text(item?.name, 50), look = text(item?.look, 400), sheet = cleanSheet(item?.sheet);
+      const first = name.split(' ')[0].toLowerCase();
+      if (!name || look.length < 20 || !sheet || used.has(first)) continue;
+      used.add(first);
+      candidates.push({ name, role: member.role, look, nature: text(item?.nature, 260) || member.nature, sheet });
+    }
+    return candidates;
+  });
+}
+
+// After the readers recast a part, the story's own words still name the original hero.
+export function recastPrompt(story, changes) {
+  const fields = Object.fromEntries(['tagline', 'concept', 'objective', 'stakes', 'opposition', 'backstory', 'opening'].map(key => [key, story[key] || '']));
+  const system = [
+    'You revise the opening pages of a comic\'s story bible after a change of cast. Some heroes are now played by different people. Rewrite the given texts so that they name and describe the new people (names, he or she, age, trade and manner where the text mentions them) and change nothing else: the same world, events, goal and length.',
+    'Reply with one JSON object only, no markdown, with exactly the keys you were given, each a string.',
+  ].join('\n');
+  const user = [
+    `THE CHANGES:\n${changes.map(change => `- ${change.from.name} (${change.from.nature}) is now ${change.to.name}: ${change.to.look} ${change.to.nature}`).join('\n')}`,
+    `THE TEXTS:\n${JSON.stringify(fields, null, 1)}`,
+  ].join('\n\n');
+  return { system, user, fields };
+}
+
 export function builderPrompt(choices, note = '', rejected = []) {
   const style = choices.find(choice => choice.id === 'style');
   const wanted = choices.find(choice => choice.id === 'character' && choice.label !== 'Surprise us');

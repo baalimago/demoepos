@@ -10,7 +10,7 @@ import { existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync } 
 import { join } from 'node:path';
 import { config } from './config.mjs';
 import { seed } from './seed.mjs';
-import { QUESTIONS, builderPrompt, validateBible, cleanSheet, sheetLine, SHEET_SHAPE, SHEET_RULES } from './genesis.mjs';
+import { QUESTIONS, builderPrompt, validateBible, cleanSheet, sheetLine, SHEET_SHAPE, SHEET_RULES, foundingPrompt, freshQuestions, castingPrompt, cleanCasting, recastPrompt } from './genesis.mjs';
 import { startJob } from './jobs.mjs';
 import { chatJson, paint, setMeter, compose } from './openrouter.mjs';
 import { makeCopy, makeVariants } from './images.mjs';
@@ -80,7 +80,8 @@ function createStory(mode = 'seed', carry = {}) {
     ? {
       ...base, ...dials, status: 'genesis', title: 'The next story', tagline: 'It does not exist yet. Vote on what it will be.',
       look: '', world: [], rules: [], cast: [], objective: '', opening: '',
-      genesis: { questions: QUESTIONS, openedAt: iso(), closesAt: iso(now() + (carry.genesisMinutes || dials.pollMinutes) * 60_000), minutes: carry.genesisMinutes || dials.pollMinutes, extended: 0, result: null, attempts: 0 },
+      genesis: { questions: QUESTIONS, openedAt: iso(), closesAt: iso(now() + (carry.genesisMinutes || dials.pollMinutes) * 60_000), minutes: carry.genesisMinutes || dials.pollMinutes, extended: 0, result: null, attempts: 0, fresh: config.freshFounding ? 'wanted' : null },
+      heroPicks: config.heroPicks,
     }
     : {
       ...base, ...dials, status: 'setup', title: seed.title, tagline: seed.tagline, look: seed.look, world: seed.world, rules: seed.rules || [], cast: seed.cast,
@@ -196,6 +197,8 @@ export function advance() {
     return [];
   }
   if (story.status === 'genesis') {
+    // The options of this founding vote are still to be written; the vote opens when they are.
+    if (story.genesis.fresh === 'wanted') return started(dispatch('founding', {}, runFounding));
     if (!story.genesis.result && now() >= Date.parse(story.genesis.closesAt)) story = closeGenesis(story);
     return story.genesis.result ? started(dispatch('genesis', {}, runGenesis)) : [];
   }
@@ -347,6 +350,84 @@ function closeGenesis(story, forced = false) {
   return story;
 }
 
+// Writes this founding vote's own options (one text call), then starts its clock. If that fails
+// twice the vote opens with the built-in options, so a story can always be founded.
+async function runFounding({ owner, log }) {
+  let story = loadStory(STORY_ID);
+  if (story?.status !== 'genesis' || story.genesis.fresh !== 'wanted') return { skipped: true };
+  const tries = (story.genesis.freshTries || 0) + 1;
+  saveStory({ ...story, genesis: { ...story.genesis, freshTries: tries } });
+  const open = (questions, fresh, error = null) => {
+    const now_ = loadStory(STORY_ID);
+    saveStory({ ...now_, genesis: { ...now_.genesis, questions, fresh, freshError: error, openedAt: iso(), closesAt: iso(now() + now_.genesis.minutes * 60_000) } });
+    genesisCache.at = 0;
+  };
+  try {
+    const earlier = listArchive().slice(0, 3).map(item => (loadStory(item.id)?.premise || []).filter(choice => !['The art', 'A character', 'The opening', 'The company'].includes(choice.title)).map(choice => choice.label).join(', ')).filter(Boolean);
+    const { system, user } = foundingPrompt(earlier);
+    mark(null, 'genesis');
+    const reply = await chatJson({ step: 'genesis', system, user, maxTokens: 8000, temperature: 1, reasoning: 'low' });
+    fence(owner);
+    const made = freshQuestions(reply.value);
+    if (made.fresh < 4) throw new Error('too few usable options came back');
+    open(made.questions, 'done');
+    log({ step: 'founding', ok: true, fresh: made.fresh });
+    return { fresh: made.fresh };
+  } catch (error) {
+    if (error instanceof LeaseLost) throw error;
+    log({ step: 'founding', ok: false, error: String(error.message || error) });
+    if (tries >= 2) { open(QUESTIONS, 'failed', String(error.message || error).slice(0, 200)); return { fresh: 0 }; }
+    throw error;
+  }
+}
+
+// ---- casting ---------------------------------------------------------------------------------
+// With hero picks on, a pitch offers three people for every part: the world-builder's own and
+// two alternatives, each with a sheet and a look, painted side by side. Readers pick one per
+// part while they vote on the pitch; the winners become the cast when the pitch is accepted.
+const heroKey = (n, part) => `pitch-${n}-hero-${part}`;
+async function castCandidates(story, n, owner, log) {
+  const { system, user } = castingPrompt(story);
+  const reply = await chatJson({ step: 'cast', system, user, maxTokens: 12000, temperature: 0.9, reasoning: 'low' });
+  fence(owner);
+  const parts = cleanCasting(reply.value, story.cast);
+  if (!parts.some(candidates => candidates.length > 1)) throw new Error('no usable alternatives came back');
+  mark(null, 'sheet');
+  const lineups = await Promise.all(parts.map(async (candidates, part) => {
+    if (candidates.length < 2) return null;
+    try {
+      const art = await paint({ step: 'sheet', aspectRatio: '3:2', prompt: [
+        `Casting line-up for a comic. Art style: ${story.look}`,
+        `${candidates.length} different characters standing side by side with clear space between them, each shown once, full body, on a plain light background, evenly lit, facing the viewer. From left to right:`,
+        ...candidates.map((candidate, index) => `${index + 1}. ${candidate.look}`),
+        'They are different individuals: do not let them share a face, hair or clothes. No text, no labels, no numbers, no lettering, no speech bubbles, no borders.',
+      ].join('\n') });
+      const file = `lineup-${n}-${part}-${randomBytes(3).toString('hex')}.${art.ext}`;
+      writeBytes(join(storyDir(STORY_ID), 'img', file), art.bytes);
+      return { file, mediaType: art.mediaType };
+    } catch (error) {
+      if (error instanceof LeaseLost) throw error;
+      log({ step: 'lineup', part: part + 1, ok: false, error: String(error.message || error) });
+      return null;
+    }
+  }));
+  fence(owner);
+  log({ step: 'cast', ok: true, parts: parts.map(candidates => candidates.length) });
+  return parts.map((candidates, part) => ({ candidates, image: lineups[part] }));
+}
+
+export function heroVote(reader, part, option, name, address = null) {
+  const story = loadStory(STORY_ID);
+  const refuse = message => Object.assign(new Error(message), { status: 409 });
+  if (story?.status !== 'pitch' || story.pitch.rebuilding) throw refuse('There is no pitch to vote on right now.');
+  const slot = story.pitch.casting?.[part];
+  if (!Number.isInteger(part) || !slot || !Number.isInteger(option) || option < 0 || option >= slot.candidates.length) throw Object.assign(new Error('Unknown part or candidate.'), { status: 400 });
+  if (name !== undefined && name !== slot.candidates[option].name) throw refuse('The candidates changed. Have another look and pick again.');
+  if (now() >= Date.parse(story.pitch.closesAt)) throw refuse('The vote on this pitch has just closed.');
+  admit(story, heroKey(story.pitch.n, part), reader, address);
+  castVote(STORY_ID, heroKey(story.pitch.n, part), reader, option);
+}
+
 const chosenOf = story => story.genesis.result.map(row => {
   const question = story.genesis.questions.find(item => item.id === row.id);
   return { id: row.id, title: question.title, prompt: question.prompt, ...question.options[row.winner], by: row.by };
@@ -399,8 +480,15 @@ async function runGenesis({ owner, log }) {
   });
   log({ step: 'genesis', ok: true, title: bible.title });
   phase('cast');
-  mark(null, 'sheet');
-  await ensureSheet(owner, log);
+  let casting = null;
+  if (loadStory(STORY_ID).heroPicks) {
+    try { casting = await castCandidates(loadStory(STORY_ID), (story.pitch?.n || 0) + 1, owner, log); } catch (error) {
+      if (error instanceof LeaseLost) throw error;
+      log({ step: 'cast', ok: false, error: String(error.message || error) });
+    }
+  }
+  // Without candidates the pitch shows the cast as written, painted together.
+  if (!casting) { mark(null, 'sheet'); await ensureSheet(owner, log); }
   fence(owner);
   // The result is a pitch: readers now vote to run with it or roll again (see decidePitch).
   story = loadStory(STORY_ID);
@@ -409,7 +497,7 @@ async function runGenesis({ owner, log }) {
   saveStory({
     ...withStatus(story, 'pitch'),
     genesis: { ...story.genesis, attempts: 0 },
-    pitch: { n, minutes, openedAt: iso(), closesAt: iso(now() + minutes * 60_000), rebuilding: false, rejected, history: story.pitch?.history || [] },
+    pitch: { n, minutes, openedAt: iso(), closesAt: iso(now() + minutes * 60_000), rebuilding: false, rejected, history: story.pitch?.history || [], casting },
   });
   return { pitch: n, title: bible.title };
 }
@@ -437,6 +525,19 @@ function decidePitch(story, forced = null) {
     story = { ...story, pitch: { ...pitch, history, rebuilding: true, rejected: [...(pitch.rejected || []), { title: story.title, tagline: story.tagline, objective: story.objective }] } };
   } else {
     story = { ...withStatus(story, 'setup'), pitch: { ...pitch, history, rebuilding: false, accepted: true } };
+    if (pitch.casting?.length) {
+      // Most votes wins a part; a tie goes to chance among the tied; no votes keeps the original.
+      const picked = pitch.casting.map((slot, part) => {
+        const counts = tally(STORY_ID, heroKey(pitch.n, part), slot.candidates.length);
+        const best = Math.max(...counts);
+        const tied = counts.map((count, index) => (count === best ? index : -1)).filter(index => index >= 0);
+        return { winner: best ? tied[seeded(story, 'hero', pitch.n, part) % tied.length] : 0, counts };
+      });
+      const cast = pitch.casting.map((slot, part) => slot.candidates[picked[part].winner]);
+      const changes = pitch.casting.map((slot, part) => ({ from: slot.candidates[0], to: cast[part] })).filter(change => change.from.name !== change.to.name);
+      // The cast picture is painted from the winners during setup.
+      story = { ...story, cast, sheet: null, sheetWanted: false, recast: changes.length ? changes.map(change => ({ from: { name: change.from.name, nature: change.from.nature }, to: change.to })) : null, pitch: { ...story.pitch, picked } };
+    }
   }
   saveStory(story);
   return story;
@@ -462,6 +563,14 @@ function pitchView(story, reader) {
     needs: rerollNeeds(pitch.n), last: rerollNeeds(pitch.n) == null, maxPitches: REROLL_NEEDS.length + 1,
     myVote: mine == null ? null : mine === 1 ? 'reroll' : 'proceed',
     sheet: story.sheet ? `/media/${STORY_ID}/${story.sheet.file}` : null,
+    casting: (pitch.casting || []).map((slot, part) => {
+      const counts = tally(STORY_ID, heroKey(pitch.n, part), slot.candidates.length);
+      return {
+        role: slot.candidates[0].role, image: slot.image ? `/media/${STORY_ID}/${slot.image.file}` : null, total: counts.reduce((a, b) => a + b, 0),
+        myVote: reader ? readVote(STORY_ID, heroKey(pitch.n, part), reader) : null,
+        candidates: slot.candidates.map((candidate, index) => ({ name: candidate.name, nature: candidate.nature, sheet: candidate.sheet || null, votes: counts[index] })),
+      };
+    }),
     // A pitch is judged on what the story is, so it shows more than the running story's page does.
     concept: story.concept || null, world: story.world || [], backstory: story.backstory || null,
     history: (pitch.history || []).map(({ n, title, keep: k, roll: r, decision, by }) => ({ n, title, keep: k, roll: r, decision, by })),
@@ -484,6 +593,7 @@ export function genesisVote(reader, questionId, option, label, address = null) {
   const refuse = message => Object.assign(new Error(message), { status: 409 });
   if (typeof questionId !== 'string' || typeof option !== 'number') throw Object.assign(new Error('Send the question as text and the option as a number.'), { status: 400 });
   if (story?.status !== 'genesis' || story.genesis.result) throw refuse('The founding vote is closed.');
+  if (story.genesis.fresh === 'wanted') throw refuse('The options for this vote are still being written. Try again in a minute.');
   const question = story.genesis.questions.find(item => item.id === questionId);
   if (!question || !Number.isInteger(option) || option < 0 || option >= question.options.length || question.options[option].removed) throw Object.assign(new Error('Unknown question or option.'), { status: 400 });
   if (label !== undefined && label !== question.options[option].label) throw refuse('The options changed. Have another look and vote again.');
@@ -509,6 +619,7 @@ export function suggest(reader, questionId, label, detail, address = null) {
   const story = loadStory(STORY_ID);
   const refuse = (message, status = 409) => Object.assign(new Error(message), { status });
   if (story?.status !== 'genesis' || story.genesis.result) throw refuse('The founding vote is closed.');
+  if (story.genesis.fresh === 'wanted') throw refuse('The options for this vote are still being written. Try again in a minute.');
   const question = story.genesis.questions.find(item => item.id === questionId);
   if (!question) throw refuse('Unknown question.', 400);
   const clean = { label: text(label, 60), detail: text(detail, 160) };
@@ -560,7 +671,7 @@ function genesisView(story, reader) {
     genesisCache.at = now(); genesisCache.for = story.createdAt;
   }
   return {
-    closesAt: story.genesis.closesAt, extended: story.genesis.extended, closed: Boolean(result),
+    closesAt: story.genesis.closesAt, extended: story.genesis.extended, closed: Boolean(result), writing: story.genesis.fresh === 'wanted',
     voters: Math.max(0, ...genesisCache.counts.map(row => row.reduce((a, b) => a + b, 0))),
     questions: questions.map((question, index) => {
       const counts = result ? result[index].counts : genesisCache.counts[index];
@@ -587,6 +698,28 @@ async function runSetup({ owner, log }) {
   story.setupAttempts += 1;
   saveStory(story);
   if (!progress) startProgress('founding', story.sheet ? ['write', 'paint', 'publish'] : ['cast', 'write', 'paint', 'publish']);
+  if (story.recast?.length) {
+    // The readers recast a part: the story's own words must name the people they chose.
+    const { system, user, fields } = recastPrompt(story, story.recast);
+    let words = null;
+    try {
+      const reply = await chatJson({ step: 'cast', system, user, maxTokens: 8000, temperature: 0.2, reasoning: 'low' });
+      fence(owner);
+      const ok = Object.keys(fields).every(key => !fields[key] || (typeof reply.value?.[key] === 'string' && reply.value[key].trim().length > 10));
+      if (ok) words = Object.fromEntries(Object.keys(fields).filter(key => fields[key]).map(key => [key, text(reply.value[key], 1000)]));
+    } catch (error) {
+      if (error instanceof LeaseLost) throw error;
+      log({ step: 'recast', ok: false, error: String(error.message || error) });
+    }
+    if (!words) {
+      // Better the right names with the odd wrong "she" than the wrong hero altogether.
+      const swap = value => story.recast.reduce((out, change) => out.split(change.from.name).join(change.to.name).split(change.from.name.split(' ')[0]).join(change.to.name.split(' ')[0]), value);
+      words = Object.fromEntries(Object.keys(fields).filter(key => fields[key]).map(key => [key, swap(fields[key])]));
+    }
+    story = { ...loadStory(STORY_ID), ...words, recast: null, recastDone: story.recast.map(change => `${change.from.name} -> ${change.to.name}`) };
+    saveStory(story);
+    log({ step: 'recast', ok: true });
+  }
   // The character model sheet: painted once, then passed as a reference to every scene so the
   // cast looks the same in chapter 12 as in chapter 1 (the auto-story trick).
   // Two tries, then the story starts without a sheet rather than not at all.

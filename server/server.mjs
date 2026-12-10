@@ -7,7 +7,7 @@ import { randomBytes } from 'node:crypto';
 import * as engine from './engine.mjs';
 import { sessionOf, signIn, signOut } from './auth.mjs';
 import * as accounts from './accounts.mjs';
-const { archiveView, engineStatus, genesisVote, listArchive, pitchVote, publicView, shareView, suggest, vote } = engine;
+const { archiveView, engineStatus, genesisVote, heroVote, listArchive, pitchVote, publicView, shareView, suggest, vote } = engine;
 import { storyDir } from './store.mjs';
 import { activeJobs, getJob, recentJobs } from './jobs.mjs';
 
@@ -318,7 +318,8 @@ export function createServer() {
         if (!voteBudget(address)) return send(res, 429, { error: 'Too many requests. Try again in a minute.' }, { 'retry-after': '60' });
         const body = await readBody(req);
         const reader = readerOf(req, res, true);
-        if (body.pitch !== undefined) pitchVote(reader, body.pitch, address);
+        if (body.hero !== undefined) heroVote(reader, body.hero, body.option, body.label, address);
+        else if (body.pitch !== undefined) pitchVote(reader, body.pitch, address);
         else if (body.genesis !== undefined) genesisVote(reader, body.genesis, body.option, body.label, address);
         else vote(reader, body.chapter, body.option, body.label, address, body.question);
         return send(res, 200, publicView(reader));

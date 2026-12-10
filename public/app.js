@@ -276,7 +276,7 @@ function render() {
     $('backstory').textContent = prologue;
     $('goal').hidden = !story.objective;
     if (story.objective) $('goal').replaceChildren(el('b', '', 'The goal'), el('span', '', story.objective));
-    $('crew').hidden = !story.cast?.some(member => member.sheet);
+    $('crew').hidden = Boolean(view.pitch) || !story.cast?.some(member => member.sheet); // the pitch shows its own casting
     if (!$('crew').hidden && $('crew').dataset.for !== JSON.stringify(story.cast)) { $('crew').dataset.for = JSON.stringify(story.cast); $('crew-cards').replaceChildren(...story.cast.map(crewCard)); }
     $('premise').hidden = !story.premise?.length || chapters.length > 1 && shown > 1;
     if (story.premise?.length) $('premise').replaceChildren(...story.premise.map(item => { const li = el('li'); li.append(el('small', '', item.title), el('span', '', item.label)); return li; }));
@@ -681,6 +681,7 @@ function drawGenesis(box, genesis) {
     timer.textContent = timerText(genesis.closesAt, 'Vote');
     head.append(timer);
   }
+  if (genesis.writing) { box.replaceChildren(head, el('p', 'hint lead', 'A new story is about to be founded. The choices for this vote are being written right now; they will be here in a minute.')); return; }
   const answered = genesis.questions.filter(question => question.myVote != null).length;
   const intro = el('p', 'hint lead', genesis.closed
     ? 'These choices are now the law of the new story: its age, its world, its heroes and what they are after.'
@@ -774,7 +775,7 @@ function drawPitch(box, pitch, story) {
   timer.textContent = timerText(pitch.closesAt, 'Vote');
   head.append(timer);
   const parts = [head];
-  parts.push(el('p', 'hint lead', 'This is the story built from the founding vote: its title, backstory and goal are above, and this is its cast. Keep it, or ask for a different story from the same choices.'));
+  parts.push(el('p', 'hint lead', pitch.casting?.length ? 'This is the story built from the founding vote. Read the idea, pick who should play each part, then keep the story or ask for a different one from the same choices.' : 'This is the story built from the founding vote: its title, backstory and goal are above, and this is its cast. Keep it, or ask for a different story from the same choices.'));
   if (pitch.concept || pitch.backstory) {
     const idea = el('div', 'idea');
     idea.append(el('h3', '', 'The idea'), el('p', '', pitch.concept || pitch.backstory));
@@ -782,12 +783,13 @@ function drawPitch(box, pitch, story) {
     if (pitch.world?.length) { const list = el('ul'); list.append(...pitch.world.map(line => el('li', '', line))); idea.append(el('h3', '', 'The world'), list); }
     parts.push(idea);
   }
-  if (pitch.sheet) {
+  if (pitch.casting?.length) parts.push(...castingParts(pitch));
+  else if (pitch.sheet) {
     const img = el('img', 'sheet');
     img.src = pitch.sheet; img.alt = 'The cast, as the painter will draw them'; img.loading = 'lazy';
     parts.push(img);
   }
-  if (story.cast?.length) {
+  if (!pitch.casting?.length && story.cast?.length) {
     const cast = el('ul', 'cast');
     cast.append(...story.cast.map(crewCard));
     parts.push(cast);
@@ -1018,4 +1020,43 @@ function crewCard(member) {
   line('Weak spots', sheet.weaknesses?.join('; '));
   line('Carries', sheet.gear?.join(', '));
   return li;
+}
+
+// The pitch's casting: for each part, the candidates side by side (as painted, left to right)
+// and a card each to pick from. The pick only counts if the pitch is kept.
+const PLACES = ['Left', 'Middle', 'Right'];
+function castingParts(pitch) {
+  const out = [];
+  pitch.casting.forEach((slot, part) => {
+    const box = el('section', 'casting');
+    box.append(el('h3', '', pitch.casting.length === 1 ? 'Who plays the hero?' : slot.role === 'lead' && pitch.casting.filter(item => item.role === 'lead').length === 1 ? 'Who plays the lead?' : `Who plays part ${part + 1}?`));
+    if (slot.image) { const img = el('img', 'lineup'); img.src = slot.image; img.alt = `The candidates for this part, from left to right: ${slot.candidates.map(candidate => candidate.name).join(', ')}`; img.loading = 'lazy'; box.append(img); }
+    const list = el('ul', 'cast picks');
+    slot.candidates.forEach((candidate, index) => {
+      const li = crewCard(candidate);
+      if (slot.image && slot.candidates.length <= PLACES.length) li.prepend(el('small', 'place', slot.candidates.length === 2 ? ['Left', 'Right'][index] : PLACES[index]));
+      const mine = slot.myVote === index;
+      if (mine) li.classList.add('mine');
+      const button = el('button', 'pick', mine ? 'Your pick' : `Pick ${candidate.name.split(' ')[0]}`);
+      button.type = 'button'; button.disabled = busy; button.setAttribute('aria-pressed', String(mine));
+      button.onclick = () => pickHero(part, index, candidate.name);
+      li.append(button);
+      if (slot.myVote != null) li.append(el('small', 'votes', `${candidate.votes} vote${candidate.votes === 1 ? '' : 's'}`));
+      list.append(li);
+    });
+    box.append(list);
+    out.push(box);
+  });
+  out.push(el('p', 'hint', 'Whoever has the most picks plays the part; with no picks, the first one does. The picks only count if this story is kept.'));
+  return out;
+}
+async function pickHero(part, option, label) {
+  if (busy) return;
+  busy = true;
+  try {
+    const response = await fetch('/api/vote', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ hero: part, option, label }) });
+    if (response.ok) apply(await response.json()); else await load();
+  } catch { /* the next poll shows the truth */ }
+  busy = false;
+  render();
 }

@@ -159,3 +159,10 @@ Readers can register with an email and password, and sign in with Google or GitH
 
 - Clarity rules for the narrator (one scene, nobody acts from off the page, a bluff is said outright), a written look for every non-hero (`script.extras`, kept as `story.extras`), and a who-is-who check on every picture.
 - Every hero has a character sheet (`cast[].sheet`: kind, age, six abilities from 3 to 18, skills, weaknesses, gear), written by the world-builder before the look, which must follow from it. Planner, judge and narrator read the sheets; readers see them under "The crew". The desk can write sheets for a story that predates them (Story tab, Cast).
+
+## Fresh founding options and hero picks (0.17.0)
+
+Both apply to stories created from this version on (`genesis.fresh`, `story.heroPicks`).
+
+- Founding vote: one text call writes new options for eight of the twelve questions when the vote opens (`runFounding`); the art, company, character and opening questions stay fixed because code reads them. Voting waits until the options are in. `FOUNDING_OPTIONS=fixed` turns it off.
+- Pitch: a plain-words `concept`, and for each hero three candidates (the world-builder's own and two alternatives with their own sheet and look), painted as a line-up per part. Readers pick one per part while voting on the pitch; winners become the cast when it is kept, and one call rewrites the story's own words for the new names. `HERO_PICKS=off` turns it off.

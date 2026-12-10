@@ -306,3 +306,15 @@ a.jump { display: inline-block; color: inherit; font-weight: 800; }
 .idea h3:first-child { margin-top: 0; }
 .idea p, .idea ul { margin: 0; font-size: 15.5px; line-height: 1.45; }
 .idea ul { padding-left: 18px; }
+
+.casting { margin: 0 0 22px; }
+.casting h3 { margin: 0 0 8px; font-family: var(--display); font-size: 22px; letter-spacing: .02em; text-transform: uppercase; }
+.casting .lineup { display: block; width: 100%; max-width: 980px; border: 3px solid var(--ink); margin: 0 0 10px; background: #fff; }
+.cast.picks { grid-template-columns: repeat(auto-fit, minmax(min(100%, 230px), 1fr)); max-width: 980px; margin-bottom: 0; }
+.cast.picks li { display: flex; flex-direction: column; }
+.cast.picks li.mine { outline: 4px solid var(--lamp); outline-offset: -2px; }
+.cast.picks .place { display: block; font-size: 11px; letter-spacing: .14em; text-transform: uppercase; font-weight: 800; margin-bottom: 2px; }
+.cast.picks .pick { margin-top: auto; padding: 10px 12px; border: 2px solid var(--ink); background: var(--ink); color: var(--lamp); font: inherit; font-weight: 800; cursor: pointer; }
+.cast.picks .sheet-line:last-of-type { margin-bottom: 12px; }
+.cast.picks li.mine .pick { background: var(--lamp); color: var(--ink); }
+.cast.picks .votes { margin-top: 6px; font-size: 12px; opacity: .75; }

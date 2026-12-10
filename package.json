@@ -1,11 +1,11 @@
 {
   "name": "demoepos",
-  "version": "0.16.2",
+  "version": "0.17.0",
   "private": true,
   "description": "A community-voted comic: one AI-written and AI-painted chapter per poll cycle, deployed on Wasmer Edge",
   "type": "module",
   "scripts": {
     "start": "node server/server.mjs",
-    "test": "node test/api.mjs && node test/story.mjs && node test/admin.mjs && node test/questions.mjs && node test/accounts.mjs"
+    "test": "node test/api.mjs && node test/story.mjs && node test/admin.mjs && node test/questions.mjs && node test/accounts.mjs && node test/casting.mjs"
   }
 }

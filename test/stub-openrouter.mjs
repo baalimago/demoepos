@@ -89,6 +89,22 @@ export function startStub({ fail = () => false, anatomy = () => false } = {}) {
         res.writeHead(200, { 'content-type': 'text/event-stream' });
         return res.end(lines.join('\n\n') + '\n\n');
       }
+      if (/You write the options readers vote on/.test(body.messages[0].content)) {
+        const four = word => [1, 2, 3, 4].map(i => ({ label: `${word} ${i}`, detail: `What ${word} ${i} means for the story.` }));
+        const questions = { era: four('Age'), place: four('Place'), physics: four('Physics'), magic: four('Magic'), tone: four('Tone'), lead: four('Lead'), objective: four('Goal'), against: [{ label: 'x' }] };
+        return reply(200, { id: 'gen-founding', model: body.model, choices: [{ message: { content: JSON.stringify({ questions }) } }], usage: { prompt_tokens: 400, completion_tokens: 500, total_tokens: 900, cost: 0.012 } });
+      }
+      if (/You are casting a comic/.test(body.messages[0].content)) {
+        const sheet = (kind, strength) => ({ kind, age: 41, abilities: { strength, agility: 9, endurance: 13, wits: 12, charm: 15, nerve: 10 }, skills: [{ name: 'Clockmaking', level: 'master' }], weaknesses: ['Short-sighted'], gear: ['a loupe'] });
+        const alt = (name, kind, strength) => ({ name, sheet: sheet(kind, strength), look: `A ${kind} of forty-one, broad, dark skin, grey braids, a green canvas apron and a brass loupe.`, nature: 'A patient maker who wants the hours back.' });
+        const parts = [{ for: 'Ines Varga', alternatives: [alt('Tobias Okoro', 'man', 14), alt('Hedda Lund', 'woman', 6)] }, { for: 'Pilot', alternatives: [alt('Cog', 'brass terrier', 8), alt('Ines Again', 'woman', 8)] }];
+        return reply(200, { id: 'gen-casting', model: body.model, choices: [{ message: { content: JSON.stringify({ parts }) } }], usage: { prompt_tokens: 900, completion_tokens: 700, total_tokens: 1600, cost: 0.015 } });
+      }
+      if (/after a change of cast/.test(body.messages[0].content)) {
+        const fields = JSON.parse(body.messages[1].content.split('THE TEXTS:\n')[1]);
+        const out = Object.fromEntries(Object.entries(fields).map(([key, value]) => [key, String(value).replaceAll('Ines', 'Tobias')]));
+        return reply(200, { id: 'gen-recast', model: body.model, choices: [{ message: { content: JSON.stringify(out) } }], usage: { prompt_tokens: 500, completion_tokens: 300, total_tokens: 800, cost: 0.006 } });
+      }
       if (/You write character sheets/.test(body.messages[0].content)) {
         const sheet = (kind, strength) => ({ kind, age: 30, abilities: { strength, agility: 12, endurance: 11, wits: 14, charm: 9, nerve: 8 }, skills: [{ name: 'Rowing', level: 'expert' }, 'Knots'], weaknesses: ['Afraid of deep water'], gear: ['a lantern'] });
         const cast = { cast: [{ name: 'Ines Varga', sheet: sheet('woman', 15), look: 'A woman of thirty, wiry, cropped silver hair, long plum coat and one brass glove.' }, { name: 'Pilot', sheet: sheet('clockwork heron', 7) }] };

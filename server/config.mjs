@@ -35,6 +35,9 @@ export const config = {
   imageCompression: Number(env.IMAGE_COMPRESSION ?? 90),
   // How long each poll stays open. The proof of concept runs fast; a real story sets 1440 (daily).
   pollMinutes: Number(env.POLL_MINUTES || 30),
+  // New stories: founding options written fresh for each vote, and readers pick each hero at the pitch.
+  freshFounding: env.FOUNDING_OPTIONS !== 'fixed',
+  heroPicks: env.HERO_PICKS !== 'off',
   pollStyle: env.POLL_STYLE === 'decision' ? 'decision' : 'questions', // how readers steer; a story's own dial wins
   // Voting abuse: how many different readers (cookies) one network address may vote as in one
   // poll, and how many vote requests it may send a minute. One address is often a household,
