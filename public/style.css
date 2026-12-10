@@ -318,3 +318,11 @@ a.jump { display: inline-block; color: inherit; font-weight: 800; }
 .cast.picks .sheet-line:last-of-type { margin-bottom: 12px; }
 .cast.picks li.mine .pick { background: var(--lamp); color: var(--ink); }
 .cast.picks .votes { margin-top: 6px; font-size: 12px; opacity: .75; }
+
+.about > summary, .behind > summary { cursor: pointer; font-size: 12.5px; letter-spacing: .1em; text-transform: uppercase; color: var(--muted); padding: 8px 0; }
+.about:not(.folded) > summary { display: none; }
+.about.folded { margin-top: 8px; }
+.behind { margin: 22px 0 0; border-top: 1px solid rgba(255,255,255,.14); }
+.behind[open] > summary { margin-bottom: 12px; }
+.behind .verdict { margin-bottom: 0; }
+.behind .result { margin-top: 18px; }

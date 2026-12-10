@@ -274,6 +274,10 @@ function render() {
     const prologue = view.pitch ? '' : story.backstory || story.concept || ''; // the pitch shows it in full below
     $('backstory').hidden = !prologue || shown > 1;
     $('backstory').textContent = prologue;
+    // While a chapter is on the page the story comes first: everything about the story folds away.
+    const reading = Boolean(chapters.length) && !view.pitch && !genesis;
+    if ($('about').dataset.reading !== String(reading)) { $('about').dataset.reading = String(reading); $('about').open = !reading; }
+    $('about').classList.toggle('folded', reading);
     $('goal').hidden = !story.objective;
     if (story.objective) $('goal').replaceChildren(el('b', '', 'The goal'), el('span', '', story.objective));
     $('crew').hidden = Boolean(view.pitch) || !story.cast?.some(member => member.sheet); // the pitch shows its own casting
@@ -360,6 +364,7 @@ function go(n, push = true) {
   $('chapter').scrollIntoView({ behavior: 'smooth', block: 'start' });
 }
 
+let behindOpen = (() => { try { return localStorage.getItem('behind') === '1'; } catch { return false; } })();
 function drawChapter(chapter) {
   const parts = [];
   const head = el('header', 'chapter-head');
@@ -373,6 +378,9 @@ function drawChapter(chapter) {
   head.append(el('p', 'kicker', `Chapter ${chapter.n}`), title);
   parts.push(head);
 
+  // The vote, the dice and the bookkeeping give away what the chapter is about to show, so
+  // they wait behind a fold under the panels for whoever is curious.
+  const behind = [];
   if (chapter.chosen) {
     const verdict = el('div', 'verdict');
     const die = el('div', 'die');
@@ -395,7 +403,7 @@ function drawChapter(chapter) {
       el('p', 'verdict-meta', `${chapter.chosen.by === 'readers' ? `${chapter.chosen.votes} of ${chapter.chosen.total} vote${chapter.chosen.total === 1 ? '' : 's'} · ` : ''}rolled ${chapter.chosen.d20} · ${OUTCOME(chapter.chosen.d20)}`),
     );
     verdict.append(die, words);
-    parts.push(verdict);
+    behind.push(verdict);
   }
 
   // Each panel is a picture with its lettering on it, like a printed comic: the caption in a
@@ -429,16 +437,23 @@ function drawChapter(chapter) {
     strip.append(figure);
   });
   parts.push(strip);
-  if (chapter.conditions?.when || chapter.conditions?.weather) parts.push(el('p', 'conditions', [chapter.conditions.when, chapter.conditions.weather].filter(Boolean).join(' · ')));
+  if (chapter.conditions?.when || chapter.conditions?.weather) behind.push(el('p', 'conditions', [chapter.conditions.when, chapter.conditions.weather].filter(Boolean).join(' · ')));
   if (chapter.consequences?.length) {
     const marks = el('section', 'marks');
     marks.append(el('h3', '', 'What this changed, for good'));
     const list = el('ul');
     for (const item of chapter.consequences) list.append(el('li', '', item));
     marks.append(list);
-    parts.push(marks);
+    behind.push(marks);
   }
-  if (chapter.poll) parts.push(drawResult(chapter));
+  if (chapter.poll) behind.push(drawResult(chapter));
+  if (behind.length) {
+    const fold = el('details', 'behind');
+    fold.open = behindOpen;
+    fold.ontoggle = () => { behindOpen = fold.open; try { localStorage.setItem('behind', fold.open ? '1' : ''); } catch {} };
+    fold.append(el('summary', '', 'Behind this chapter: the vote, the dice and what changed'), ...behind);
+    parts.push(fold);
+  }
   if (chapter.poll && chapter.comments?.length) parts.push(drawComments(chapter, null));
   if (chapter.artLate) parts.push(el('p', 'late', 'The art for this chapter is late, so the story runs over the previous picture.'));
   return parts;
