@@ -81,6 +81,14 @@ export function startStub({ fail = () => false, anatomy = () => false } = {}) {
         };
         return reply(200, { id: 'gen-bible', model: body.model, choices: [{ message: { content: JSON.stringify(bible) } }], usage: { prompt_tokens: 900, completion_tokens: 600, total_tokens: 1500, cost: 0.02 } });
       }
+      if (body.modalities?.includes('audio')) {
+        // A music call: an event stream with a small WAV in two base64 pieces.
+        const wav = Buffer.alloc(2044); wav.write('RIFF', 0, 'latin1'); wav.writeUInt32LE(2036, 4); wav.write('WAVEfmt ', 8, 'latin1');
+        const lines = [wav.subarray(0, 900), wav.subarray(900)].map(part => `data: ${JSON.stringify({ id: 'gen-music', model: body.model, choices: [{ delta: { audio: { data: part.toString('base64') } } }] })}`);
+        lines.push(`data: ${JSON.stringify({ id: 'gen-music', model: body.model, choices: [], usage: { prompt_tokens: 100, completion_tokens: 0, total_tokens: 100, cost: 0.04 } })}`, 'data: [DONE]');
+        res.writeHead(200, { 'content-type': 'text/event-stream' });
+        return res.end(lines.join('\n\n') + '\n\n');
+      }
       if (/sceptical, practical reader/.test(body.messages[0].content)) {
         const checks = calls.filter(c => /sceptical, practical reader/.test(c.body.messages?.[0]?.content || '')).length;
         const verdict = checks === 1 ? { verdict: 'redo', problems: ['Odo could simply put the lantern down, which costs nothing.'], better: 'Whether to trust the cutter.' } : { verdict: 'ok', problems: [] };

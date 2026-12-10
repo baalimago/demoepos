@@ -189,6 +189,20 @@ function artStyle(story) {
     h('button', { type: 'button', onclick: () => act('dials', { look: look.value }, 'Art style saved.') }, 'Save art style'));
 }
 
+// The story's looping background music: made once, played only for readers who switch it on.
+function soundtrack(story) {
+  const note = h('input', { type: 'text', maxLength: 300, value: story.soundNote || '', placeholder: 'Optional: how it should sound, e.g. lone fiddle and creaking timber, slow' });
+  return h('details', { open: Boolean(story.audio || story.audioError) }, h('summary', {}, 'Soundtrack'),
+    story.audio
+      ? [h('audio', { controls: true, loop: true, preload: 'none', src: story.audio.src }), h('p', { class: 'muted' }, `Made ${when(story.audio.at)} by ${story.audio.model || S.models.music}, ${Math.round(story.audio.bytes / 1024)} KB. Readers hear it only after pressing "Sound" on the page.`)]
+      : h('p', { class: 'muted' }, 'This story has no soundtrack yet. One short instrumental loop costs about $0.04.'),
+    story.audioError && h('p', { class: 'alert' }, `The last attempt failed: ${story.audioError}`),
+    field('Direction for the composer', note),
+    h('div', { class: 'row-actions' },
+      h('button', { type: 'button', onclick: () => act('soundtrack', { note: note.value }, 'Composing. It takes about a minute.') }, story.audio ? 'Compose it again' : 'Compose the soundtrack'),
+      story.audio && h('button', { type: 'button', onclick: () => act('soundtrack/remove', {}, 'Soundtrack removed.') }, 'Remove it')));
+}
+
 function bible(story) {
   if (!story.objective && !story.rules?.length) return null;
   return h('section', { class: 'card' },
@@ -442,10 +456,12 @@ function engineRoom(story) {
       const newest = S.chapters.at(-1);
       return newest?.looks?.length ? h('ul', { class: 'looks' }, newest.looks.map((look, index) => h('li', {}, h('b', {}, `Panel ${index + 1}: `), lookNote(look)))) : null;
     })(),
+    soundtrack(story),
     reset,
     h('dl', { class: 'facts-list' },
       h('div', {}, h('dt', {}, 'Narrator'), h('dd', {}, S.models.text)),
       h('div', {}, h('dt', {}, 'Painter'), h('dd', {}, S.models.image)),
+      h('div', {}, h('dt', {}, 'Composer'), h('dd', {}, S.models.music)),
       h('div', {}, h('dt', {}, 'Last cron tick'), h('dd', {}, S.lastTick ? `${when(S.lastTick.at)} (#${S.lastTick.count})` : 'none yet')),
       h('div', {}, h('dt', {}, 'Started'), h('dd', {}, when(story.createdAt))),
     ),

@@ -14,6 +14,7 @@ const TYPES = {
   '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.mjs': 'text/javascript; charset=utf-8',
   '.css': 'text/css; charset=utf-8', '.json': 'application/json', '.svg': 'image/svg+xml', '.png': 'image/png',
   '.webp': 'image/webp', '.jpg': 'image/jpeg', '.ico': 'image/x-icon', '.txt': 'text/plain; charset=utf-8',
+  '.mp3': 'audio/mpeg', '.wav': 'audio/wav', '.ogg': 'audio/ogg', '.flac': 'audio/flac', '.m4a': 'audio/mp4',
 };
 
 function send(res, status, body, headers = {}) {
@@ -180,7 +181,10 @@ async function admin(req, res, pathname) {
     const origin = req.headers.origin;
     let host = null;
     try { host = origin ? new URL(origin).host : req.headers.host; } catch {}
-    if (host !== req.headers.host) return send(res, 403, { error: 'Cross-site request refused' });
+    // Behind the edge proxy a custom domain can arrive with the proxy's own Host and the
+    // visitor's in X-Forwarded-Host; a page cannot set either header on a cross-site request.
+    const ours = [req.headers.host, ...String(req.headers['x-forwarded-host'] || '').split(',').map(item => item.trim()), config.publicUrl ? new URL(config.publicUrl).host : null].filter(Boolean);
+    if (!ours.includes(host)) return send(res, 403, { error: `Cross-site request refused (this page is ${host}, the server answers as ${ours.join(', ')}).` });
   }
   if (action === 'login' && post) {
     const body = await readBody(req);
@@ -205,6 +209,8 @@ async function admin(req, res, pathname) {
     case 'draft/publish': engine.publishDraft(); break;
     case 'draft/rewrite': job = engine.rewriteDraft(body.note); break;
     case 'repaint': job = engine.repaint(); break;
+    case 'soundtrack': job = engine.makeSoundtrack(body.note); break;
+    case 'soundtrack/remove': engine.removeSoundtrack(); break;
     case 'chapter/rewrite': job = engine.rewriteChapter(body.note); break;
     case 'relayout': job = engine.relayout(); break;
     case 'option': engine.editOption(body.index, body); break;
@@ -262,7 +268,7 @@ export function createServer() {
         suggest(reader, body.genesis, body.label, body.detail, address);
         return send(res, 200, publicView(reader));
       }
-      const mediaFile = pathname.match(/^\/media\/([a-z0-9-]{1,40})\/([a-z0-9-]{1,60}\.(?:png|jpg|webp))$/);
+      const mediaFile = pathname.match(/^\/media\/([a-z0-9-]{1,40})\/([a-z0-9-]{1,60}\.(?:png|jpg|webp|mp3|wav|ogg|flac|m4a))$/);
       if (mediaFile && req.method === 'GET') return serveMedia(res, mediaFile[1], mediaFile[2]);
       if (pathname.startsWith('/api/admin/')) return await admin(req, res, pathname);
       if (pathname === '/admin') return serveStatic(res, '/admin.html');

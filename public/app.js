@@ -9,6 +9,75 @@ const el = (tag, cls, text) => {
   return node;
 };
 
+// ---- sound -----------------------------------------------------------------------------------
+// The story's theme, looped quietly, only for readers who ask for it. The clip is not made to
+// loop, so two copies overlap by a few seconds and fade across each other at the seam.
+const sound = { on: localStorage.getItem('sound') === 'on', src: null, ctx: null, gain: null, buffer: null, timer: 0, playing: [] };
+const FADE = 3, LEVEL = 0.3;
+function soundLabel() {
+  const button = $('sound');
+  button.hidden = !sound.src;
+  button.textContent = sound.on ? 'Sound on' : 'Sound off';
+  button.setAttribute('aria-pressed', String(sound.on));
+}
+function stopSound() {
+  clearTimeout(sound.timer);
+  for (const node of sound.playing) { try { node.stop(); } catch {} }
+  sound.playing = [];
+}
+function playLoop() {
+  const { ctx, buffer } = sound;
+  if (!sound.on || !buffer || ctx.state !== 'running') return;
+  const fade = Math.min(FADE, buffer.duration / 4);
+  const source = ctx.createBufferSource(), envelope = ctx.createGain(), at = ctx.currentTime;
+  source.buffer = buffer;
+  envelope.gain.setValueAtTime(0, at);
+  envelope.gain.linearRampToValueAtTime(1, at + fade);
+  envelope.gain.setValueAtTime(1, at + buffer.duration - fade);
+  envelope.gain.linearRampToValueAtTime(0, at + buffer.duration);
+  source.connect(envelope).connect(sound.gain);
+  source.start(at);
+  sound.playing = [...sound.playing.slice(-1), source];
+  sound.timer = setTimeout(playLoop, (buffer.duration - fade) * 1000);
+}
+async function startSound() {
+  if (!sound.on || !sound.src) return;
+  try {
+    if (!sound.ctx) {
+      sound.ctx = new (window.AudioContext || window.webkitAudioContext)();
+      sound.gain = sound.ctx.createGain();
+      sound.gain.gain.value = LEVEL;
+      sound.gain.connect(sound.ctx.destination);
+    }
+    if (sound.ctx.state !== 'running') await sound.ctx.resume();
+    if (sound.loaded !== sound.src) {
+      const wanted = sound.src;
+      const bytes = await (await fetch(wanted)).arrayBuffer();
+      const buffer = await sound.ctx.decodeAudioData(bytes);
+      if (wanted !== sound.src) return;
+      sound.buffer = buffer; sound.loaded = wanted;
+      stopSound();
+    }
+    if (!sound.playing.length) playLoop();
+  } catch { /* a browser that will not play it stays silent */ }
+}
+function setTheme(src) {
+  if (src === sound.src) return;
+  sound.src = src || null;
+  if (!sound.src) stopSound();
+  soundLabel();
+  if (sound.ctx) startSound(); // the theme changed while playing
+}
+$('sound').addEventListener('click', () => {
+  sound.on = !sound.on;
+  localStorage.setItem('sound', sound.on ? 'on' : 'off');
+  soundLabel();
+  if (sound.on) startSound(); else stopSound();
+});
+// A returning reader who chose sound: browsers only let it start after a first tap or key.
+for (const type of ['pointerdown', 'keydown']) addEventListener(type, () => { if (sound.on && !sound.playing.length) startSound(); }, { passive: true });
+document.addEventListener('visibilitychange', () => { if (sound.ctx) (document.hidden ? sound.ctx.suspend() : sound.on && sound.ctx.resume()); });
+
 let view = null;        // last /api/story answer
 // A link to /chapter/3 opens on chapter 3; the plain address follows the newest chapter.
 const linked = () => Number(/^\/chapter\/(\d+)\/?$/.exec(location.pathname)?.[1] || 0);
@@ -40,6 +109,7 @@ function apply(next) {
 
 function render() {
   const { story, chapters, ballot, generating, genesis } = view;
+  setTheme(story?.audio?.src || null);
   if (story) {
     const titled = chapters.find(item => item.n === shown);
     document.title = titled && location.pathname !== '/' ? `${story.title}, chapter ${titled.n}: ${titled.title}` : `${story.title} · Demoepos`;

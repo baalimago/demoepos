@@ -319,6 +319,20 @@ try {
   for (let i = 0; i < 12; i += 1) await call('/api/admin/login', { key: 'x' }, { 'x-forwarded-for': '203.0.113.9' });
   assert.equal((await call('/api/admin/login', { key: KEY }, { 'x-forwarded-for': '203.0.113.9' })).status, 429);
   assert.equal((await call('/api/admin/login', { key: KEY }, { 'x-forwarded-for': '198.51.100.7' })).status, 200);
+  // The soundtrack: one music call, kept beside the pictures, offered to readers as story.audio.
+  const scored = await call('/api/admin/soundtrack', { note: 'slow fiddle' });
+  assert.equal(scored.status, 200, JSON.stringify(scored.body));
+  const withAudio = await until(state => state.story.audio || state.story.audioError, 'the soundtrack');
+  assert.equal(withAudio.story.audioError, null);
+  assert.match(withAudio.story.audio.src, /^\/media\/salt-lantern\/theme-[0-9a-f]{6}\.wav$/);
+  assert.equal((await story()).story.audio.src, withAudio.story.audio.src);
+  const tune = await fetch(base + withAudio.story.audio.src);
+  assert.equal(tune.headers.get('content-type'), 'audio/wav');
+  assert.equal((await tune.arrayBuffer()).byteLength, 2044);
+  assert.match(stub.calls.findLast(item => item.body.modalities).body.messages[0].content, /no vocals[^]*slow fiddle|slow fiddle[^]*no vocals/);
+  // A custom domain: the edge keeps its own Host and passes the visitor's along.
+  assert.equal((await call('/api/admin/dials', {}, { origin: 'https://story.example', 'x-forwarded-host': 'story.example' })).status, 200);
+  assert.equal((await call('/api/admin/dials', {}, { origin: 'https://evil.example' })).status, 403);
   assert.equal((await call('/api/admin/dials', {}, { origin: 'null' })).status, 403);
   assert.equal((await call('/api/admin/logout', {})).status, 200);
   assert.equal((await call('/api/admin/state')).status, 401);

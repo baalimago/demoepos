@@ -136,3 +136,78 @@ function sniff(bytes) {
   if (bytes.slice(8, 12).toString('latin1') === 'WEBP') return 'webp';
   return 'png';
 }
+
+// Music: an audio-output model through chat completions, which OpenRouter only serves as a
+// stream (https://openrouter.ai/docs/guides/overview/multimodal/audio). The base64 pieces in
+// choices[0].delta.audio.data are joined into one file. Returns { bytes, ext, mediaType, cost }.
+const SOUND = [
+  [bytes => bytes.subarray(0, 3).toString('latin1') === 'ID3' || (bytes[0] === 0xff && (bytes[1] & 0xe0) === 0xe0), 'mp3', 'audio/mpeg'],
+  [bytes => bytes.subarray(0, 4).toString('latin1') === 'RIFF', 'wav', 'audio/wav'],
+  [bytes => bytes.subarray(0, 4).toString('latin1') === 'OggS', 'ogg', 'audio/ogg'],
+  [bytes => bytes.subarray(0, 4).toString('latin1') === 'fLaC', 'flac', 'audio/flac'],
+  [bytes => bytes.subarray(4, 8).toString('latin1') === 'ftyp', 'm4a', 'audio/mp4'],
+];
+export async function compose({ prompt, step = 'music' }) {
+  if (!config.openrouterKey) throw new Error('OPENROUTER_API_KEY is not set');
+  const path = '/chat/completions';
+  const body = { model: config.musicModel, modalities: ['text', 'audio'], audio: { format: 'mp3' }, stream: true, usage: { include: true }, messages: [{ role: 'user', content: prompt }] };
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 300_000);
+  const started = Date.now();
+  let last = null;
+  const report = (ok, error) => {
+    const usage = last?.usage || {};
+    const cost = Number(usage.cost);
+    try {
+      meter({ step, api: path, ok, model: last?.model || body.model, requestedModel: body.model, generationId: last?.id || null,
+        costUsd: usage.cost != null && Number.isFinite(cost) ? cost : null,
+        promptTokens: usage.prompt_tokens ?? null, completionTokens: usage.completion_tokens ?? null, totalTokens: usage.total_tokens ?? null,
+        ms: Date.now() - started, error: error ? String(error).slice(0, 300) : null });
+    } catch (failure) { console.error('cost meter failed', failure); }
+  };
+  try {
+    const response = await fetch(config.openrouterBase + path, {
+      method: 'POST', headers: { authorization: `Bearer ${config.openrouterKey}`, 'content-type': 'application/json', 'x-title': 'demoepos' },
+      body: JSON.stringify(body), signal: controller.signal,
+    });
+    const raw = await response.text();
+    if (!response.ok) {
+      let message = raw.slice(0, 300);
+      try { message = JSON.parse(raw).error?.message || message; } catch {}
+      throw new Error(`OpenRouter music ${response.status}: ${message}`);
+    }
+    const pieces = [];
+    const take = json => {
+      if (!json) return;
+      if (json.error) throw new Error(`OpenRouter music: ${json.error.message || 'error in the stream'}`);
+      if (json.usage || json.id) last = { ...(last || {}), ...json, usage: json.usage || last?.usage };
+      for (const choice of json.choices || []) {
+        const data = choice.delta?.audio?.data ?? choice.message?.audio?.data;
+        if (data) pieces.push(data);
+      }
+    };
+    if (raw.trimStart().startsWith('{')) take(JSON.parse(raw)); // answered whole, not as a stream
+    else for (const line of raw.split('\n')) {
+      if (!line.startsWith('data:')) continue;
+      const data = line.slice(5).trim();
+      if (!data || data === '[DONE]') continue;
+      let json = null;
+      try { json = JSON.parse(data); } catch { continue; }
+      take(json);
+    }
+    // Each piece is base64 of its own bytes, so decode one by one.
+    const bytes = Buffer.concat(pieces.map(piece => Buffer.from(piece, 'base64')));
+    if (bytes.length < 1000) throw new Error('OpenRouter music: no audio in the response');
+    const kind = SOUND.find(([test]) => test(bytes));
+    if (!kind) throw new Error('OpenRouter music: the audio came in a format a browser cannot play');
+    report(true, null);
+    const cost = Number(last?.usage?.cost);
+    return { bytes, ext: kind[1], mediaType: kind[2], cost: Number.isFinite(cost) ? cost : 0, model: last?.model || body.model };
+  } catch (error) {
+    const message = error?.name === 'AbortError' ? 'OpenRouter music: timed out after 300 s' : error.message;
+    report(false, message);
+    throw new Error(message);
+  } finally {
+    clearTimeout(timer);
+  }
+}

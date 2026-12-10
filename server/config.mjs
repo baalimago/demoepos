@@ -23,6 +23,7 @@ export const config = {
   // Looks at the finished picture and reports where faces and subjects are (must accept images).
   visionModel: env.VISION_MODEL || env.TEXT_MODEL || 'google/gemini-4-neon',
   imageModel: env.IMAGE_MODEL || 'openai/gpt-image-2',
+  musicModel: env.MUSIC_MODEL || 'google/lyria-3-clip-preview',
   imageQuality: env.IMAGE_QUALITY ?? 'medium',
   // JPEG so the server can crop and resize it (images.mjs); 90 keeps the master clean for that.
   imageFormat: env.IMAGE_FORMAT ?? 'jpeg',

@@ -12,7 +12,7 @@ import { config } from './config.mjs';
 import { seed } from './seed.mjs';
 import { QUESTIONS, builderPrompt, validateBible } from './genesis.mjs';
 import { startJob } from './jobs.mjs';
-import { chatJson, paint, setMeter } from './openrouter.mjs';
+import { chatJson, paint, setMeter, compose } from './openrouter.mjs';
 import { makeCopy, makeVariants } from './images.mjs';
 import {
   admitVoter, appendCost, castVote, claim, loadChapter, readCosts, loadStory, readJson, readVote, saveChapter, saveStory, storyDir, tally, writeBytes, writeJson,
@@ -155,7 +155,7 @@ export function costSummary(recent = 0) {
     const cost = entry.costUsd || 0;
     sum.totalUsd += cost;
     if (String(entry.at).startsWith(month)) sum.monthUsd += cost;
-    const kind = { write: 'text', check: 'text', genesis: 'text', sheet: 'art', paint: 'art', repaint: 'art', look: 'vision' }[entry.step] || 'other';
+    const kind = { write: 'text', check: 'text', genesis: 'text', music: 'music', sheet: 'art', paint: 'art', repaint: 'art', look: 'vision' }[entry.step] || 'other';
     sum.byStep[kind] = round((sum.byStep[kind] || 0) + cost);
     sum.byModel[entry.model || 'unknown'] = round((sum.byModel[entry.model || 'unknown'] || 0) + cost);
     // The per-chapter table covers the story that is running now, not archived ones.
@@ -1272,7 +1272,8 @@ export function shareView(n = null) {
 }
 
 // What readers may know about the story itself: its goal and what the founding vote decided.
-const storyCard = story => ({
+const storyCard = (story, id = STORY_ID) => ({
+  audio: story.audio ? { src: media(story.audio, id) } : null,
   id: story.id, title: story.title, tagline: story.tagline, status: story.status, totalChapters: story.totalChapters, pollMinutes: story.pollMinutes,
   objective: story.objective || null, stakes: story.stakes || null, premise: story.premise || null, backstory: story.coldOpen ? null : story.backstory || null,
   cast: (story.cast || []).map(member => ({ name: member.name, nature: member.nature })),
@@ -1316,7 +1317,7 @@ export function publicView(reader, id = STORY_ID) {
       };
     }
   }
-  if (archived) return { story: { ...storyCard(story), status: 'archived', archivedAt: story.archivedAt || null }, archive: id, chapters, ballot: null, generating: false, time: iso() };
+  if (archived) return { story: { ...storyCard(story, id), status: 'archived', archivedAt: story.archivedAt || null }, archive: id, chapters, ballot: null, generating: false, time: iso() };
   const current = loadChapter(STORY_ID, story.current);
   const founding = story.status === 'genesis' || (story.status === 'paused' && story.resumeTo === 'genesis');
   return {
@@ -1413,9 +1414,9 @@ export function directorView() {
       cast: story.cast || [], resumeTo: story.resumeTo || null,
       id: story.id, title: story.title, status: story.status, error: story.error || story.setupError || null, current: story.current,
       totalChapters: story.totalChapters, pollMinutes: story.pollMinutes, review: Boolean(story.review), direction: story.direction || '',
-      nextNote: story.nextNote || '', facts: story.facts, spendUsd: costSummary().totalUsd, sheet: story.sheet ? media(story.sheet) : null, createdAt: story.createdAt,
+      nextNote: story.nextNote || '', facts: story.facts, spendUsd: costSummary().totalUsd, sheet: story.sheet ? media(story.sheet) : null, createdAt: story.createdAt, audio: story.audio ? { ...story.audio, src: media(story.audio) } : null, audioError: story.audioError || null, soundNote: story.soundNote || '',
     },
-    chapters, costs: costSummary(25), jobRunning: leaseAlive(), models: { text: config.textModel, image: config.imageModel, vision: config.visionModel }, time: iso(),
+    chapters, costs: costSummary(25), jobRunning: leaseAlive(), models: { text: config.textModel, image: config.imageModel, vision: config.visionModel, music: config.musicModel }, time: iso(),
   };
 }
 
@@ -1518,6 +1519,56 @@ export function rewriteChapter(note) {
   saveStory({ ...story, facts: story.facts.filter(fact => !facts.has(fact)), marks: (story.marks || []).filter(mark => mark.n !== chapter.n) });
   saveChapter(STORY_ID, { ...chapter, state: 'generating', script: null, images: null, visions: null, artDone: false, artLate: false, attempts: 0, errors: [], closesAt: null, publishedAt: null, directorNote: text(note, 1000) });
   return dispatch('chapter', { chapter: chapter.n, by: 'director', rewrite: true }, runChapter);
+}
+
+// ---- the soundtrack --------------------------------------------------------------------------
+// One short instrumental bed per story, made once and looped quietly on the reader page for
+// those who switch the sound on. It is asked for as background: no melody that demands
+// attention, no vocals, an even level from start to end so the loop point does not jump.
+function musicPrompt(story) {
+  const chosen = story.genesis?.result ? chosenOf(story) : [];
+  const of = id => chosen.find(row => row.id === id)?.label;
+  return [
+    'Compose a 30 second instrumental background piece for a comic, to be looped quietly while someone reads.',
+    `The story: "${story.title}". ${story.tagline}`,
+    `The world: ${story.world.slice(0, 2).join(' ')}`,
+    [of('era') && `Age: ${of('era')}.`, of('place') && `Place: ${of('place')}.`, of('tone') && `Tone: ${of('tone')}.`].filter(Boolean).join(' '),
+    story.soundNote ? `Direction from the director: ${story.soundNote}` : '',
+    'Requirements: strictly instrumental, no vocals, no lyrics, no spoken words, no sound effects. Ambient and understated: a slow, sparse bed of two or three instruments that fit the age and place, with soft texture underneath. Low intensity, no drums hits that stand out, no build-up, no climax, no ending flourish. Keep the same tempo, key and loudness from the first second to the last, and start and end on the same sustained harmony, so the piece can repeat seamlessly.',
+  ].filter(Boolean).join('\n');
+}
+
+async function runSoundtrack({ log }) {
+  const story = loadStory(STORY_ID);
+  if (!story?.world?.length) return { skipped: true };
+  try {
+    const made = await compose({ prompt: musicPrompt(story) });
+    const file = `theme-${createHash('sha256').update(made.bytes).digest('hex').slice(0, 6)}.${made.ext}`;
+    writeBytes(join(storyDir(STORY_ID), 'img', file), made.bytes);
+    const fresh = loadStory(STORY_ID);
+    saveStory({ ...fresh, audio: { file, mediaType: made.mediaType, bytes: made.bytes.length, model: made.model, at: iso() }, audioError: null });
+    log({ step: 'music', ok: true, cost: made.cost, bytes: made.bytes.length });
+    return { soundtrack: file, costUsd: made.cost };
+  } catch (error) {
+    const fresh = loadStory(STORY_ID);
+    saveStory({ ...fresh, audioError: String(error.message || error).slice(0, 300) });
+    log({ step: 'music', ok: false, error: String(error.message || error) });
+    throw error;
+  }
+}
+
+// Director: make the story's soundtrack, or make it again (optionally with a note on how it
+// should sound). Works while the story is paused; it writes no chapter.
+export function makeSoundtrack(note) {
+  idle();
+  const story = loadStory(STORY_ID);
+  if (!story?.world?.length) throw bad('There is no story to score yet.');
+  if (note !== undefined) saveStory({ ...story, soundNote: text(note, 300) });
+  return dispatch('soundtrack', {}, runSoundtrack);
+}
+export function removeSoundtrack() {
+  const story = loadStory(STORY_ID);
+  if (story) saveStory({ ...story, audio: null });
 }
 
 export function repaint() {

@@ -123,3 +123,9 @@ DATA_DIR=./data PORT=8080 npm start
 ## The sceptical reader (0.9.1)
 
 Before a chapter is published, a second model call (`critique`, ledger step `check`) tries to break its decision: an obvious free way out, a price that is not real or wears off, an option nobody would take, a choice that changes nothing, a scarcity invented to force a choice. If it finds a flaw a normal reader would notice, the narrator rewrites with those complaints (at most two checks per chapter; a failed check call never blocks a chapter). The narrator may now offer 2 or 3 options.
+
+## Soundtrack (0.10.0)
+
+One short instrumental loop per story, composed by `MUSIC_MODEL` (default `google/lyria-3-clip-preview`, about $0.04 a clip) through OpenRouter's streamed audio output. The director makes it on the desk under "Soundtrack"; it is never made automatically. Readers hear it only after pressing "Sound" in the header (remembered in the browser); the page crossfades the clip into itself so the loop has no gap.
+
+Admin writes are accepted when the page's origin matches `Host`, `X-Forwarded-Host` or `PUBLIC_URL`, so sign-in works on a custom domain.
