@@ -156,7 +156,7 @@ export function costSummary(recent = 0) {
     const cost = entry.costUsd || 0;
     sum.totalUsd += cost;
     if (String(entry.at).startsWith(month)) sum.monthUsd += cost;
-    const kind = { write: 'text', check: 'text', plan: 'text', judge: 'text', genesis: 'text', cast: 'text', music: 'music', sheet: 'art', paint: 'art', repaint: 'art', look: 'vision' }[entry.step] || 'other';
+    const kind = { write: 'text', check: 'text', plan: 'text', judge: 'text', genesis: 'text', cast: 'text', music: 'music', sheet: 'art', model: 'art', paint: 'art', repaint: 'art', look: 'vision' }[entry.step] || 'other';
     sum.byStep[kind] = round((sum.byStep[kind] || 0) + cost);
     sum.byModel[entry.model || 'unknown'] = round((sum.byModel[entry.model || 'unknown'] || 0) + cost);
     // The per-chapter table covers the story that is running now, not archived ones.
@@ -974,6 +974,41 @@ async function paintChecked(story, chapter, index, first, fail, log, step = 'pai
   return { image: best.image, vision: { ...best.vision, paints }, paints };
 }
 
+// A creature, machine or person who keeps coming back gets a model sheet of its own, painted
+// once beside a grown person for scale, and every later picture that names it is painted from
+// that sheet. This is what keeps the hunter the same size from one picture to the next.
+const modelKey = name => String(name).toLowerCase().replace(/^(the|a|an)\s+/, '').trim();
+const modelJobs = new Map();
+function modelPrompt(story, extra) {
+  return [
+    `Model sheet of one figure for a comic. Art style: ${story.look}`,
+    `${extra.name}: ${extra.look}`,
+    'Show it once, whole body, in a neutral standing pose seen from the front and slightly to the side, on a plain light background, evenly lit.',
+    'Beside it, on the same ground line, stands a plain flat grey silhouette of a grown person 1.8 metres tall, so its size against people is unmistakable. Draw its size exactly as described.',
+    'No text, no labels, no lettering, no speech bubbles, no borders.',
+  ].join('\n');
+}
+async function modelFor(story, extra, log = () => {}) {
+  const key = modelKey(extra.name);
+  const known = loadStory(STORY_ID)?.models?.[key];
+  if (known) { try { return { name: extra.name, ref: { bytes: readFileSync(join(storyDir(STORY_ID), 'img', known.file)), mediaType: known.mediaType } }; } catch { return null; } }
+  if (!modelJobs.has(key)) {
+    modelJobs.set(key, (async () => {
+      try {
+        const art = await paint({ step: 'model', prompt: modelPrompt(story, extra), aspectRatio: '3:2' });
+        const file = `model-${randomBytes(3).toString('hex')}.${art.ext}`;
+        writeBytes(join(storyDir(STORY_ID), 'img', file), art.bytes);
+        const fresh = loadStory(STORY_ID);
+        saveStory({ ...fresh, models: { ...(fresh.models || {}), [key]: { name: extra.name, look: extra.look, file, mediaType: art.mediaType } } });
+        log({ step: 'model', ok: true, name: extra.name });
+        return { name: extra.name, ref: { bytes: art.bytes, mediaType: art.mediaType } };
+      } catch (error) { log({ step: 'model', ok: false, name: extra.name, error: String(error.message || error) }); return null; }
+      finally { modelJobs.delete(key); }
+    })());
+  }
+  return modelJobs.get(key);
+}
+
 // One panel's picture: with references first, then a plainer prompt without them. Null if both fail.
 async function paintOne(story, chapter, index, first, fail, complaint = [], step = 'paint') {
   const wide = shapesOf(chapter.script)[index] === 'wide';
@@ -986,8 +1021,12 @@ async function paintOne(story, chapter, index, first, fail, complaint = [], step
   const scene = index > 0 && first && shot.size !== 'close' && shot.size !== 'detail' ? artReference(first) : [];
   const lettered = Boolean(panel.caption || panel.lines?.length);
   const extras = [...Object.entries(story.extras || {}).map(([name, look]) => ({ name, look })), ...(chapter.script.extras || [])];
+  // Whoever has been met before, or is marked as coming back, is painted from their own model sheet.
+  const lastWord = name => modelKey(name).split(/\s+/).at(-1);
+  const returning = [...new Map((chapter.script.extras || []).concat(extras).filter(extra => picture.toLowerCase().includes(lastWord(extra.name)) && (extra.returns || story.extras?.[extra.name] || loadStory(STORY_ID)?.models?.[modelKey(extra.name)])).map(extra => [modelKey(extra.name), extra])).values()].slice(0, 2);
+  const models = (await Promise.all(returning.map(extra => modelFor(story, extra)))).filter(Boolean);
   const tries = [
-    () => paint({ step, prompt: panelPrompt(story, picture, { wide, sheet: sheet.length > 0, scene: scene.length > 0, complaint, shot, lettered, extras }), references: [...sheet, ...scene], aspectRatio: wide ? '16:9' : '4:5' }),
+    () => paint({ step, prompt: panelPrompt(story, picture, { wide, sheet: sheet.length > 0, scene: scene.length > 0, complaint, shot, lettered, extras, models: models.map((model, i) => ({ name: model.name, at: sheet.length + scene.length + i + 1 })) }), references: [...sheet, ...scene, ...models.map(model => model.ref)], aspectRatio: wide ? '16:9' : '4:5' }),
     () => paint({ step, prompt: panelPrompt(story, picture, { wide, simple: true, complaint, shot, lettered, extras }), aspectRatio: wide ? '16:9' : '4:5' }),
   ];
   for (const attempt of tries) {
@@ -1024,11 +1063,11 @@ async function look(story, chapter, index, log) {
         '"subjects": every visible face (kind "face", a tight box around the head), every main character\'s whole body (kind "figure") and the few objects the scene is about (kind "object"). At most 10 entries. Do not list sky, water or background.',
         '"people": for every person in the foreground, trace each limb from the shoulder or hip and count what is actually drawn as belonging to that person: arms, hands, legs and heads you can see. Limbs hidden behind something are simply not counted. Count carefully: a hand resting on a ledge, rope or shoulder belongs to somebody.',
         '"problems": list only clear painting mistakes a reader would notice: a person with more than two arms, hands or legs; a hand with six or more fingers or a mangled hand in plain view; a limb that belongs to nobody or bends impossibly; two bodies fused together; a duplicated face or character. Each entry names the person and the mistake in under 20 words. An empty list when the anatomy is fine. Do not report style, costume, props (a wooden hand is intended) or things merely out of frame.',
-        '"mixups": compare the picture with its description and the character looks, person by person. List only clear mistakes that would confuse a reader about who is who: a named person who is missing; the same character drawn twice; a person wearing another character\'s signature clothes or hair; two different people who look alike; the action done by the wrong person (for example the weapon is in the wrong hands, or it points at the wrong person). Each entry under 25 words, naming the people. An empty list when everyone is who and where the description says.',
+        '"mixups": compare the picture with its description and the character looks, person by person. List only clear mistakes that would confuse a reader about who is who: a named person who is missing; the same character drawn twice; a person wearing another character\'s signature clothes or hair; two different people who look alike; a creature, machine or person drawn plainly bigger or smaller against the people than its description says; the action done by the wrong person (for example the weapon is in the wrong hands, or it points at the wrong person). Each entry under 25 words, naming the people. An empty list when everyone is who and where the description says.',
         '"energy": how the moment in this picture feels, judged from faces, bodies and what is happening, so the page can move the picture to match: calm (rest, talk, routine work), tense (worry, waiting, threat nearby, pain) or frantic (people in immediate danger, fleeing, fighting, things breaking right now).',
         '"effect": the page can lay ONE subtle moving effect over this picture. There are two sorts. Atmosphere (rain, snow, fog, dust, ash, frost, wet, dark, embers, fireflies, glare, flicker) is gentle and welcome: pick it whenever the picture shows that kind of air, even faintly or in the background, such as falling or blown snow and frost in a freezing place, drifting mist or cold breath, motes in a lamp beam, a lamp that lights the scene. Impact (sparks, shake, flash) is reserved for the rare picture that shows that very thing happening. Answer "none" only when the air in the picture is clear and still. The kinds: rain or snow that is falling in the picture; fog for mist, steam, smoke or visible cold breath; dust for motes or drifting grit in a beam of light; ash for flakes of ash falling after a fire; frost for a freezing place with no snow in the air (ice creeps in from the edges of the picture); wet for heat, thaw, steam or sweat (beads of water gather and run down the picture); dark for a figure or thing that lurks half hidden in darkness (shadow gathers over it and shifts; "at" is that figure), or for a pitch-dark place with nothing lit; fireflies for fireflies or small drifting lights in the dark; sparks for welding, grinding or a short circuit; embers for a fire; glare for the sun or one strong lamp shining toward the viewer; flicker for a failing or swinging lamp, a screen or firelight that lights the scene unevenly; shake for one hard impact, blast or collapse in progress; flash for lightning or an explosion. "at" is the point the effect comes from (the weld, the sun, the lamp, the fire, the impact, the thing the dark hides) and is left out for weather that fills the picture. "wind" is the way rain, snow, fog or dust is blown across the picture, "still" when it falls straight.',
       ].join('\n'),
-      user: `The characters who may appear: ${story.cast.map(c => `${c.name} (${c.look})`).join('; ')}. Use their names where you recognise them.${chapter.script.extras?.length ? `\nOther people who may appear: ${chapter.script.extras.map(extra => `${extra.name} (${extra.look})`).join('; ')}.` : ''}\nThe picture was described as: ${chapter.script.panels[index].picture}`,
+      user: `The characters who may appear: ${story.cast.map(c => `${c.name} (${c.look})`).join('; ')}. Use their names where you recognise them.${(() => { const others = [...new Map([...Object.entries(story.extras || {}).map(([name, look]) => ({ name, look })), ...(chapter.script.extras || [])].map(extra => [extra.name, extra])).values()].filter(extra => chapter.script.panels[index].picture.toLowerCase().includes(modelKey(extra.name).split(/\s+/).at(-1))); return others.length ? `\nOthers who appear: ${others.map(extra => `${extra.name} (${extra.look})`).join('; ')}.` : ''; })()}\nThe picture was described as: ${chapter.script.panels[index].picture}`,
     });
     const subjects = cleanSubjects(reply.value?.subjects);
     const anatomy = cleanAnatomy(reply.value);
@@ -1141,7 +1180,7 @@ export function cleanShot(raw, index = 0) {
   };
 }
 
-function panelPrompt(story, picture, { wide, sheet = false, scene = false, simple = false, complaint = [], shot = null, lettered = true, extras = [] }) {
+function panelPrompt(story, picture, { wide, sheet = false, scene = false, simple = false, complaint = [], shot = null, lettered = true, extras = [], models = [] }) {
   const inScene = story.cast.filter(c => picture.toLowerCase().includes(c.name.split(' ')[0].toLowerCase()));
   const plan = cleanShot(shot, wide ? 0 : 1);
   const tight = plan.size === 'close' || plan.size === 'detail';
@@ -1162,6 +1201,8 @@ function panelPrompt(story, picture, { wide, sheet = false, scene = false, simpl
     'Who is who matters more than anything else in this picture. Each named person appears exactly once. Each keeps their own face, hair and clothes: nobody wears another person\'s coat, hat or colours, and no two people look alike. Anyone named who is not on the model sheet is a different person from all of the sheet\'s characters, with different hair and differently coloured clothes. Do exactly who-does-what as described: the one said to hold a weapon holds it, the one said to raise their hands raises them. Do not add people the description does not mention, and do not leave out anyone it names.',
     ...(sheet ? [`The ${scene ? 'first ' : ''}attached image is the character model sheet. Match faces, hair, clothes and colours to it exactly.`] : []),
     ...(scene ? [`The ${sheet ? 'second' : ''} attached image is an earlier panel of the same scene. Use it only for continuity: the same place, time of day, clothes and props. Do NOT reuse its composition, poses, framing or background layout. This panel has its own camera, given above, and must look clearly different at a glance.`] : []),
+    ...models.map(model => `Attached image number ${model.at} is the model sheet of ${model.name}, drawn beside a grey silhouette of a grown person for scale. Match its shape and colours, and above all its size against people, exactly. Do not draw the grey silhouette.`),
+    'Scale: every creature, machine and person keeps the size its description gives, measured against the people in the picture. Something far away is smaller only by perspective, never a different size of thing; something said to be bear-sized is never drawn as big as a house or as small as a dog.',
     ...(tight ? [] : [`Setting, for reference only (show no more of it than this shot needs): ${story.world[0]}`]),
     lettered
       ? `Speech bubbles are added on top afterwards: leave one calm, low-detail area of about a fifth of the picture at the top or in an upper corner (plain wall, sky, shadow or soft background), and keep faces out of it and away from the edges.${plan.size === 'detail' ? '' : ' Show the face of everyone who is named.'}`
@@ -1282,7 +1323,7 @@ function narratorPrompt(story, chapter) {
   : '  "tempo": "quiet | rising | peak",\n  "dilemma": "the one question the heroes must answer right now, as a plain question of at most 22 words that names what is at stake, e.g. The bridge guard wants a name. Who does Maren say she is?",\n  "options": [ 2 or 3 different answers to the dilemma: { "label": "what they do, imperative, plain words, at most 8 words", "detail": "one sentence: what it could win, but what it puts at risk" } ],',
     '  "consequences": [ up to 3 lasting changes this chapter caused, each one plain sentence naming who or what and how it limits them from now on, e.g. \\"Tomas\'s left hand is crushed; he cannot pick locks with it.\\" Only what really follows; an empty list is right when nothing lasting happened, and that is common. ],',
     '  "state": { "when": "time of day and day of the journey, moved on by however long this chapter really took, e.g. late afternoon, day 2", "weather": "weather and temperature in plain terms", "place": "where they are now, with the shelter and ways out that matter", "supplies": "food, water, fuel, tools and money that matter, and how much is left", "forces": "what the unseen things of this world (magic, spirits, the enemy elsewhere, the season) are doing right now; none if nothing", "people": [ { "name": "each hero by name", "condition": "one line: hunger, tiredness, warmth, injuries, mood" } ] },',
-    '  "extras": [ everyone who appears in a picture or speaks and is not one of the heroes: { "name": "the name or plain label you use for them in the pictures, e.g. Sergeant Vane / the ferryman", "look": "for the painter, at most 25 words: man or woman, age, build, hair, clothes with their colours. Clearly different from every hero: other hair, other colours, no garment a hero is known by." } ],',
+    '  "extras": [ everyone who appears in a picture or speaks and is not one of the heroes: { "name": "the name or plain label you use for them in the pictures, e.g. Sergeant Vane / the ferryman", "look": "for the painter, at most 30 words: man or woman, age, build, hair, clothes with their colours. Clearly different from every hero: other hair, other colours, no garment a hero is known by. For a creature or a machine instead: its body, colour and limbs, and ALWAYS its exact size against a grown person, e.g. shoulder-high to a man on all fours and as long as two men lying down.", "returns": true if this one will plainly matter again (a pursuer, a rival, a companion), else false } ],',
     '  "facts": [ up to 3 short new facts about the world that later chapters must respect ]',
     '}',
     'Each panel has its own picture, and a caption, lines, or both; at most 2 lines per panel, because the lines become speech bubbles inside the picture and must leave it visible. Whoever speaks in a panel must be in its picture, face visible.',
@@ -1327,7 +1368,7 @@ function narratorPrompt(story, chapter) {
     story.objective ? `THE HEROES' OBJECTIVE: ${story.objective}${story.stakes ? `\nIF THEY FAIL: ${story.stakes}` : ''}${story.opposition ? `\nIN THEIR WAY: ${story.opposition}` : ''}\nA reader should always know what they are after, but not every chapter has to advance it: some chapters are about the people, and some set the heroes back for good.` : '',
     stateBrief(story),
     story.marks?.length ? `LASTING CONSEQUENCES OF EARLIER CHOICES (all still true; they limit the heroes now, and this chapter must respect and show them where they apply):\n${story.marks.map(mark => `- (chapter ${mark.n}) ${mark.text}`).join('\n')}` : '',
-    Object.keys(story.extras || {}).length ? `PEOPLE MET SO FAR (if one returns, use the same name and the same look):\n${Object.entries(story.extras).map(([name, look]) => `- ${name}: ${look}`).join('\n')}` : '',
+    Object.keys(story.extras || {}).length ? `PEOPLE AND CREATURES MET SO FAR (if one returns, use exactly the same name and copy the same look word for word; its size never changes, and the picture says how big it is against the heroes):\n${Object.entries(story.extras).map(([name, look]) => `- ${name}: ${look}`).join('\n')}` : '',
     story.facts.length ? `FACTS SO FAR:\n${story.facts.map(fact => `- ${fact}`).join('\n')}` : '',
     recaps.length ? `STORY SO FAR:\n${recaps.join('\n')}` : '',
     previous ? `PREVIOUS CHAPTER IN FULL:\n${JSON.stringify({ title: previous.script.title, panels: previous.script.panels.map(({ caption, lines }) => ({ caption, lines })) })}` : '',
@@ -1447,7 +1488,7 @@ export function validateScript(raw, { last = false, strict = false, known = '', 
 }
 
 export function cleanExtras(raw) {
-  return (Array.isArray(raw) ? raw : []).map(item => ({ name: text(item?.name, 50), look: text(item?.look, 220) })).filter(item => item.name && item.look).slice(0, 5);
+  return (Array.isArray(raw) ? raw : []).map(item => ({ name: text(item?.name, 50), look: text(item?.look, 260), ...(item?.returns === true ? { returns: true } : {}) })).filter(item => item.name && item.look).slice(0, 5);
 }
 
 // The fail-safe for decision points: a second reader with no stake in the script tries to break
