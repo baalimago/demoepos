@@ -794,7 +794,7 @@ async function runSetup({ owner, log }) {
       mark(null, 'sheet');
       const sheet = await paint({ prompt: sheetPrompt(story), aspectRatio: '3:2' });
       fence(owner);
-      const file = `sheet.${sheet.ext}`;
+      const file = `sheet-${randomBytes(3).toString('hex')}.${sheet.ext}`; // a name of its own: media is cached for a year, so a reused name would show the last story's cast
       writeBytes(join(storyDir(STORY_ID), 'img', file), sheet.bytes);
       markCall(sheet.span, { file, verdict: 'kept', why: 'The cast sheet: sent along with every panel so the heroes look the same.' });
       story = { ...loadStory(STORY_ID), sheet: { file, mediaType: sheet.mediaType } };
@@ -2709,3 +2709,15 @@ export function pipelineRun(id, after = 0) {
   const from = Number.isInteger(after) && after > 0 ? after : 0;
   return { run: { ...run, chapterState: story?.running ? chapter?.state || null : null, newest: Boolean(story?.running && run.chapter === story.current), hasVotes: false }, events: events.slice(from), next: events.length, jobRunning: leaseAlive(), time: iso() };
 }
+
+// Cast sheets were once all called sheet.jpg. Media is cached for a year, so a browser that had
+// seen an earlier story's sheet kept showing it for the next one. Give a sheet with the old
+// name a name of its own, once, when the server starts.
+try {
+  const story = loadStory(STORY_ID);
+  if (story?.sheet && /^sheet\.[a-z0-9]+$/.test(story.sheet.file)) {
+    const file = story.sheet.file.replace('sheet.', `sheet-${randomBytes(3).toString('hex')}.`);
+    renameSync(join(storyDir(STORY_ID), 'img', story.sheet.file), join(storyDir(STORY_ID), 'img', file));
+    saveStory({ ...story, sheet: { ...story.sheet, file } });
+  }
+} catch (error) { console.error('renaming the cast sheet failed', error); }
