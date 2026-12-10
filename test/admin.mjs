@@ -333,6 +333,18 @@ try {
   assert.equal(tune.headers.get('content-type'), 'audio/wav');
   assert.equal((await tune.arrayBuffer()).byteLength, 2044);
   assert.match(stub.calls.findLast(item => item.body.modalities).body.messages[0].content, /no vocals[^]*slow fiddle|slow fiddle[^]*no vocals/);
+  // The director drags lettering into place: one pair per caption and line, kept with the panel.
+  {
+    const now = (await call('/api/admin/state')).body, n = now.story.current, first = now.chapters.find(chapter => chapter.n === n).script.panels[0];
+    const pieces = (first.caption ? 1 : 0) + first.lines.length;
+    const spots = Array.from({ length: pieces }, (_, i) => [0.1 * i, -0.05]);
+    assert.equal((await call('/api/admin/letters', { chapter: n, panel: 0, spots: spots.slice(1) })).status, pieces > 1 || pieces === 1 ? 400 : 200);
+    assert.equal((await call('/api/admin/letters', { chapter: n, panel: 0, spots })).status, 200);
+    assert.equal((await call('/api/admin/letters', { chapter: n, panel: 9, spots })).status, 400);
+    const shown = (await call('/api/admin/state')).body.chapters.find(chapter => chapter.n === n).script.panels[0].placed;
+    assert.deepEqual(shown, spots);
+    assert.equal((await call('/api/admin/letters', { chapter: n, panel: 0, spots: null })).status, 200);
+  }
   // Character sheets for a story under way: one text call, looks rewritten, cast picture repainted.
   assert.equal((await call('/api/admin/state')).body.story.cast[0].sheet.abilities.nerve, 18); // built with the story, scores kept in range
   assert.equal((await call('/api/admin/cast/sheets', { note: 'Ines is a woman' })).status, 200);

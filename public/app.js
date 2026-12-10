@@ -441,6 +441,11 @@ function drawChapter(chapter) {
     figure.append(frame);
     figure.panel = panel;
     resizeWatch.observe(frame);
+    // The picture first, then the words: lettering pops in, in reading order, once the panel is
+    // on screen. A click on the picture hides the lettering to show the whole drawing.
+    if (calm) figure.classList.add('seen'); else seenWatch.observe(figure);
+    frame.title = 'Click to see the picture without the text';
+    frame.onclick = () => { if (!arranging) frame.classList.toggle('peek'); };
     strip.append(figure);
   });
   parts.push(strip);
@@ -481,7 +486,9 @@ function letter(figure) {
   const W = frame.clientWidth, H = frame.clientHeight;
   figure.dataset.w = String(W);
   const wide = figure.classList.contains('wide') && !(figure.classList.contains('half') && W < 620);
-  const size = Math.max(11.5, Math.min(wide ? 16 : 15.5, W * (wide ? 0.0165 : 0.031)));
+  // A landscape panel at half the page's width is small: smaller type, so the picture stays visible.
+  const half = figure.classList.contains('wide') && !wide;
+  const size = Math.max(11.5, Math.min(wide ? 16 : half ? 13.5 : 15.5, W * (wide ? 0.0165 : half ? 0.0215 : 0.031)));
   frame.style.setProperty('--fs', `${size.toFixed(1)}px`);
 
   const img = frame.querySelector('img');
@@ -506,11 +513,20 @@ function letter(figure) {
   for (const piece of pieces) { piece.w = piece.node.offsetWidth; piece.h = piece.node.offsetHeight; }
 
   const caption = pieces.filter(piece => piece.kind === 'caption'), bubbles = pieces.filter(piece => piece.kind === 'bubble');
-  const tryPlace = inside => (keep ? placeLetters({ W, H, keep, items: inside, pad: Math.round(size * 0.75) }) : null);
+  const tryPlace = inside => (keep ? placeLetters({ W, H, keep, items: inside, pad: Math.round(size * 0.75), spill: Math.round(size * 1.6) }) : null);
   // In order of preference: everything in the picture; the caption as a strip above it;
   // the lines below it; both outside.
   let inside = [], spots = null;
-  for (const attempt of [pieces, bubbles, caption]) {
+  // The director placed this panel's lettering by hand: fractions of the frame, one per piece.
+  const fixed = Array.isArray(panel.placed) && panel.placed.length === pieces.length && panel.placed.every(Boolean);
+  if (fixed || arranging) {
+    const auto = fixed ? null : tryPlace(pieces);
+    inside = pieces;
+    spots = pieces.map((piece, index) => (fixed
+      ? { x: Math.round(panel.placed[index][0] * W), y: Math.round(panel.placed[index][1] * H) }
+      : auto?.[index] || { x: Math.round(size), y: Math.round(size + index * (H - size * 2) / pieces.length) }));
+  }
+  if (!spots) for (const attempt of [pieces, bubbles, caption]) {
     if (!attempt.length || attempt.length === pieces.length && attempt !== pieces) continue;
     spots = tryPlace(attempt);
     if (spots) { inside = attempt; break; }
@@ -523,10 +539,13 @@ function letter(figure) {
     const { x, y } = spots[index];
     Object.assign(piece.node.style, { left: `${x}px`, top: `${y}px`, visibility: '' });
     piece.node.classList.add('in');
+    piece.node.style.setProperty('--i', String(index)); // pops in after the ones read before it
+    if (arranging) dragLetter(figure, frame, pieces, piece);
     const points = piece.face && tailOf({ x, y, w: piece.w, h: piece.h }, piece.face, size * 0.5);
     if (points) for (const svg of [under, over]) {
       const tail = document.createElementNS(SVG, 'polygon');
       tail.setAttribute('points', points.map(point => point.join(',')).join(' '));
+      tail.style.setProperty('--i', String(index));
       svg.append(tail);
     }
   });
@@ -566,6 +585,14 @@ const rollWatch = new IntersectionObserver(entries => {
     roll(entry.target);
   }
 }, { threshold: 0.9 });
+
+const seenWatch = new IntersectionObserver(entries => {
+  for (const entry of entries) {
+    if (!entry.isIntersecting) continue;
+    seenWatch.unobserve(entry.target);
+    entry.target.classList.add('seen');
+  }
+}, { threshold: 0.4 });
 
 function roll(die) {
   const pips = die.querySelector('.pips'), result = die.dataset.roll;
@@ -1081,4 +1108,65 @@ async function pickHero(part, option, label) {
   } catch { /* the next poll shows the truth */ }
   busy = false;
   render();
+}
+
+// ---- the director arranges the lettering ------------------------------------------------------
+// Signed in at the desk, the director can drag any caption or bubble of a chapter to where it
+// reads best (also over a panel's edge). Positions are kept per panel as fractions of the frame.
+let arranging = false, director = false;
+fetch('/api/admin/whoami', { cache: 'no-store' }).then(response => { if (response.ok) { director = true; document.body.classList.add('director'); arrangeBar(); } }).catch(() => {});
+function arrangeBar() {
+  const bar = el('div', 'arrange-bar');
+  const toggle = el('button', '', 'Arrange lettering');
+  toggle.type = 'button';
+  const reset = el('button', '', 'Back to automatic');
+  reset.type = 'button'; reset.hidden = true;
+  const note = el('span', '', '');
+  toggle.onclick = () => {
+    arranging = !arranging;
+    document.body.classList.toggle('arranging', arranging);
+    toggle.textContent = arranging ? 'Done arranging' : 'Arrange lettering';
+    reset.hidden = !arranging;
+    note.textContent = arranging ? 'Drag a caption or bubble. Every drop is saved for all readers.' : '';
+    document.querySelectorAll('.panel').forEach(figure => { figure.classList.add('seen'); letter(figure); });
+  };
+  reset.onclick = async () => {
+    const figures = [...document.querySelectorAll('#chapter .panel')];
+    for (const [index, figure] of figures.entries()) { if (figure.panel.placed) { figure.panel.placed = null; await saveLetters(index, null, note); } }
+    figures.forEach(letter);
+  };
+  bar.append(toggle, reset, note);
+  document.body.append(bar);
+}
+async function saveLetters(panel, spots, note) {
+  const n = Number(document.querySelector('#chapter .star')?.dataset.n);
+  try {
+    const response = await fetch('/api/admin/letters', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ chapter: n, panel, spots }) });
+    if (note) note.textContent = response.ok ? 'Saved.' : `Not saved (${response.status}).`;
+  } catch { if (note) note.textContent = 'Not saved: the server did not answer.'; }
+}
+function dragLetter(figure, frame, pieces, piece) {
+  const node = piece.node;
+  node.onpointerdown = down => {
+    if (!arranging) return;
+    down.preventDefault(); down.stopPropagation();
+    node.setPointerCapture(down.pointerId);
+    const startX = down.clientX, startY = down.clientY, left = node.offsetLeft, top = node.offsetTop;
+    const W = frame.clientWidth, H = frame.clientHeight;
+    frame.querySelectorAll('.tails').forEach(svg => { svg.style.visibility = 'hidden'; });
+    node.onpointermove = move => {
+      // Keep at least a third of the piece on the picture.
+      const x = Math.max(-piece.w * 0.66, Math.min(W - piece.w * 0.34, left + move.clientX - startX));
+      const y = Math.max(-piece.h * 0.66, Math.min(H - piece.h * 0.34, top + move.clientY - startY));
+      node.style.left = `${x}px`; node.style.top = `${y}px`;
+    };
+    node.onpointerup = async () => {
+      node.onpointermove = null; node.onpointerup = null;
+      const spots = pieces.map(item => [Number((item.node.offsetLeft / W).toFixed(4)), Number((item.node.offsetTop / H).toFixed(4))]);
+      figure.panel.placed = spots;
+      const index = [...figure.parentNode.children].indexOf(figure);
+      letter(figure);
+      await saveLetters(index, spots, document.querySelector('.arrange-bar span'));
+    };
+  };
 }

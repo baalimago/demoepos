@@ -35,18 +35,20 @@ function crosses(from, to, rect) {
 // keep:  [{ kind: 'face' | 'figure' | 'object', x, y, w, h }]
 // Returns [{ x, y }] per item, or null when they cannot all go in without covering a face
 // or burying the picture.
-export function placeLetters({ W, H, items, keep, pad = 10 }) {
+// spill: how many pixels a bubble may hang over the panel's edge, as bubbles do in print.
+export function placeLetters({ W, H, items, keep, pad = 10, spill = 0 }) {
   if (!items.length) return [];
   const area = items.reduce((sum, item) => sum + item.w * item.h, 0);
   if (area > W * H * 0.33) return null;
-  if (items.some(item => item.w > W - 2 * pad || item.h > H - 2 * pad)) return null;
+  if (items.some(item => item.w > W - 2 * pad + 2 * spill || item.h > H - 2 * pad + 2 * spill)) return null;
   const faces = keep.filter(k => k.kind === 'face');
   const diag = Math.hypot(W, H);
   const steps = (from, to, n) => (to <= from ? [from] : Array.from({ length: n }, (_, i) => from + (to - from) * i / (n - 1)));
 
   let beam = [{ cost: 0, spots: [] }];
   items.forEach((item, index) => {
-    const xs = steps(pad, W - item.w - pad, 11), ys = steps(pad, H - item.h - pad, 41);
+    const out = item.kind === 'bubble' ? spill : 0, outX = Math.min(out, item.w * 0.3), outY = Math.min(out, item.h * 0.4);
+    const xs = steps(out ? -outX : pad, W - item.w - (out ? -outX : pad), out ? 13 : 11), ys = steps(out ? -outY : pad, H - item.h - (out ? -outY : pad), 41);
     let spots = [];
     if (item.kind === 'caption') {
       // A caption is a box in a corner: the top ones, or any corner when it is alone in the panel.
@@ -63,6 +65,8 @@ export function placeLetters({ W, H, items, keep, pad = 10 }) {
       let own = 0;
       for (const k of keep) if (k.kind !== 'face') own += overlap(rect, k) / (W * H) * (k.kind === 'object' ? 14 : 5);
       own += rect.y / H * 0.9 + (index === 0 ? rect.x / W * 0.3 : 0);
+      // With room to hang over the edge, the less of the picture a bubble covers the better.
+      if (out) own += overlap(rect, { x: 0, y: 0, w: W, h: H }) / (W * H) * 2.5;
       if (item.face) {
         const gap = apart(rect, item.face);
         own += gap / diag * 5;

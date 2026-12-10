@@ -1617,6 +1617,7 @@ const withLayout = (chapter, id = STORY_ID) => chapter.script.panels.map((panel,
   shape: shapesOf(chapter.script)[index] || 'tall',
   caption: panel.caption, lines: panel.lines, image: imageOf(chapter, index, id),
   keep: chapter.images?.[index] && !chapter.visions?.[index]?.failed ? chapter.visions?.[index]?.subjects || null : null,
+  placed: chapter.script.panels[index]?.placed || null,
 }));
 const media = (image, id = STORY_ID) => (image ? `/media/${id}/${image.file}` : null);
 
@@ -2043,6 +2044,23 @@ export function removeComment(n, id, user = null) {
   const target = comments.find(item => item.id === id);
   if (!target || (user && target.user !== user.id)) throw bad('Unknown comment.', 404);
   writeJson(file, { comments: comments.filter(item => item.id !== id) });
+}
+
+// Director: where one panel's caption and bubbles go, dragged into place on the reader page.
+// spots: one [x, y] per piece (the caption if there is one, then the lines), as fractions of
+// the frame; null goes back to automatic placement. Works on any chapter; costs nothing.
+export function setLetters(n, index, spots) {
+  const chapter = loadChapter(STORY_ID, Number(n));
+  const panel = chapter?.script?.panels?.[index];
+  if (!panel) throw bad('Unknown chapter or panel.', 400);
+  const pieces = (panel.caption ? 1 : 0) + (panel.lines?.length || 0);
+  let placed = null;
+  if (spots != null) {
+    if (!Array.isArray(spots) || spots.length !== pieces || !spots.every(spot => Array.isArray(spot) && spot.length === 2 && spot.every(value => Number.isFinite(value) && value > -1 && value < 2))) throw bad('Send one [x, y] pair per caption and line.', 400);
+    placed = spots.map(([x, y]) => [Math.round(x * 10000) / 10000, Math.round(y * 10000) / 10000]);
+  }
+  const panels = chapter.script.panels.map((item, i) => (i === index ? { ...item, placed } : item));
+  saveChapter(STORY_ID, { ...chapter, script: { ...chapter.script, panels } });
 }
 
 export function repaint(n = null) {
