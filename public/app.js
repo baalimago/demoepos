@@ -407,6 +407,18 @@ function go(n, push = true) {
 }
 
 let behindOpen = (() => { try { return localStorage.getItem('behind') === '1'; } catch { return false; } })();
+// One effect from the library over one picture: a CSS layer, aimed at the spot it comes from
+// and blown the way the picture check saw.
+function addFx(figure, art, fx) {
+  art.querySelector('.fx')?.remove();
+  figure.classList.remove('hit-shake', 'hit-flash');
+  if (!fx?.kind) return;
+  const layer = el('i', `fx fx-${fx.kind}${fx.at ? ' spot' : ''}${fx.wind ? ` wind-${fx.wind}` : ''}`);
+  if (fx.at) { layer.style.setProperty('--x', `${fx.at[0] * 100}%`); layer.style.setProperty('--y', `${fx.at[1] * 100}%`); }
+  art.append(layer);
+  if (fx.kind === 'shake' || fx.kind === 'flash') figure.classList.add(`hit-${fx.kind}`);
+}
+
 function drawChapter(chapter) {
   const parts = [];
   const head = el('header', 'chapter-head');
@@ -473,8 +485,21 @@ function drawChapter(chapter) {
       // moving the lettering, which may hang over the frame's edge.
       const art = el('div', `art drift-${index % 3}`);
       art.append(img);
-      if (panel.effect && !calm) { art.append(el('i', `fx fx-${panel.effect}`)); if (panel.effect === 'shake' || panel.effect === 'flash') figure.classList.add(`hit-${panel.effect}`); }
+      if (!calm) addFx(figure, art, panel.fx);
       frame.append(art);
+      if (director) {
+        // The director picks the moving effect per panel while arranging; saved for all readers.
+        const pick = el('select', 'fx-pick');
+        pick.setAttribute('aria-label', 'Effect on this panel');
+        for (const name of ['none', 'rain', 'snow', 'fog', 'dust', 'sparks', 'embers', 'glare', 'flicker', 'shake', 'flash']) { const option = el('option', '', name === 'none' ? 'no effect' : name); option.value = name; option.selected = name === (panel.fx?.kind || 'none'); pick.append(option); }
+        pick.onchange = async () => {
+          const response = await fetch('/api/admin/effect', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ chapter: chapter.n, panel: index, effect: pick.value }) });
+          if (!response.ok) return;
+          panel.fx = pick.value === 'none' ? null : { kind: pick.value, at: panel.fx?.at || null, wind: panel.fx?.wind || null };
+          void figure.offsetWidth; addFx(figure, art, panel.fx);
+        };
+        frame.append(pick);
+      }
     } else {
       frame.classList.add('blank');
     }
@@ -1173,7 +1198,7 @@ async function pickHero(part, option, label) {
 // Signed in at the desk, the director can drag any caption or bubble of a chapter to where it
 // reads best (also over a panel's edge). Positions are kept per panel as fractions of the frame.
 let arranging = false, director = false;
-fetch('/api/admin/whoami', { cache: 'no-store' }).then(response => { if (response.ok) { director = true; document.body.classList.add('director'); arrangeBar(); } }).catch(() => {});
+fetch('/api/admin/whoami', { cache: 'no-store' }).then(response => { if (response.ok) { director = true; document.body.classList.add('director'); arrangeBar(); $('chapter').dataset.n = ''; if (view) render(); } }).catch(() => {});
 function arrangeBar() {
   const bar = el('div', 'arrange-bar');
   const toggle = el('button', '', 'Arrange lettering');
@@ -1186,7 +1211,7 @@ function arrangeBar() {
     document.body.classList.toggle('arranging', arranging);
     toggle.textContent = arranging ? 'Done arranging' : 'Arrange lettering';
     reset.hidden = !arranging;
-    note.textContent = arranging ? 'Drag a caption or bubble. Every drop is saved for all readers.' : '';
+    note.textContent = arranging ? 'Drag a caption or bubble, or pick an effect in a panel\'s corner. Every change is saved for all readers.' : '';
     document.querySelectorAll('.panel').forEach(figure => { figure.classList.add('seen'); letter(figure); });
   };
   reset.onclick = async () => {

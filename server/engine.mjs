@@ -1017,19 +1017,21 @@ async function look(story, chapter, index, log) {
         '{ "subjects": [ { "name": "who or what", "kind": "face" | "figure" | "object", "box": [x0, y0, x1, y1] } ],',
         '  "people": [ { "name": "who", "arms": number, "hands": number, "legs": number, "heads": number } ],',
         '  "problems": [ "short description of each anatomy mistake" ],',
-        '  "mixups": [ "short description of each casting mistake" ] }',
+        '  "mixups": [ "short description of each casting mistake" ],',
+        '  "effect": { "kind": "none | rain | snow | fog | dust | sparks | embers | glare | flicker | shake | flash", "at": [x, y], "wind": "left | right | still" } }',
         'Coordinates are fractions of the image from 0 to 1: x0,y0 is the top-left corner of the box, x1,y1 the bottom-right; x runs left to right, y top to bottom.',
         '"subjects": every visible face (kind "face", a tight box around the head), every main character\'s whole body (kind "figure") and the few objects the scene is about (kind "object"). At most 10 entries. Do not list sky, water or background.',
         '"people": for every person in the foreground, trace each limb from the shoulder or hip and count what is actually drawn as belonging to that person: arms, hands, legs and heads you can see. Limbs hidden behind something are simply not counted. Count carefully: a hand resting on a ledge, rope or shoulder belongs to somebody.',
         '"problems": list only clear painting mistakes a reader would notice: a person with more than two arms, hands or legs; a hand with six or more fingers or a mangled hand in plain view; a limb that belongs to nobody or bends impossibly; two bodies fused together; a duplicated face or character. Each entry names the person and the mistake in under 20 words. An empty list when the anatomy is fine. Do not report style, costume, props (a wooden hand is intended) or things merely out of frame.',
         '"mixups": compare the picture with its description and the character looks, person by person. List only clear mistakes that would confuse a reader about who is who: a named person who is missing; the same character drawn twice; a person wearing another character\'s signature clothes or hair; two different people who look alike; the action done by the wrong person (for example the weapon is in the wrong hands, or it points at the wrong person). Each entry under 25 words, naming the people. An empty list when everyone is who and where the description says.',
+        '"effect": the page can lay ONE light moving effect over this picture. Pick the kind that is plainly painted in it, or "none" (the right answer for most calm indoor pictures): rain or snow that is falling in the picture; fog for mist, steam, smoke or visible cold breath; dust for motes, ash or drifting grit in a beam of light; sparks for welding, grinding or a short circuit; embers for a fire; glare for the sun or one strong lamp shining toward the viewer; flicker for a failing or swinging lamp, a screen or firelight that lights the scene unevenly; shake for one hard impact, blast or collapse in progress; flash for lightning or an explosion. "at" is the point the effect comes from (the weld, the sun, the lamp, the fire, the impact) and is left out for weather that fills the picture. "wind" is the way rain, snow, fog or dust is blown across the picture, "still" when it falls straight.',
       ].join('\n'),
       user: `The characters who may appear: ${story.cast.map(c => `${c.name} (${c.look})`).join('; ')}. Use their names where you recognise them.${chapter.script.extras?.length ? `\nOther people who may appear: ${chapter.script.extras.map(extra => `${extra.name} (${extra.look})`).join('; ')}.` : ''}\nThe picture was described as: ${chapter.script.panels[index].picture}`,
     });
     const subjects = cleanSubjects(reply.value?.subjects);
     const anatomy = cleanAnatomy(reply.value);
     log({ step: 'look', panel: index + 1, ok: true, subjects: subjects.length, anatomy: anatomy.length });
-    return { subjects, anatomy, model: reply.model };
+    return { subjects, anatomy, fx: cleanFx(reply.value?.effect), model: reply.model };
   } catch (error) {
     log({ step: 'look', panel: index + 1, ok: false, error: String(error.message || error) });
     return { subjects: [], anatomy: [], failed: true, error: String(error.message || error).slice(0, 300) };
@@ -1093,7 +1095,16 @@ const SHOT_ANGLES = {
   top: 'Camera straight overhead, looking down', side: 'Camera side-on, in profile', behind: 'Camera behind the characters',
 };
 // Motion the page lays over a finished picture (CSS only; the painter never hears of it).
-export const EFFECTS = ['none', 'rain', 'snow', 'fog', 'dust', 'sparks', 'shake', 'flash'];
+// This is the page's effects library; the picture check picks from it by looking at the painting.
+export const EFFECTS = ['none', 'rain', 'snow', 'fog', 'dust', 'sparks', 'embers', 'glare', 'flicker', 'shake', 'flash'];
+// One effect on one picture: what, where its source sits (fractions of the picture) and which way the air moves.
+export function cleanFx(raw) {
+  const kind = String((typeof raw === 'string' ? raw : raw?.kind) || '').toLowerCase().trim();
+  if (!EFFECTS.includes(kind) || kind === 'none') return null;
+  const at = Array.isArray(raw?.at) && raw.at.length === 2 && raw.at.every(value => Number.isFinite(value) && value >= 0 && value <= 1) ? raw.at.map(value => Math.round(value * 1000) / 1000) : null;
+  const wind = ['left', 'right'].includes(String(raw?.wind || '').toLowerCase()) ? String(raw.wind).toLowerCase() : null;
+  return { kind, at, wind };
+}
 export function cleanShot(raw, index = 0) {
   const pick = (value, table, fallback) => { const key = String(value || '').toLowerCase().trim().replace(/[\s_]+/g, '-').replace(/-?(shot|level|angle)$/, '').replace(/^close-?up$/, 'close').replace(/^over-the-shoulder$/, 'over-shoulder'); return table[key] ? key : fallback; };
   return {
@@ -1237,7 +1248,7 @@ function narratorPrompt(story, chapter) {
     '{',
     '  "title": "chapter title, at most 6 words",',
     '  "recap": "one or two sentences of what happened, for your own memory",',
-    '  "panels": [ exactly 3 panels: { "picture": "what the painter paints: who is in it (at most 3 characters, by name; often 1 or 2 is better), exactly what each is doing with their hands and eyes, the expression on each face and what their body shows (e.g. wide-eyed and flinching back; jaw set, shoulders hunched; slumped and grey with tiredness), and the few things around them that matter. Plain and physical, at most 60 words. No adjectives of grandeur. No text in the picture.", "shot": { "size": "wide | full | medium | close | detail | over-shoulder", "angle": "eye | low | high | top | side | behind", "light": "where the light comes from and how strong, at most 12 words", "mood": "at most 4 words, matching what happens in this panel, e.g. tense and still / weary / playful / sudden alarm", "effect": "none | rain | snow | fog | dust | sparks | shake | flash: a light moving effect the page lays over this picture. Only what is physically in this very panel: rain or snow falling where the picture is (never indoors), fog or steam drifting, dust or ash in the air, sparks from a fire or a weld, shake for one hard impact or blast, flash for lightning or an explosion. Most panels are none." }, "caption": "narration box, at most 20 words, or empty string", "lines": [ { "speaker": "name", "text": "at most 16 words" } ] } ],',
+    '  "panels": [ exactly 3 panels: { "picture": "what the painter paints: who is in it (at most 3 characters, by name; often 1 or 2 is better), exactly what each is doing with their hands and eyes, the expression on each face and what their body shows (e.g. wide-eyed and flinching back; jaw set, shoulders hunched; slumped and grey with tiredness), and the few things around them that matter. Plain and physical, at most 60 words. No adjectives of grandeur. No text in the picture.", "shot": { "size": "wide | full | medium | close | detail | over-shoulder", "angle": "eye | low | high | top | side | behind", "light": "where the light comes from and how strong, at most 12 words", "mood": "at most 4 words, matching what happens in this panel, e.g. tense and still / weary / playful / sudden alarm", "effect": "none | rain | snow | fog | dust | sparks | embers | glare | flicker | shake | flash: a light moving effect the page lays over this picture. Only what is physically in this very panel: rain or snow falling where the picture is (never indoors), fog or steam drifting, dust or ash in the air, sparks from a fire or a weld, shake for one hard impact or blast, flash for lightning or an explosion. Most panels are none." }, "caption": "narration box, at most 20 words, or empty string", "lines": [ { "speaker": "name", "text": "at most 16 words" } ] } ],',
     last
       ? '  "tempo": "quiet | rising | peak",\n  "dilemma": "",\n  "options": [],'
       : asking
@@ -1621,7 +1632,8 @@ const withLayout = (chapter, id = STORY_ID) => chapter.script.panels.map((panel,
   caption: panel.caption, lines: panel.lines, image: imageOf(chapter, index, id),
   keep: chapter.images?.[index] && !chapter.visions?.[index]?.failed ? chapter.visions?.[index]?.subjects || null : null,
   placed: chapter.script.panels[index]?.placed || null,
-  effect: panel.shot?.effect && panel.shot.effect !== 'none' ? panel.shot.effect : null,
+  // The director's pick wins, then what the picture check saw, then the narrator's guess.
+  fx: panel.fx !== undefined ? cleanFx(panel.fx) : chapter.visions?.[index]?.fx || cleanFx(panel.shot?.effect),
 }));
 const media = (image, id = STORY_ID) => (image ? `/media/${id}/${image.file}` : null);
 
@@ -2065,6 +2077,20 @@ export function setLetters(n, index, spots) {
     placed = spots.map(([x, y]) => [Math.round(x * 10000) / 10000, Math.round(y * 10000) / 10000]);
   }
   const panels = chapter.script.panels.map((item, i) => (i === index ? { ...item, placed } : item));
+  saveChapter(STORY_ID, { ...chapter, script: { ...chapter.script, panels } });
+}
+
+// The director sets or clears the moving effect on a published panel.
+export function setEffect(n, index, effect, at = null, wind = null) {
+  const chapter = loadChapter(STORY_ID, Number(n));
+  const panel = chapter?.script?.panels?.[index];
+  if (!panel) throw bad('Unknown chapter or panel.', 400);
+  const value = String(effect || 'none').toLowerCase();
+  if (!EFFECTS.includes(value)) throw bad(`Effect must be one of: ${EFFECTS.join(', ')}.`, 400);
+  // Keep the spot the picture check found when the director only changes the kind.
+  const seen = chapter.visions?.[index]?.fx;
+  const fx = cleanFx({ kind: value, at: at ?? seen?.at, wind: wind ?? seen?.wind }); // null = no effect, by the director's choice
+  const panels = chapter.script.panels.map((item, i) => (i === index ? { ...item, fx } : item));
   saveChapter(STORY_ID, { ...chapter, script: { ...chapter.script, panels } });
 }
 
