@@ -395,7 +395,7 @@ async function admin(req, res, pathname) {
     case 'comment/remove': engine.removeComment(body.chapter, body.id); break;
     case 'soundtrack': job = engine.makeSoundtrack(body.note); break;
     case 'soundtrack/remove': engine.removeSoundtrack(); break;
-    case 'chapter/rewrite': job = engine.rewriteChapter(body.note); break;
+    case 'chapter/rewrite': job = engine.rewriteChapter(body.note, body.force === true); break;
     case 'relayout': job = engine.relayout(); break;
     case 'option': engine.editOption(body.index, body); break;
     case 'pause': engine.setPaused(true); break;

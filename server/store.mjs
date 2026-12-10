@@ -1,7 +1,7 @@
 // The story as JSON files on the volume (users, roles and sessions are in Postgres: db.mjs, iam/).
 // The architecture's Postgres schema (db/schema.sql) replaces this after the proof of concept; the shapes here follow it loosely (story, turn, ballot, vote).
 // Each vote is its own file, so two instances can never overwrite each other's votes.
-import { appendFileSync, closeSync, mkdirSync, openSync, readFileSync, readdirSync, renameSync, writeFileSync } from 'node:fs';
+import { appendFileSync, closeSync, mkdirSync, openSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { randomBytes } from 'node:crypto';
 import { config } from './config.mjs';
@@ -59,6 +59,9 @@ export function admitVoter(id, n, mark, reader, limit) {
   writeJson(file, { readers: [...seen, reader] });
   return true;
 }
+
+// Throws away every vote of one poll (the director rewrote the chapter it belonged to).
+export function clearVotes(id, n) { try { rmSync(votesDir(id, n), { recursive: true, force: true }); } catch {} }
 
 // Votes per option index, for a ballot with `size` options.
 export function tally(id, n, size) {

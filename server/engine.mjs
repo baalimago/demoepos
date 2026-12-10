@@ -15,7 +15,7 @@ import { startJob } from './jobs.mjs';
 import { chatJson, paint, setMeter, compose } from './openrouter.mjs';
 import { makeCopy, makeVariants } from './images.mjs';
 import {
-  admitVoter, appendCost, castVote, claim, loadChapter, readCosts, loadStory, readJson, readVote, saveChapter, saveStory, storyDir, tally, writeBytes, writeJson,
+  admitVoter, appendCost, castVote, claim, loadChapter, readCosts, loadStory, readJson, readVote, saveChapter, saveStory, storyDir, tally, writeBytes, writeJson, clearVotes,
 } from './store.mjs';
 
 const STORY_ID = seed.id;
@@ -1324,7 +1324,7 @@ function narratorPrompt(story, chapter) {
   : '  "tempo": "quiet | rising | peak",\n  "dilemma": "the one question the heroes must answer right now, as a plain question of at most 22 words that names what is at stake, e.g. The bridge guard wants a name. Who does Maren say she is?",\n  "options": [ 2 or 3 different answers to the dilemma: { "label": "what they do, imperative, plain words, at most 8 words", "detail": "one sentence: what it could win, but what it puts at risk" } ],',
     '  "consequences": [ up to 3 lasting changes this chapter caused, each one plain sentence naming who or what and how it limits them from now on, e.g. \\"Tomas\'s left hand is crushed; he cannot pick locks with it.\\" Only what really follows; an empty list is right when nothing lasting happened, and that is common. ],',
     '  "state": { "when": "time of day and day of the journey, moved on by however long this chapter really took, e.g. late afternoon, day 2", "weather": "weather and temperature in plain terms", "place": "where they are now, with the shelter and ways out that matter", "supplies": "food, water, fuel, tools and money that matter, and how much is left", "forces": "what the unseen things of this world (magic, spirits, the enemy elsewhere, the season) are doing right now; none if nothing", "people": [ { "name": "each hero by name", "condition": "one line: hunger, tiredness, warmth, injuries, mood" } ] },',
-    '  "extras": [ everyone who appears in a picture or speaks and is not one of the heroes: { "name": "the name or plain label you use for them in the pictures, e.g. Sergeant Vane / the ferryman", "look": "for the painter, at most 30 words: man or woman, age, build, hair, clothes with their colours. Clearly different from every hero: other hair, other colours, no garment a hero is known by. For a creature or a machine instead: its body, colour and limbs, and ALWAYS its exact size against a grown person, e.g. shoulder-high to a man on all fours and as long as two men lying down.", "returns": true if this one will plainly matter again (a pursuer, a rival, a companion), else false } ],',
+    '  "extras": [ everyone who appears in a picture or speaks and is not one of the heroes: { "name": "the name or plain label you use for them in the pictures, e.g. Sergeant Vane / the ferryman", "look": "for the painter, at most 30 words: man or woman, age, build, hair, clothes with their colours. Clearly different from every hero: other hair, other colours, no garment a hero is known by. For a creature or a machine instead: its body, colour and limbs, every trait the story relies on written as something the eye can see (a blind creature has no eyes at all, only smooth skin where eyes would be; a deaf one has no ears; an armoured one has visible plates), and ALWAYS its exact size against a grown person, e.g. shoulder-high to a man on all fours and as long as two men lying down.", "returns": true if this one will plainly matter again (a pursuer, a rival, a companion), else false } ],',
     '  "facts": [ up to 3 short new facts about the world that later chapters must respect ]',
     '}',
     'Each panel has its own picture, and a caption, lines, or both; at most 2 lines per panel, because the lines become speech bubbles inside the picture and must leave it visible. Whoever speaks in a panel must be in its picture, face visible.',
@@ -1334,6 +1334,7 @@ function narratorPrompt(story, chapter) {
       '- Nobody acts on the heroes from off the page. Whoever stops, helps, threatens or captures them is seen in a picture, and named for what they are in that panel\'s caption or lines (for example: "Fort guards level their bayonets."), before or as they act.',
       '- A danger that is near stays on the page until it is dealt with. Once a creature, a pursuer or a hazard is within sight or earshot in this chapter, EVERY later panel accounts for it. Each picture says where it is relative to the heroes, with a direction and a rough distance tied to a landmark ("ten metres behind them at the far end of the bridge, half inside the booth, its back to them"), and that position only changes if a panel shows it move. If it is not in the frame, the caption of that panel still says where it is and what it is doing right now. The reader must never wonder where the monster went.',
       '- Say why the heroes are not dead yet. If a danger is close and the heroes do anything other than flee or fight, the same panel states in plain words the fact that makes that sensible, even if an earlier chapter already said it: "It is blind. It hunts by sound, and right now the rattling door has all its attention." A hero who goes still, hides or waits is shown doing it as a tactic, with the reason in the caption, never as idling. Nobody adjusts a coat, tucks hands away or looks around mildly while something that can kill them is a few steps off, unless the caption says exactly why that small act matters for survival.',
+      '- What a creature can and cannot do is shown, then said. A trait the story leans on (it is blind, it hunts by sound, it fears light) must be visible in how the creature is drawn and must be said in plain words in a caption or a line of THIS chapter the first time it matters here. Never rely on the reader remembering it, and never leave it only in your notes.',
       '- What a creature is paying attention to is part of the picture: say what it faces and what it is busy with. A hunter that has not noticed the heroes faces away from them and is occupied; one that has noticed them faces them, and then they react at once.',
       '- A danger in a picture is never background. If a creature, a pursuer or a hazard is in the frame, the picture says who has seen it and how their body shows it (looking back, flinching, running, bracing a door), and a caption or a line in that panel says in plain words what it is and what it wants ("The Undertow\'s blind hunter has found them."). People who are being chased look chased. If nobody has noticed it yet, the caption says so. Jargon in a line ("hunter clearance: three seconds") does not count as telling the reader.',
       '- People act. What a person feels in a panel must be visible on their face and in their body, and the picture says it for each person in it: fear, strain, pain, relief, anger, cold, exhaustion. Nobody stands or walks about neutrally while something is at stake. Keep it true to size: terror when chased, a tight mouth when annoyed, ease when it really is a quiet moment.',
@@ -2014,12 +2015,17 @@ export function rewriteDraft(note) {
 
 // The newest chapter is already out, but nobody has voted on it yet: write and paint it again.
 // With votes in, it stays, because those readers chose between the options as they were.
-export function rewriteChapter(note) {
+export function rewriteChapter(note, force = false) {
   idle();
   const story = loadStory(STORY_ID);
   const chapter = currentOf(story);
   if (!story || story.status !== 'running' || !chapter?.script || chapter.state !== 'open') throw bad('Only the newest chapter can be rewritten, while its poll is open.');
-  if (hasVotes(chapter)) throw bad('Readers have already voted on this chapter, so it stays as it is.');
+  // Votes normally protect a chapter. The director may still rewrite it on purpose; the votes
+  // were about alternatives that will no longer exist, so they are thrown away.
+  if (hasVotes(chapter)) {
+    if (!force) throw bad('Readers have already voted on this chapter, so it stays as it is.');
+    for (const key of [chapter.n, ...[0, 1, 2].map(index => askKey(chapter.n, index))]) { clearVotes(STORY_ID, key); tallyCache.delete(key); }
+  }
   const facts = new Set(chapter.script.facts || []);
   saveStory({ ...story, facts: story.facts.filter(fact => !facts.has(fact)), marks: (story.marks || []).filter(mark => mark.n !== chapter.n) });
   saveChapter(STORY_ID, { ...chapter, state: 'generating', script: null, images: null, visions: null, artDone: false, artLate: false, attempts: 0, errors: [], closesAt: null, publishedAt: null, directorNote: text(note, 1000) });
