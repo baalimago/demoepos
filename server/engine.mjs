@@ -452,7 +452,7 @@ async function runGenesis({ owner, log }) {
   saveStory(story);
   const choices = chosenOf(story);
   const rejected = story.pitch?.rejected || [];
-  const { system, user } = builderPrompt(choices, story.foundingNote ?? story.direction, rejected);
+  const { system, user } = builderPrompt(choices, story.foundingNote ?? story.direction, rejected, { picks: Boolean(story.heroPicks) });
   startProgress('pitch', first ? ['count', 'world', 'cast'] : ['world', 'cast'], ['count']);
   phase('world');
   mark(null, 'genesis');
@@ -1379,6 +1379,7 @@ function narratorPrompt(story, chapter) {
     [
       'HOW THINGS TURN OUT. This is not a fairy tale, and it is not a morality play either. What happens follows from the state of the world (given in the user message: the hour, the weather and temperature, the place, the supplies, what unseen forces are doing, and each person\'s condition), from what the readers decided, and from the dice.',
       '- Work it out from the state. Before deciding what an action leads to, look at the conditions: how cold it is and for how long, how hungry and tired each person is, what they have with them, how far things are, what time it is, what the magic or the gods of this world are doing. The same act has different results in different conditions.',
+      '- Who the heroes are is found out as the story goes. Do not narrate their past or explain their personality; let it show in what they do, say and choose in this chapter, and let small things about them surface over time. The story is not planned around them: things happen, and they deal with them as the people their sheets say they are.',
       '- Work from the character sheets. Each hero has a sheet in the cast list: abilities from 3 to 18 (10 is an ordinary adult), trained skills, weaknesses and what they carry. What a hero attempts and how it goes follows from it: the one with strength 8 does not force the door, the expert does the skilled thing well unless hurt or the dice say otherwise, a weakness gets in the way when it applies. Let the right person do each job, and let it show when the wrong one has to. Their condition in the state (cold, injured, exhausted) lowers what the sheet allows.',
       '- Proportion. Size every effect by what would really follow in the time that has actually passed, for people who use the obvious remedies they have. An hour of cold gives numb, clumsy fingers, not frostbite; a missed meal gives a bad temper, not starvation. Serious harm needs a serious cause that is on the page. The same goes for supplies and machines: fuel, charge, air, food and ammunition run down at a rate that fits how the heroes got this far, so a battery that worked for weeks does not lose a quarter of its charge in a few minutes without a cause the reader is shown and told. Avoid exact figures (percentages, counts, minutes) unless the state gives them; once you state one, later chapters must add up with it.',
       '- Often nothing much happens. Many actions have no notable consequence at all, and that is a true outcome: say so plainly and move on. Never inflate or invent a consequence to make a choice matter.',
