@@ -588,7 +588,16 @@ async function loop() {
   if ($('login').hidden) await refresh();
   setTimeout(loop, S?.jobRunning ? 4000 : 10_000);
 }
-await refresh(true);
+// A first request that fails for any reason but "signed out" (a deploy in progress, a dropped
+// connection) is tried again; only a real 401 brings up the sign-in form (api() does that).
+for (let attempt = 0; !S && $('login').hidden && attempt < 15; attempt += 1) {
+  await refresh(true);
+  if (!S && $('login').hidden) {
+    $('desk').hidden = false;
+    $('desk').replaceChildren(h('section', { class: 'card' }, h('h2', {}, 'Connecting'), h('p', { class: 'muted' }, 'The server did not answer. It may be restarting after an update. Trying again; you are still signed in.')));
+    await new Promise(resolve => setTimeout(resolve, 2000));
+  }
+}
 if (!S) showLogin();
 loop();
 

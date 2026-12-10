@@ -94,7 +94,14 @@ function setMe(next) {
   document.querySelectorAll('.star').forEach(paintStar); // the chapter on screen is drawn once, so its star is updated in place
   if (view) render();
 }
-async function loadMe() { try { setMe(await (await fetch('/api/me', { cache: 'no-store' })).json()); } catch {} }
+// A failed answer (a deploy in progress, a dropped connection) is not "signed out": try again.
+async function loadMe(attempt = 0) {
+  try {
+    const response = await fetch('/api/me', { cache: 'no-store' });
+    if (!response.ok) throw new Error(String(response.status));
+    setMe(await response.json());
+  } catch { if (attempt < 5) setTimeout(() => loadMe(attempt + 1), 2000 * (attempt + 1)); }
+}
 let registering = false;
 function signinMode(register) {
   registering = register;
