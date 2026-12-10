@@ -69,6 +69,12 @@ try {
   assert.deepEqual(view.chapters[0].poll.questions[0].options.map(option => option.votes), [0, 2, 0]);
   const narrator = stub.calls.filter(item => item.path.endsWith('/chat/completions') && /narrator of a community-voted/.test(item.body.messages[0].content)).at(-1).body;
   assert.match(narrator.messages[0].content, /THE VOTE\. Readers do not choose a plan/);
+  // The judge chose the second of three courses, and the narrator was told to follow it.
+  assert.match(narrator.messages.at(-1).content, /THE COURSE OF THIS CHAPTER[^]*sit very still until the shape passes[^]*- Odo keeps his burned hand out of the water\./);
+  const judged = stub.calls.find(item => /judge of realism for a story/.test(item.body.messages?.[0]?.content || '')).body;
+  assert.match(judged.messages.at(-1).content, /THE POSSIBLE COURSES:\n1\. Mara drops the lantern[^]*3\. The lantern explodes/);
+  assert.equal(judged.temperature, 0.1);
+  assert.equal(state.chapters[0].plan.pick, 2);
   assert.match(narrator.messages.at(-1).content, /PAGE LAYOUT FOR THIS CHAPTER: panel 1 is portrait \(4:5\), panel 2 is landscape \(16:9\), panel 3 is landscape/);
   assert.match(narrator.messages.at(-1).content, /THE READERS DECIDED WHAT HAPPENS NEXT[^]*1\. \(The lantern\) Mara throws the lantern overboard\.[^]*3\. \(Odo\) Odo laughs at the whole thing\.[^]*FORTUNE: d20 = \d+/);
   assert.equal((await call('/api/vote', { chapter: 1, question: 0, option: 0 }, first.cookie)).status, 409); // that poll is closed

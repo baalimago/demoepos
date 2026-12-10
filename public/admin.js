@@ -345,6 +345,16 @@ function asksCard(story, chapter) {
   );
 }
 
+// What the judge of realism decided before this chapter was written.
+function judged(chapter) {
+  const plan = chapter.plan;
+  if (!plan) return null;
+  return h('details', {}, h('summary', {}, `The judge chose course ${plan.pick} of ${plan.courses.length}`),
+    h('ol', {}, plan.courses.map((course, index) => h('li', { class: index + 1 === plan.pick ? 'lead' : 'muted' }, course))),
+    plan.why && h('p', {}, h('b', {}, 'Why: '), plan.why),
+    plan.fixes.length ? h('p', {}, h('b', {}, 'Corrections: '), plan.fixes.join(' ')) : null);
+}
+
 function optionForm(index, option) {
   const label = h('input', { value: option.label, maxLength: 90, placeholder: 'Imperative, at most 8 words', oninput: mark });
   const detail = h('input', { value: option.detail, maxLength: 240, placeholder: 'One sentence on what it risks or could win', oninput: mark });
@@ -401,6 +411,7 @@ function draftCard(story, chapter) {
     h('div', { class: 'card-head' }, h('h2', {}, `Draft · chapter ${chapter.n}`), h('p', { class: 'chip warn' }, 'Not visible to readers')),
     chapter.chosen && h('p', { class: 'muted' }, `Follows “${chapter.chosen.label}” (${decided(chapter.chosen)}), d20 = ${chapter.chosen.d20}: ${chapter.chosen.outcome}.`),
     chapter.artLate && h('p', { class: 'alert' }, 'The painter failed, so this is the previous chapter\'s art. Repaint before publishing if you can.'),
+    judged(chapter),
     field('Title', title),
     panels.map(panel => panel.node),
     asks.length ? h('fieldset', {}, h('legend', {}, 'What readers will vote on: three questions, each winner happens'), asks.map(ask => h('div', { class: 'line opt' }, ask.about, ask.options))) : null,
@@ -500,6 +511,7 @@ function engineRoom(story) {
     reset,
     h('dl', { class: 'facts-list' },
       h('div', {}, h('dt', {}, 'Narrator'), h('dd', {}, S.models.text)),
+      h('div', {}, h('dt', {}, 'Judge of realism'), h('dd', {}, S.models.judge)),
       h('div', {}, h('dt', {}, 'Painter'), h('dd', {}, S.models.image)),
       h('div', {}, h('dt', {}, 'Composer'), h('dd', {}, S.models.music)),
       h('div', {}, h('dt', {}, 'Last cron tick'), h('dd', {}, S.lastTick ? `${when(S.lastTick.at)} (#${S.lastTick.count})` : 'none yet')),

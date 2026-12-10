@@ -155,7 +155,7 @@ export function costSummary(recent = 0) {
     const cost = entry.costUsd || 0;
     sum.totalUsd += cost;
     if (String(entry.at).startsWith(month)) sum.monthUsd += cost;
-    const kind = { write: 'text', check: 'text', genesis: 'text', music: 'music', sheet: 'art', paint: 'art', repaint: 'art', look: 'vision' }[entry.step] || 'other';
+    const kind = { write: 'text', check: 'text', plan: 'text', judge: 'text', genesis: 'text', music: 'music', sheet: 'art', paint: 'art', repaint: 'art', look: 'vision' }[entry.step] || 'other';
     sum.byStep[kind] = round((sum.byStep[kind] || 0) + cost);
     sum.byModel[entry.model || 'unknown'] = round((sum.byModel[entry.model || 'unknown'] || 0) + cost);
     // The per-chapter table covers the story that is running now, not archived ones.
@@ -643,6 +643,7 @@ async function runChapter({ owner, log }) {
       chapter.script = written.script;
       chapter.textModel = written.model;
       chapter.usedNote = written.note;
+      chapter.plan = written.plan;
       saveChapter(STORY_ID, chapter);
       log({ step: 'write', ok: true, cost: written.cost, model: written.model, checks: written.checks });
     } catch (error) {
@@ -1241,9 +1242,53 @@ async function critique(story, script) {
   }
 }
 
+// Before a chapter is written, its course is decided in two cheap steps, so that what happens
+// is what would plausibly happen and not what is convenient or dramatic: the narrator sketches
+// three different courses, and a judge (config.judgeModel, cold and literal) picks the most
+// realistic one and says what it still gets wrong. A failure here never blocks the chapter.
+async function planCourse(situation) {
+  let cost = 0;
+  try {
+    const drafts = await chatJson({
+      step: 'plan', maxTokens: 3000, temperature: 1, reasoning: 'low',
+      system: [
+        'You plan one chapter of a community-voted comic before it is written. From the situation below, propose 3 genuinely different courses the chapter could take.',
+        'Each course is 2 to 4 plain sentences: what happens, in order; what the people do about their problems using what they actually have and know; and what it costs or changes. Whatever the readers decided, and the dice, are fixed and happen in every course. Everything else is open: differ in how people react, what goes wrong or right, and where the chapter stops.',
+        'No dialogue, no panels, no fine writing. Reply with one JSON object only: { "courses": [ { "summary": "..." }, { "summary": "..." }, { "summary": "..." } ] }',
+      ].join('\n'),
+      user: situation,
+    });
+    cost += drafts.cost;
+    const courses = (Array.isArray(drafts.value?.courses) ? drafts.value.courses : []).map(item => text(item?.summary ?? item, 700)).filter(Boolean).slice(0, 4);
+    if (courses.length < 2) return { cost, course: null };
+    const verdict = await chatJson({
+      step: 'judge', model: config.judgeModel, maxTokens: 2000, temperature: 0.1, reasoning: 'low',
+      system: [
+        'You are the judge of realism for a story. Several possible courses for the next chapter are listed after the situation. Choose the one that would most plausibly happen.',
+        'Think like a practical adult who knows how the physical world works: how long things really take (cold, hunger, travel, healing, freezing, fire), what these people carry and know, the obvious remedies anyone would try first (gloves, pockets, shelter, sharing warmth, asking, waiting, walking round), and how people really react to fear, pain and each other.',
+        'Prefer the course in which people act sensibly with what they have and the consequences are proportionate. Mark down a course where someone forgets the obvious, where harm or rescue arrives faster or slower than it could, where a problem exists only because nobody did the simple thing, or where something happens only because the plot wants it. Realistic does not mean safe or kind: bad outcomes are welcome when they are earned.',
+        'What the readers decided and the dice are fixed, even when unlikely; do not judge those, judge everything around them.',
+        'Reply with one JSON object only: { "pick": the number of the chosen course, "why": "one sentence", "fixes": [ up to 3 short corrections the chosen course still needs to be believable, or empty ] }',
+      ].join('\n'),
+      user: `${situation}\n\nTHE POSSIBLE COURSES:\n${courses.map((course, index) => `${index + 1}. ${course}`).join('\n')}`,
+    });
+    cost += verdict.cost;
+    const pick = Number(verdict.value?.pick);
+    if (!Number.isInteger(pick) || pick < 1 || pick > courses.length) return { cost, course: null };
+    return { cost, course: courses[pick - 1], pick, courses, why: text(verdict.value?.why, 300), fixes: (Array.isArray(verdict.value?.fixes) ? verdict.value.fixes : []).map(item => text(item, 240)).filter(Boolean).slice(0, 3) };
+  } catch {
+    return { cost, course: null };
+  }
+}
+
 async function writeScript(story, chapter) {
-  const { system, user, last, note, tempo, asking, layout } = narratorPrompt(story, chapter);
-  let cost = 0, complaint = '';
+  const prompt = narratorPrompt(story, chapter);
+  const { system, last, note, tempo, asking, layout } = prompt;
+  const plan = await planCourse(prompt.user);
+  const user = plan.course
+    ? `${prompt.user}\n\nTHE COURSE OF THIS CHAPTER. A judge of realism compared several ways this chapter could go and chose this one as what would most plausibly happen. Follow it:\n${plan.course}${plan.fixes.length ? `\nThe judge's corrections, which you must also respect:\n${plan.fixes.map(fix => `- ${fix}`).join('\n')}` : ''}`
+    : prompt.user;
+  let cost = plan.cost, complaint = '';
   const checks = [];
   const known = `${story.title} ${story.cast.map(c => c.name).join(' ')}`;
   for (let round = 0; round < 3; round += 1) {
@@ -1259,7 +1304,7 @@ async function writeScript(story, chapter) {
         checks.push({ round: round + 1, problems: check.problems });
         if (check.problems.length) throw new Error(`a sceptical reader says the vote does not hold up: ${check.problems.join(' ')}${check.better ? ` A truer dilemma might be: ${check.better}` : ''} Rewrite the chapter's last panel, the dilemma and the options so that the choice survives common sense; change earlier panels too if the dilemma needs a different set-up`);
       }
-      return { script, cost, model: reply.model, note, checks };
+      return { script, cost, model: reply.model, note, checks, plan: plan.course ? { courses: plan.courses, pick: plan.pick, why: plan.why, fixes: plan.fixes } : null };
     } catch (error) {
       complaint = error.message;
     }
@@ -1552,7 +1597,7 @@ export function directorView() {
       closesAt: chapter.closesAt || null, extended: chapter.extended || 0, publishedAt: chapter.publishedAt || null,
       looks: (chapter.script?.panels || []).map((_, index) => { const vision = chapter.visions?.[index]; return vision ? { failed: Boolean(vision.failed), faces: (vision.subjects || []).filter(subject => subject.kind === 'face').map(subject => subject.name), anatomy: vision.anatomy || null, paints: vision.paints || null } : null; }),
       visionFailed: Boolean(chapter.images?.some(Boolean)) && (!chapter.visions || chapter.visions.some(vision => vision?.failed)),
-      attempts: chapter.attempts || 0, errors: chapter.errors || [], textModel: chapter.textModel || null, directorNote: chapter.directorNote || '',
+      attempts: chapter.attempts || 0, errors: chapter.errors || [], plan: chapter.plan || null, textModel: chapter.textModel || null, directorNote: chapter.directorNote || '',
     });
   }
   return {
@@ -1567,7 +1612,7 @@ export function directorView() {
       totalChapters: story.totalChapters, pollMinutes: story.pollMinutes, pollStyle: styleOf(story), review: Boolean(story.review), direction: story.direction || '',
       nextNote: story.nextNote || '', facts: story.facts, spendUsd: costSummary().totalUsd, sheet: story.sheet ? media(story.sheet) : null, createdAt: story.createdAt, audio: story.audio ? { ...story.audio, src: media(story.audio) } : null, audioError: story.audioError || null, soundNote: story.soundNote || '',
     },
-    chapters, costs: costSummary(25), jobRunning: leaseAlive(), models: { text: config.textModel, image: config.imageModel, vision: config.visionModel, music: config.musicModel }, time: iso(),
+    chapters, costs: costSummary(25), jobRunning: leaseAlive(), models: { judge: config.judgeModel, text: config.textModel, image: config.imageModel, vision: config.visionModel, music: config.musicModel }, time: iso(),
   };
 }
 

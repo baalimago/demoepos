@@ -89,6 +89,14 @@ export function startStub({ fail = () => false, anatomy = () => false } = {}) {
         res.writeHead(200, { 'content-type': 'text/event-stream' });
         return res.end(lines.join('\n\n') + '\n\n');
       }
+      if (/You plan one chapter/.test(body.messages[0].content)) {
+        const courses = { courses: [{ summary: 'Mara drops the lantern and it sinks; Odo rows for the tower.' }, { summary: 'Mara sets the lantern on the thwart and they sit very still until the shape passes.' }, { summary: 'The lantern explodes for no reason.' }] };
+        return reply(200, { id: 'gen-plan', model: body.model, choices: [{ message: { content: JSON.stringify(courses) } }], usage: { prompt_tokens: 700, completion_tokens: 120, total_tokens: 820, cost: 0.003 } });
+      }
+      if (/judge of realism for a story/.test(body.messages[0].content)) {
+        const verdict = { pick: 2, why: 'Sitting still is what frightened people in a small boat do.', fixes: ['Odo keeps his burned hand out of the water.'] };
+        return reply(200, { id: 'gen-judge', model: body.model, choices: [{ message: { content: JSON.stringify(verdict) } }], usage: { prompt_tokens: 800, completion_tokens: 40, total_tokens: 840, cost: 0.001 } });
+      }
       if (/sceptical, practical reader/.test(body.messages[0].content)) {
         const checks = calls.filter(c => /sceptical, practical reader/.test(c.body.messages?.[0]?.content || '')).length;
         const verdict = checks === 1 ? { verdict: 'redo', problems: ['Odo could simply put the lantern down, which costs nothing.'], better: 'Whether to trust the cutter.' } : { verdict: 'ok', problems: [] };

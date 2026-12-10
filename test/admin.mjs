@@ -60,20 +60,20 @@ try {
 
   // Cost telemetry: every OpenRouter call is in the ledger with the cost it reported.
   // The stub charges 0.04 per image, 0.01 per chat call and 0.002 per vision call.
-  assert.equal(state.costs.totalUsd, 0.188); // sheet, write, a failed check and a rewrite, 3 pictures, 3 looks
-  assert.equal(state.costs.monthUsd, 0.188);
+  assert.equal(state.costs.totalUsd, 0.192); // sheet, plan, judge, write, a failed check and a rewrite, 3 pictures, 3 looks
+  assert.equal(state.costs.monthUsd, 0.192);
   assert.equal(state.costs.budgetUsd, 35);
-  assert.equal(state.costs.calls, 10);
+  assert.equal(state.costs.calls, 12);
   assert.equal(state.costs.unreportedCalls, 0);
-  assert.deepEqual(state.costs.byChapter['1'], { usd: 0.148, calls: 9, text: 0.022, art: 0.12, vision: 0.006, other: 0 });
+  assert.deepEqual(state.costs.byChapter['1'], { usd: 0.152, calls: 11, text: 0.026, art: 0.12, vision: 0.006, other: 0 });
   assert.equal(state.costs.byChapter.setup.art, 0.04);
   // Each picture is checked right after it is painted; panels 2 and 3 run side by side.
   for (const [step, count] of [['write', 2], ['check', 1], ['look', 3]]) assert.equal(state.costs.recent.filter(entry => entry.step === step).length, count); // the first decision failed the sceptical reader and was rewritten
-  assert.deepEqual(state.costs.recent.slice(-3).map(entry => entry.step), ['check', 'write', 'sheet']);
+  assert.deepEqual(state.costs.recent.slice(-3).map(entry => entry.step), ['judge', 'plan', 'sheet']);
   assert.equal(state.costs.recent.find(entry => entry.step === 'write').promptTokens, 1200);
   assert.equal(state.costs.recent.find(entry => entry.step === 'write').generationId, 'gen-stub');
   assert.equal(currentOf(state).images.length, 3);
-  assert.equal((await (await fetch(`${base}/api/status`)).json()).engine.spendUsd, 0.188);
+  assert.equal((await (await fetch(`${base}/api/status`)).json()).engine.spendUsd, 0.192);
 
   // Ballot edits: an option with votes is locked, one without can change, a fourth can be added.
   const voter = await fetch(`${base}/api/vote`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ chapter: 1, option: 0 }) });

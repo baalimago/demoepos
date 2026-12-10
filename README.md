@@ -137,3 +137,7 @@ The default poll style (`POLL_STYLE`, or the desk dial "What readers vote on") i
 ## Page layouts (0.12.0)
 
 A chapter's three panels no longer always sit as one strip over two portraits. `LAYOUTS` in the engine holds five arrangements (strip on top, portrait on the left of two strips, strip at the bottom, portrait on the right, three strips) and the code steps through them, so consecutive chapters differ. The narrator is told each panel's format and the painter gets the matching aspect ratio. On a phone every layout is one column.
+
+## The judge of realism (0.13.0)
+
+Before a chapter is written, the narrator sketches three different courses it could take (ledger step `plan`) and a judge picks the one that would most plausibly happen and lists corrections (step `judge`, model `JUDGE_MODEL`, default the text model; a cheap model is enough). The narrator then writes that course. What readers voted for and the dice are fixed; the judge rules on everything around them. The desk shows the three courses, the pick and the reason on each draft. If either call fails, the chapter is written without a plan.

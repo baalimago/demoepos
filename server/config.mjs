@@ -21,6 +21,7 @@ export const config = {
   textModel: env.TEXT_MODEL || 'google/gemini-4-neon',
   textFallbacks: (env.TEXT_FALLBACKS ?? 'anthropic/claude-fable-5.2,openai/gpt-6.2-astra').split(',').map(s => s.trim()).filter(Boolean),
   // Looks at the finished picture and reports where faces and subjects are (must accept images).
+  judgeModel: env.JUDGE_MODEL || env.TEXT_MODEL || 'google/gemini-4-neon', // picks the most realistic course of a chapter; a cheap model will do
   visionModel: env.VISION_MODEL || env.TEXT_MODEL || 'google/gemini-4-neon',
   imageModel: env.IMAGE_MODEL || 'openai/gpt-image-2',
   musicModel: env.MUSIC_MODEL || 'google/lyria-3-clip-preview',
