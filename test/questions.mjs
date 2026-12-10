@@ -9,7 +9,7 @@ import { startDatabase } from './pg.mjs';
 
 const database = await startDatabase();
 
-const stub = await startStub();
+const stub = await startStub({ creature: true });
 const dataDir = mkdtempSync(join(tmpdir(), 'demoepos-q-'));
 const bcrypt = (await import('../server/vendor/bcryptjs.mjs')).default;
 Object.assign(process.env, {
@@ -97,6 +97,17 @@ try {
   assert.throws(() => validateScript({ ...sample, questions: [good[0], good[1], ask('Odo', ['Odo hums.', 'Odo sulks.'])] }, { strict: true, asking: true }), /exactly 3 alternatives/);
   assert.throws(() => validateScript({ ...sample, questions: [good[0], good[1], ask('Odo', ['Odo hums. Then he stops.', 'Odo sulks.', 'Odo keeps watch.'])] }, { strict: true, asking: true }), /one short sentence/);
   assert.throws(() => validateScript({ ...sample, questions: [good[0], good[1], ask('Odo', ['Odo prays to the Hollow Saints.', 'Odo sulks.', 'Odo keeps watch.'])] }, { strict: true, asking: true, known: 'Mara Odo' }), /relies on "Hollow", "Saints"/);
+  // A creature that comes back gets one model sheet, painted beside a person for scale, and
+  // every picture that names it is painted from that sheet with its size spelled out.
+  {
+    const images = stub.calls.filter(item => item.path.endsWith('/images')).map(item => item.body);
+    const models = images.filter(body => /Model sheet of one figure/.test(body.prompt));
+    assert.equal(models.length, 1, 'one model sheet for the eel, however many chapters name it');
+    assert.match(models[0].prompt, /the pale eel: A chalk-white eel[^]*grey silhouette of a grown person 1\.8 metres/);
+    const withEel = images.filter(body => /One panel of a comic/.test(body.prompt) && /pale eel circles/.test(body.prompt));
+    assert.ok(withEel.length >= 1);
+    for (const body of withEel) { assert.match(body.prompt, /Attached image number \d is the model sheet of the pale eel/); assert.match(body.prompt, /Scale: every creature/); assert.ok(body.input_references.length >= 2); }
+  }
   console.log('ok: questions');
 } finally {
   server.close();

@@ -44,7 +44,7 @@ export function png(seed = 1) {
 }
 
 // anatomy(n, calls): whether the n-th look (from 1) reports a three-armed Mara.
-export function startStub({ fail = () => false, anatomy = () => false } = {}) {
+export function startStub({ fail = () => false, anatomy = () => false, creature = false } = {}) {
   const calls = [];
   const server = http.createServer(async (req, res) => {
     const chunks = [];
@@ -132,8 +132,9 @@ export function startStub({ fail = () => false, anatomy = () => false } = {}) {
         panels: [
           { shot: { size: 'wide', angle: 'high', light: 'last grey daylight', mood: 'quiet, uneasy', effect: 'Fog' }, picture: 'Wide shot: Mara and Odo in a small skiff at dusk beside a drowned bell tower, the Salt Lantern glowing blue.', caption: `Chapter ${n} opens over the drowned rooftops of Verrow, and the lantern burns cold blue.`, lines: [] },
           { shot: { size: 'Medium shot', angle: 'eye', light: 'blue lantern glow from below', mood: 'startled' }, picture: 'Close on Mara holding the glowing lantern at arm\'s length, Odo behind her.', caption: '', lines: [{ speaker: 'Mara', text: 'It lit itself. I did not touch anything!' }, { speaker: 'Odo', text: 'Then put it down. Slowly.' }] },
-          { shot: { size: 'detail', angle: 'top', light: 'faint blue on black water', mood: 'dread' }, picture: 'The dark water beside the skiff, a huge shape turning below the surface.', caption: 'Out in the dark water, something turns. A Tidewarden cutter idles by the bell tower.', lines: [{ speaker: 'Mara', text: 'Too late for slowly. Tower, bilge, or the cutter?' }] },
+          { shot: { size: 'detail', angle: 'top', light: 'faint blue on black water', mood: 'dread' }, picture: `The dark water beside the skiff, a huge shape turning below the surface.${creature ? ' The pale eel circles the skiff.' : ''}`, caption: 'Out in the dark water, something turns. A Tidewarden cutter idles by the bell tower.', lines: [{ speaker: 'Mara', text: 'Too late for slowly. Tower, bilge, or the cutter?' }] },
         ],
+        ...(creature ? { extras: [{ name: 'the pale eel', look: 'A chalk-white eel as long as two men lying down and as thick as a man\'s thigh.', returns: true }] } : {}),
         tempo: /"tempo": "quiet"\)/.test(user) ? 'quiet' : 'rising',
         consequences: [`Odo's oar hand is burned in chapter ${n}; he rows badly.`],
         dilemma: last ? '' : 'Something huge is rising under the skiff. What do Mara and Odo do with the lantern?',
