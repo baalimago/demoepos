@@ -557,6 +557,9 @@ body.reading .cover { padding-top: 24px; margin-top: 28px; }
 #box .box-trap { position: absolute; left: -9999px; width: 1px; height: 1px; overflow: hidden; }
 @media (max-width: 640px) { .sheet.note { padding-left: 44px; background-image: linear-gradient(90deg, transparent 27px, #f3a3a3 27px, #f3a3a3 29px, transparent 29px); } }
 
+.step-bar button[hidden] { display: none; }
+.step-replay { opacity: .8; }
+.step-replay:hover { opacity: 1; }
 /* The support page (/support): open books and the supporter pass. One quiet link in the footer leads here. */
 .foot .support-link { color: var(--muted); font-size: 13px; text-underline-offset: 3px; align-self: center; }
 .foot .support-link:hover { color: var(--lamp); }
