@@ -439,6 +439,7 @@ function drawBallot(box, ballot) {
   box.replaceChildren(head, list, hint);
 }
 
+const askOpen = { chapter: 0, at: 0 }; // which topic of the open poll is showing
 // Three small questions about what happens next. Every winner happens in the next chapter.
 function drawAsks(box, ballot) {
   const head = el('div', 'ballot-head');
@@ -449,13 +450,32 @@ function drawAsks(box, ballot) {
   timer.textContent = timerText(ballot.closesAt);
   head.append(timer);
   const answered = ballot.questions.filter(question => question.myVote != null).length;
-  const cards = el('div', 'questions three');
-  cards.append(...questionCards(ballot.questions, false, false, (question, index, option) => castVote(ballot.chapter, index, option.label, null, null, question.id)));
+  // One row of topics; only the chosen topic shows its alternatives. A tick marks an answered one.
+  if (askOpen.chapter !== ballot.chapter) { askOpen.chapter = ballot.chapter; askOpen.at = 0; }
+  const at = Math.min(askOpen.at, ballot.questions.length - 1);
+  const tabs = el('div', 'ask-tabs');
+  tabs.setAttribute('role', 'tablist');
+  ballot.questions.forEach((question, index) => {
+    const tab = el('button', `ask-tab${index === at ? ' on' : ''}${question.myVote != null ? ' done' : ''}`, question.title);
+    tab.type = 'button';
+    tab.setAttribute('role', 'tab');
+    tab.setAttribute('aria-selected', String(index === at));
+    if (question.myVote != null) tab.append(el('span', 'tick', ' ✓'));
+    tab.onclick = () => { askOpen.at = index; render(); };
+    tabs.append(tab);
+  });
+  const cards = el('div', 'questions one');
+  cards.append(tabs, ...questionCards([ballot.questions[at]], false, false, (question, index, option) => {
+    // After a first answer, move on to the next topic that still has none.
+    const next = ballot.questions.findIndex((item, i) => i !== at && item.myVote == null);
+    if (question.myVote == null && next >= 0) askOpen.at = next;
+    castVote(ballot.chapter, index, option.label, null, null, question.id);
+  }));
   const hint = el('p', 'hint', answered
     ? `You answered ${answered} of ${ballot.questions.length}. You can change an answer until the poll closes. The winner of each question happens in the next chapter, and a d20 decides how kindly.`
     : ballot.extended
       ? 'No votes yet, so the poll stays open. The story moves as soon as someone votes and the timer runs out.'
-      : 'Answer any of the three. The winner of each question happens in the next chapter, and a d20 decides how kindly.');
+      : 'Pick a topic and choose. Answer one, two or all three. The winner of each question happens in the next chapter, and a d20 decides how kindly.');
   box.replaceChildren(head, cards, hint);
 }
 
