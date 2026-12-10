@@ -267,7 +267,14 @@ function apply(next) {
   view = next;
   clockSkew = Date.parse(next.time) - Date.now();
   const count = next.chapters.length;
-  if (count && (follow || !shown || shown > count || count > before && shown === before)) shown = count;
+  if (count && !shown && !archive) {
+    // Arriving without a chapter in the address: a new reader starts at chapter 1; a returning
+    // one continues where they stopped, or at the first chapter that came out since.
+    const note = readNote(next.story.key);
+    shown = note ? Math.min(count, note.at === note.of && count > note.of ? note.at + 1 : note.at) : 1;
+    follow = shown === count;
+  } else if (count && (follow || !shown || shown > count || count > before && shown === before)) shown = count;
+  if (count && !archive) writeNote(next.story.key, shown, count);
   render();
 }
 
@@ -308,9 +315,13 @@ function render() {
   const pager = $('pager');
   pager.hidden = chapters.length < 2;
   const dots = $('dots');
+  const furthest = archive ? chapters.length : readNote(story.key)?.read || shown;
+  $('progress').hidden = chapters.length < 2;
+  $('progress').firstChild.style.width = `${chapters.length ? (shown / chapters.length) * 100 : 0}%`;
+  $('progress').setAttribute('aria-valuemax', String(chapters.length)); $('progress').setAttribute('aria-valuenow', String(shown));
   dots.replaceChildren(...chapters.map(chapter => {
     const item = el('li');
-    const button = el('button', chapter.n === shown ? 'on' : '', String(chapter.n));
+    const button = el('button', `${chapter.n === shown ? 'on' : ''}${chapter.n > furthest ? ' unread' : ''}`.trim(), String(chapter.n));
     button.type = 'button';
     button.setAttribute('aria-label', `Chapter ${chapter.n}: ${chapter.title}`);
     if (chapter.n === shown) button.setAttribute('aria-current', 'true');
@@ -355,18 +366,37 @@ function render() {
   }
   else if (story?.status === 'ended' && newest) { box.hidden = false; box.replaceChildren(el('h2', 'end', 'The End'), el('p', 'hint', 'Thank you for steering.')); }
   else if (story?.status === 'paused' && newest) { box.hidden = false; box.replaceChildren(el('p', 'hint', 'The story is paused while the engine is looked at.')); }
-  else if (!newest && chapters.length) {
-    box.hidden = false;
-    const jump = el('button', 'jump', ballot ? 'Go to the latest chapter and vote' : 'Go to the latest chapter');
-    jump.type = 'button';
-    jump.onclick = () => go(chapters.length);
-    box.replaceChildren(jump);
-  } else { box.hidden = true; }
+  else { box.hidden = true; }
+  // The end of a chapter that is not the newest: straight on to the next one, as in any reader.
+  const onward = $('onward');
+  onward.hidden = newest || !chapters.length;
+  if (!onward.hidden && onward.dataset.n !== `${shown}/${chapters.length}/${Boolean(ballot)}`) {
+    onward.dataset.n = `${shown}/${chapters.length}/${Boolean(ballot)}`;
+    const following = chapters.find(item => item.n === shown + 1);
+    const forth = el('button', 'next-chapter');
+    forth.type = 'button';
+    forth.append(el('small', '', 'Next chapter'), el('span', '', `${following.n}. ${following.title}`));
+    forth.onclick = () => go(shown + 1);
+    onward.replaceChildren(forth);
+    if (shown + 1 < chapters.length) {
+      const jump = el('button', 'jump quiet', ballot ? `Skip to the latest (chapter ${chapters.length}) and vote` : `Skip to the latest (chapter ${chapters.length})`);
+      jump.type = 'button';
+      jump.onclick = () => go(chapters.length);
+      onward.append(jump);
+    }
+  }
 }
+
+// The reader's own place in each story, kept in this browser: the chapter they were on, how
+// many chapters existed then, and the furthest one they opened.
+const noteKey = key => `place:${key}`;
+function readNote(key) { try { const note = JSON.parse(localStorage.getItem(noteKey(key))); return note && Number.isInteger(note.at) ? note : null; } catch { return null; } }
+function writeNote(key, at, of) { try { const old = readNote(key); localStorage.setItem(noteKey(key), JSON.stringify({ at, of, read: Math.max(at, old?.read || 0) })); } catch {} }
 
 function go(n, push = true) {
   shown = n;
   follow = n === view.chapters.length;
+  if (!archive) writeNote(view.story.key, n, view.chapters.length);
   if (push && !archive && linked() !== n) history.pushState(null, '', `/chapter/${n}`);
   render();
   $('chapter').scrollIntoView({ behavior: 'smooth', block: 'start' });
@@ -435,7 +465,12 @@ function drawChapter(chapter) {
       img.loading = index === 0 ? 'eager' : 'lazy';
       img.decoding = 'async';
       if (!panel.image.w) img.addEventListener('load', () => letter(figure), { once: true });
-      frame.append(img);
+      // The picture sits in its own clipped box so it can drift and carry weather without
+      // moving the lettering, which may hang over the frame's edge.
+      const art = el('div', `art drift-${index % 3}`);
+      art.append(img);
+      if (panel.effect && !calm) { art.append(el('i', `fx fx-${panel.effect}`)); if (panel.effect === 'shake' || panel.effect === 'flash') figure.classList.add(`hit-${panel.effect}`); }
+      frame.append(art);
     } else {
       frame.classList.add('blank');
     }
@@ -1023,10 +1058,29 @@ addEventListener('popstate', () => { if (view?.chapters.length) go(Math.min(link
 $('prev').onclick = () => go(Math.max(1, shown - 1));
 $('next').onclick = () => go(Math.min(view.chapters.length, shown + 1));
 document.addEventListener('keydown', event => {
-  if (!view || event.target.closest('button, a, summary')) return;
-  if (event.key === 'ArrowLeft' && shown > 1) go(shown - 1);
-  if (event.key === 'ArrowRight' && shown < view.chapters.length) go(shown + 1);
+  if (!view) return;
+  if (event.target.closest('input, textarea, select, dialog[open]') || event.ctrlKey || event.metaKey || event.altKey) return;
+  // The keys online comic and manga readers share: arrows or A/D to turn, Home/End for the
+  // ends, F for full screen. Space and the up/down arrows scroll, as the browser does anyway.
+  const last = view.chapters.length, key = event.key.length === 1 ? event.key.toLowerCase() : event.key;
+  if ((key === 'ArrowLeft' || key === 'a') && shown > 1) go(shown - 1);
+  else if ((key === 'ArrowRight' || key === 'd') && shown < last) go(shown + 1);
+  else if (key === 'Home' && last && shown !== 1) { event.preventDefault(); go(1); }
+  else if (key === 'End' && last && shown !== last) { event.preventDefault(); go(last); }
+  else if (key === 'f') { if (document.fullscreenElement) document.exitFullscreen(); else document.documentElement.requestFullscreen?.().catch(() => {}); }
+  else if (key === '?') $('keys').open = !$('keys').open;
 });
+// A sideways swipe turns the chapter on a touch screen.
+{
+  let from = null;
+  addEventListener('touchstart', event => { from = event.touches.length === 1 && !event.target.closest('.lettering, ol, dialog, textarea, select') ? { x: event.touches[0].clientX, y: event.touches[0].clientY, t: Date.now() } : null; }, { passive: true });
+  addEventListener('touchend', event => {
+    if (!from || !view?.chapters.length || arranging) return;
+    const dx = event.changedTouches[0].clientX - from.x, dy = event.changedTouches[0].clientY - from.y;
+    if (Math.abs(dx) > 90 && Math.abs(dy) < 50 && Date.now() - from.t < 600) { if (dx < 0 && shown < view.chapters.length) go(shown + 1); else if (dx > 0 && shown > 1) go(shown - 1); }
+    from = null;
+  }, { passive: true });
+}
 
 setInterval(() => {
   const timer = $('timer');

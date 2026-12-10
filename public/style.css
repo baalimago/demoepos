@@ -349,3 +349,48 @@ a.jump { display: inline-block; color: inherit; font-weight: 800; }
 .arrange-bar button + button { background: transparent; color: var(--lamp); }
 body.arranging .frame .lettering.in { cursor: grab; outline: 2px dashed var(--accent); outline-offset: 2px; touch-action: none; user-select: none; }
 body.arranging .frame { cursor: default; }
+
+/* ---- reading like a reader app ---- */
+.progress { position: fixed; top: 0; left: 0; right: 0; height: 3px; z-index: 30; background: rgba(255,255,255,.08); }
+.progress span { display: block; height: 100%; background: var(--lamp); transition: width .3s ease; }
+.pager ol button.unread { position: relative; }
+.pager ol button.unread::after { content: ''; position: absolute; top: 3px; right: 3px; width: 7px; height: 7px; border-radius: 50%; background: var(--accent); }
+.keys { margin: -10px 0 14px; font-size: 12.5px; color: var(--muted); }
+.keys summary { cursor: pointer; letter-spacing: .1em; text-transform: uppercase; font-size: 11.5px; }
+.keys p { margin: 6px 0 0; line-height: 1.9; }
+.keys kbd { padding: 1px 6px; border: 1px solid rgba(255,255,255,.35); border-radius: 4px; font: inherit; font-size: 12px; }
+@media (hover: none) { .keys { display: none; } }
+.onward { margin: 28px 0 0; display: flex; flex-wrap: wrap; align-items: center; gap: 12px; }
+.next-chapter { flex: 1 1 320px; display: flex; flex-direction: column; align-items: flex-start; gap: 2px; padding: 16px 20px; border: 3px solid var(--ink); background: var(--lamp); color: var(--ink); font: inherit; text-align: left; cursor: pointer; box-shadow: 6px 6px 0 rgba(0,0,0,.45); }
+.next-chapter small { font-size: 11px; letter-spacing: .16em; text-transform: uppercase; font-weight: 800; }
+.next-chapter span { font-family: var(--display); font-size: clamp(22px, 4vw, 30px); text-transform: uppercase; line-height: 1; }
+.next-chapter span::after { content: ' \2192'; }
+.jump.quiet { background: transparent; color: var(--paper); border: 2px solid rgba(255,255,255,.35); padding: 12px 16px; font: inherit; cursor: pointer; }
+
+/* ---- panel effects: CSS only, off for readers who ask for less motion ---- */
+.frame .art { position: absolute; inset: 0; overflow: hidden; }
+.frame.blank .art { display: none; }
+.frame .fx { position: absolute; inset: -10%; pointer-events: none; z-index: 1; }
+@media (prefers-reduced-motion: no-preference) {
+  .frame .art img { animation: drift-a 26s ease-in-out infinite alternate; transform-origin: 50% 50%; will-change: transform; }
+  .frame .art.drift-1 img { animation-name: drift-b; animation-duration: 31s; }
+  .frame .art.drift-2 img { animation-name: drift-c; animation-duration: 28s; }
+  .fx-rain { background-image: repeating-linear-gradient(100deg, transparent 0 7px, rgba(200,220,255,.16) 7px 8px, transparent 8px 19px); background-size: 140px 140px; animation: fall-rain .45s linear infinite; }
+  .fx-snow { background-image: radial-gradient(circle, rgba(255,255,255,.85) 0 1.6px, transparent 2px), radial-gradient(circle, rgba(255,255,255,.6) 0 1.1px, transparent 1.5px), radial-gradient(circle, rgba(255,255,255,.75) 0 2.2px, transparent 2.6px); background-size: 97px 113px, 61px 71px, 157px 181px; animation: fall-snow 9s linear infinite; }
+  .fx-dust { background-image: radial-gradient(circle, rgba(255,230,180,.5) 0 1.2px, transparent 1.6px), radial-gradient(circle, rgba(255,230,180,.35) 0 .9px, transparent 1.3px); background-size: 131px 149px, 83px 67px; animation: float-dust 22s linear infinite; }
+  .fx-sparks { background-image: radial-gradient(circle, rgba(255,190,90,.95) 0 1.3px, transparent 1.8px), radial-gradient(circle, rgba(255,140,60,.8) 0 1px, transparent 1.5px); background-size: 113px 127px, 71px 89px; animation: rise-sparks 5s linear infinite; mix-blend-mode: screen; }
+  .fx-fog { background: radial-gradient(60% 40% at 30% 60%, rgba(220,230,240,.22), transparent 70%), radial-gradient(50% 35% at 75% 45%, rgba(220,230,240,.18), transparent 70%); animation: drift-fog 24s ease-in-out infinite alternate; }
+  .panel.seen.hit-shake .frame { animation: hit-shake .5s cubic-bezier(.36,.07,.19,.97) .25s 1 both; }
+  .panel.seen.hit-flash .fx-flash { background: #fff; animation: hit-flash .7s ease-out .2s 1 both; }
+}
+.fx-flash, .fx-shake { opacity: 0; }
+@keyframes drift-a { from { transform: scale(1.02) translate(-.6%, -.4%); } to { transform: scale(1.07) translate(.8%, .6%); } }
+@keyframes drift-b { from { transform: scale(1.07) translate(.7%, 0); } to { transform: scale(1.02) translate(-.5%, .5%); } }
+@keyframes drift-c { from { transform: scale(1.03) translate(0, .6%); } to { transform: scale(1.08) translate(-.8%, -.5%); } }
+@keyframes fall-rain { to { background-position: -24px 140px; } }
+@keyframes fall-snow { to { background-position: 40px 113px, -30px 142px, 20px 181px; } }
+@keyframes float-dust { to { background-position: 131px -149px, -83px -134px; } }
+@keyframes rise-sparks { to { background-position: 30px -254px, -20px -267px; } }
+@keyframes drift-fog { from { transform: translateX(-6%); } to { transform: translateX(6%); } }
+@keyframes hit-shake { 10%, 90% { transform: translate(-2px, 1px); } 20%, 80% { transform: translate(4px, -2px); } 30%, 50%, 70% { transform: translate(-7px, 3px); } 40%, 60% { transform: translate(7px, -3px); } }
+@keyframes hit-flash { 0% { opacity: 0; } 12% { opacity: .85; } 100% { opacity: 0; } }

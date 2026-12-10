@@ -1092,12 +1092,15 @@ const SHOT_ANGLES = {
   eye: 'Camera at eye level', low: 'Camera low, looking up', high: 'Camera high, looking down',
   top: 'Camera straight overhead, looking down', side: 'Camera side-on, in profile', behind: 'Camera behind the characters',
 };
+// Motion the page lays over a finished picture (CSS only; the painter never hears of it).
+export const EFFECTS = ['none', 'rain', 'snow', 'fog', 'dust', 'sparks', 'shake', 'flash'];
 export function cleanShot(raw, index = 0) {
   const pick = (value, table, fallback) => { const key = String(value || '').toLowerCase().trim().replace(/[\s_]+/g, '-').replace(/-?(shot|level|angle)$/, '').replace(/^close-?up$/, 'close').replace(/^over-the-shoulder$/, 'over-shoulder'); return table[key] ? key : fallback; };
   return {
     size: pick(raw?.size, SHOT_SIZES, ['wide', 'medium', 'close'][index] || 'medium'),
     angle: pick(raw?.angle, SHOT_ANGLES, 'eye'),
     light: text(raw?.light, 120), mood: text(raw?.mood, 60),
+    effect: EFFECTS.includes(String(raw?.effect || '').toLowerCase().trim()) ? String(raw.effect).toLowerCase().trim() : 'none',
   };
 }
 
@@ -1234,7 +1237,7 @@ function narratorPrompt(story, chapter) {
     '{',
     '  "title": "chapter title, at most 6 words",',
     '  "recap": "one or two sentences of what happened, for your own memory",',
-    '  "panels": [ exactly 3 panels: { "picture": "what the painter paints: who is in it (at most 3 characters, by name; often 1 or 2 is better), exactly what each is doing with their hands and eyes, the expression on each face and what their body shows (e.g. wide-eyed and flinching back; jaw set, shoulders hunched; slumped and grey with tiredness), and the few things around them that matter. Plain and physical, at most 60 words. No adjectives of grandeur. No text in the picture.", "shot": { "size": "wide | full | medium | close | detail | over-shoulder", "angle": "eye | low | high | top | side | behind", "light": "where the light comes from and how strong, at most 12 words", "mood": "at most 4 words, matching what happens in this panel, e.g. tense and still / weary / playful / sudden alarm" }, "caption": "narration box, at most 20 words, or empty string", "lines": [ { "speaker": "name", "text": "at most 16 words" } ] } ],',
+    '  "panels": [ exactly 3 panels: { "picture": "what the painter paints: who is in it (at most 3 characters, by name; often 1 or 2 is better), exactly what each is doing with their hands and eyes, the expression on each face and what their body shows (e.g. wide-eyed and flinching back; jaw set, shoulders hunched; slumped and grey with tiredness), and the few things around them that matter. Plain and physical, at most 60 words. No adjectives of grandeur. No text in the picture.", "shot": { "size": "wide | full | medium | close | detail | over-shoulder", "angle": "eye | low | high | top | side | behind", "light": "where the light comes from and how strong, at most 12 words", "mood": "at most 4 words, matching what happens in this panel, e.g. tense and still / weary / playful / sudden alarm", "effect": "none | rain | snow | fog | dust | sparks | shake | flash: a light moving effect the page lays over this picture. Only what is physically in this very panel: rain or snow falling where the picture is (never indoors), fog or steam drifting, dust or ash in the air, sparks from a fire or a weld, shake for one hard impact or blast, flash for lightning or an explosion. Most panels are none." }, "caption": "narration box, at most 20 words, or empty string", "lines": [ { "speaker": "name", "text": "at most 16 words" } ] } ],',
     last
       ? '  "tempo": "quiet | rising | peak",\n  "dilemma": "",\n  "options": [],'
       : asking
@@ -1618,6 +1621,7 @@ const withLayout = (chapter, id = STORY_ID) => chapter.script.panels.map((panel,
   caption: panel.caption, lines: panel.lines, image: imageOf(chapter, index, id),
   keep: chapter.images?.[index] && !chapter.visions?.[index]?.failed ? chapter.visions?.[index]?.subjects || null : null,
   placed: chapter.script.panels[index]?.placed || null,
+  effect: panel.shot?.effect && panel.shot.effect !== 'none' ? panel.shot.effect : null,
 }));
 const media = (image, id = STORY_ID) => (image ? `/media/${id}/${image.file}` : null);
 
@@ -1670,6 +1674,7 @@ export function shareView(n = null) {
 // What readers may know about the story itself: its goal and what the founding vote decided.
 const storyCard = (story, id = STORY_ID) => ({
   audio: story.audio ? { src: media(story.audio, id) } : null,
+  key: storyKey(story), // tells one story from the next in the reader's own notes
   id: story.id, title: story.title, tagline: story.tagline, status: story.status, totalChapters: story.totalChapters, pollMinutes: story.pollMinutes,
   objective: story.objective || null, stakes: story.stakes || null, premise: story.premise || null, backstory: story.coldOpen ? null : story.backstory || null,
   concept: story.concept || null,
