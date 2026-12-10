@@ -77,7 +77,7 @@ export function startStub({ fail = () => false, anatomy = () => false } = {}) {
             { name: 'Ines Varga', role: 'lead', look: 'wiry woman in her thirties, olive skin, cropped silver hair, long plum coat, one brass glove', nature: 'A thief with a conscience who wants one last job.', sheet: { kind: 'Woman', age: 34, abilities: { strength: 9, agility: 16, endurance: 11, wits: 14, charm: 12, nerve: 25 }, skills: [{ name: 'Lockpicking', level: 'Expert' }, 'Climbing'], weaknesses: ['Cannot swim'], gear: ['one brass glove'] } },
             { name: 'Pilot', role: 'companion', look: 'a clockwork heron of tarnished copper, as tall as a child, with one glass eye that glows amber', nature: 'Loyal, literal, afraid of rain.' },
           ],
-          opposition: 'The Chronometers Guild and its Warden.', backstory: 'The Guild has sold the city its hours for a century. Ines stole one back.', opening: 'Ines hangs from the Guild tower as the noon bell starts. Pilot has the wrong key.',
+          opposition: 'The Chronometers Guild and its Warden.', concept: 'A city where a guild sells the hours of the day. A thief and her clockwork heron set out to steal them back.', backstory: 'The Guild has sold the city its hours for a century. Ines stole one back.', opening: 'Ines hangs from the Guild tower as the noon bell starts. Pilot has the wrong key.',
         };
         return reply(200, { id: 'gen-bible', model: body.model, choices: [{ message: { content: JSON.stringify(bible) } }], usage: { prompt_tokens: 900, completion_tokens: 600, total_tokens: 1500, cost: 0.02 } });
       }

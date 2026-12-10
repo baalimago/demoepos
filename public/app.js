@@ -271,8 +271,9 @@ function render() {
     document.title = titled && location.pathname !== '/' ? `${story.title}, chapter ${titled.n}: ${titled.title}` : `${story.title} · Demoepos`;
     $('title').textContent = story.title;
     $('tagline').textContent = story.tagline;
-    $('backstory').hidden = !story.backstory || shown > 1;
-    $('backstory').textContent = story.backstory || '';
+    const prologue = view.pitch ? '' : story.backstory || story.concept || ''; // the pitch shows it in full below
+    $('backstory').hidden = !prologue || shown > 1;
+    $('backstory').textContent = prologue;
     $('goal').hidden = !story.objective;
     if (story.objective) $('goal').replaceChildren(el('b', '', 'The goal'), el('span', '', story.objective));
     $('crew').hidden = !story.cast?.some(member => member.sheet);
@@ -774,6 +775,13 @@ function drawPitch(box, pitch, story) {
   head.append(timer);
   const parts = [head];
   parts.push(el('p', 'hint lead', 'This is the story built from the founding vote: its title, backstory and goal are above, and this is its cast. Keep it, or ask for a different story from the same choices.'));
+  if (pitch.concept || pitch.backstory) {
+    const idea = el('div', 'idea');
+    idea.append(el('h3', '', 'The idea'), el('p', '', pitch.concept || pitch.backstory));
+    if (pitch.concept && pitch.backstory) idea.append(el('h3', '', 'Before chapter one'), el('p', '', pitch.backstory));
+    if (pitch.world?.length) { const list = el('ul'); list.append(...pitch.world.map(line => el('li', '', line))); idea.append(el('h3', '', 'The world'), list); }
+    parts.push(idea);
+  }
   if (pitch.sheet) {
     const img = el('img', 'sheet');
     img.src = pitch.sheet; img.alt = 'The cast, as the painter will draw them'; img.loading = 'lazy';

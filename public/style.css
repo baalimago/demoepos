@@ -300,3 +300,9 @@ a.jump { display: inline-block; color: inherit; font-weight: 800; }
 .cast .scores .low dd { opacity: .65; }
 .cast .sheet-line { margin: 4px 0 0; font-size: 13.5px; }
 .cast .sheet-line b { display: inline; font-size: 11px; letter-spacing: .1em; text-transform: uppercase; }
+
+.idea { margin: 0 0 18px; padding: 14px 16px; background: #fffaf0; border: 2px solid var(--ink); max-width: 75ch; }
+.idea h3 { margin: 12px 0 4px; font-size: 11px; letter-spacing: .14em; text-transform: uppercase; }
+.idea h3:first-child { margin-top: 0; }
+.idea p, .idea ul { margin: 0; font-size: 15.5px; line-height: 1.45; }
+.idea ul { padding-left: 18px; }

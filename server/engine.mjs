@@ -462,6 +462,8 @@ function pitchView(story, reader) {
     needs: rerollNeeds(pitch.n), last: rerollNeeds(pitch.n) == null, maxPitches: REROLL_NEEDS.length + 1,
     myVote: mine == null ? null : mine === 1 ? 'reroll' : 'proceed',
     sheet: story.sheet ? `/media/${STORY_ID}/${story.sheet.file}` : null,
+    // A pitch is judged on what the story is, so it shows more than the running story's page does.
+    concept: story.concept || null, world: story.world || [], backstory: story.backstory || null,
     history: (pitch.history || []).map(({ n, title, keep: k, roll: r, decision, by }) => ({ n, title, keep: k, roll: r, decision, by })),
   };
 }
@@ -1531,6 +1533,7 @@ const storyCard = (story, id = STORY_ID) => ({
   audio: story.audio ? { src: media(story.audio, id) } : null,
   id: story.id, title: story.title, tagline: story.tagline, status: story.status, totalChapters: story.totalChapters, pollMinutes: story.pollMinutes,
   objective: story.objective || null, stakes: story.stakes || null, premise: story.premise || null, backstory: story.coldOpen ? null : story.backstory || null,
+  concept: story.concept || null,
   cast: (story.cast || []).map(member => ({ name: member.name, nature: member.nature, sheet: member.sheet || null })),
   // The founding vote in full, once it has made the story: every question, option and count.
   founding: story.genesis?.result && story.status !== 'genesis' ? foundingOf(story) : null,
