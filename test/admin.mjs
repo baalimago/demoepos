@@ -272,7 +272,7 @@ try {
   assert.equal(state.story.title, 'The Brass Meridian');
   page = await story();
   assert.equal(page.pitch.n, 1);
-  assert.match(page.pitch.sheet, /^\/media\/salt-lantern\/sheet-[0-9a-f]+\.(png|jpg)$/);
+  assert.match(page.pitch.sheet, /^\/media\/salt-lantern\/sheet-[0-9a-f]+\.(png|jpg)\?v=\d+$/);
   assert.equal(page.story.objective, 'Steal back the Meridian Clock before the Guild winds the city to a stop.');
   assert.equal(page.chapters.length, 0);
   assert.match(await (await fetch(`${base}/`)).text(), /run with it or roll again\?/);

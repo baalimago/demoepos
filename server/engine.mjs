@@ -624,7 +624,7 @@ function pitchView(story, reader) {
     n: pitch.n, closesAt: pitch.closesAt, rebuilding: Boolean(pitch.rebuilding), keep, roll, total: keep + roll,
     needs: rerollNeeds(pitch.n), last: rerollNeeds(pitch.n) == null, maxPitches: REROLL_NEEDS.length + 1,
     myVote: mine == null ? null : mine === 1 ? 'reroll' : 'proceed',
-    sheet: story.sheet ? `/media/${STORY_ID}/${story.sheet.file}` : null,
+    sheet: story.sheet ? `/media/${STORY_ID}/${story.sheet.file}?v=${Date.parse(story.createdAt)}` : null,
     casting: (pitch.casting || []).map((slot, part) => {
       const counts = tally(STORY_ID, heroKey(pitch.n, part), slot.candidates.length);
       return {
@@ -794,7 +794,8 @@ async function runSetup({ owner, log }) {
       mark(null, 'sheet');
       const sheet = await paint({ prompt: sheetPrompt(story), aspectRatio: '3:2' });
       fence(owner);
-      const file = `sheet.${sheet.ext}`;
+      // A name of its own: pictures are cached by address for a year, and the story folder is reused by the next story.
+      const file = `sheet-${randomBytes(3).toString('hex')}.${sheet.ext}`;
       writeBytes(join(storyDir(STORY_ID), 'img', file), sheet.bytes);
       markCall(sheet.span, { file, verdict: 'kept', why: 'The cast sheet: sent along with every panel so the heroes look the same.' });
       story = { ...loadStory(STORY_ID), sheet: { file, mediaType: sheet.mediaType } };
@@ -2053,7 +2054,7 @@ export function directorView() {
       cast: story.cast || [], resumeTo: story.resumeTo || null,
       id: story.id, title: story.title, status: story.status, error: story.error || story.setupError || null, current: story.current,
       totalChapters: story.totalChapters, pollMinutes: story.pollMinutes, pollStyle: styleOf(story), review: Boolean(story.review), direction: story.direction || '',
-      nextNote: story.nextNote || '', facts: story.facts, spendUsd: costSummary().totalUsd, sheet: story.sheet ? media(story.sheet) : null, createdAt: story.createdAt, audio: story.audio ? { ...story.audio, src: media(story.audio) } : null, state: story.state || null, audioError: story.audioError || null, soundNote: story.soundNote || '',
+      nextNote: story.nextNote || '', facts: story.facts, spendUsd: costSummary().totalUsd, sheet: story.sheet ? `${media(story.sheet)}?v=${Date.parse(story.createdAt)}` : null, createdAt: story.createdAt, audio: story.audio ? { ...story.audio, src: media(story.audio) } : null, state: story.state || null, audioError: story.audioError || null, soundNote: story.soundNote || '',
     },
     chapters, costs: costSummary(25), jobRunning: leaseAlive(), models: Object.fromEntries(ROLES.map(role => [role.id, modelOf(role.id).id])), modelRoles: rolesView(story), time: iso(),
   };

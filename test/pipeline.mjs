@@ -102,7 +102,9 @@ try {
   assert.deepEqual(verdicts(paints[0]), ['discarded']);
   assert.deepEqual(verdicts(paints[1]), ['kept']);
   assert.match(paints[0].marks.find(mark => mark.flaws).flaws.join(' '), /3 arms/);
-  assert.deepEqual(paints[0].request.pictures, [{ what: 'the cast sheet', file: 'sheet.png' }]);
+  assert.equal(paints[0].request.pictures.length, 1);
+  assert.equal(paints[0].request.pictures[0].what, 'the cast sheet');
+  assert.match(paints[0].request.pictures[0].file, /^sheet-[0-9a-f]{6}\.png$/); // never the same address as another story's sheet: pictures are cached for a year
   assert.match(paints[1].request.prompt, /thrown away for these mistakes/);
   for (const paint of paints) assert.equal((await fetch(base + run.run.media + paint.marks.find(mark => mark.file).file)).status, 200); // both pictures can still be looked at
   const looks = of('look', 1);
