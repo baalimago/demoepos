@@ -44,10 +44,13 @@ try {
   assert.equal((await call('/api/admin/state')).status, 401); // a made-up session token
   cookie = '';
 
+  assert.equal((await call('/api/admin/login', { name: 'nobody', key: KEY })).status, 401); // the right password under another name
+  assert.equal((await call('/api/admin/login', { name: 'Tester', key: 'wrong-key-123' })).status, 401);
+  assert.equal((await call('/api/admin/login', { name: ' Tester ', key: KEY })).body.name, 'tester'); // the username is not case-sensitive
   const login = await call('/api/admin/login', { key: KEY });
   assert.equal(login.status, 200);
   assert.equal(login.body.name, 'tester');
-  assert.match(login.setCookie, /HttpOnly; SameSite=Strict; Secure/);
+  assert.match(login.setCookie, /Max-Age=2592000; HttpOnly; SameSite=Strict; Secure/); // 30 days
   cookie = login.setCookie.split(';')[0];
   assert.equal((await call('/api/admin/dials', { review: true }, { origin: 'https://evil.example' })).status, 403); // cross-site write
   assert.equal((await fetch(`${base}/api/admin/pause`, { method: 'POST', headers: { cookie, 'content-type': 'text/plain' }, body: '{}' })).status, 415);

@@ -16,11 +16,14 @@
 </header>
 
 <main id="login" class="login" hidden>
-  <form id="login-form" class="card">
-    <h1>Director's desk</h1>
-    <p>Sign in with your admin key.</p>
-    <label for="key">Admin key</label>
-    <input id="key" name="key" type="password" autocomplete="current-password" required minlength="8">
+  <form id="login-form" class="card" method="post" action="/admin" aria-labelledby="login-title" aria-describedby="login-help">
+    <h1 id="login-title">Director's desk</h1>
+    <p id="login-help">Sign in with your username and password. You stay signed in on this browser for 30 days.</p>
+    <label for="user">Username</label>
+    <input id="user" name="username" type="text" autocomplete="username" autocapitalize="none" autocorrect="off" spellcheck="false" required maxlength="40" aria-describedby="login-error">
+    <label for="key">Password</label>
+    <input id="key" name="password" type="password" autocomplete="current-password" required minlength="8" maxlength="200" aria-describedby="login-error">
+    <label class="show"><input id="show-key" type="checkbox"> Show password</label>
     <p class="error" id="login-error" role="alert"></p>
     <button class="primary" type="submit">Sign in</button>
   </form>

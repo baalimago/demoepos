@@ -56,19 +56,23 @@ async function act(path, body, done) {
 
 function showLogin() {
   $('desk').hidden = true; $('who').hidden = true; $('login').hidden = false;
-  $('key').focus();
+  ($('user').value ? $('key') : $('user')).focus();
 }
+$('show-key').addEventListener('change', event => { $('key').type = event.target.checked ? 'text' : 'password'; });
 
 $('login-form').addEventListener('submit', async event => {
   event.preventDefault();
   $('login-error').textContent = '';
   try {
-    await api('login', { key: $('key').value });
-    $('key').value = '';
-    $('login').hidden = true;
-    await refresh(true);
+    await api('login', { name: $('user').value, key: $('key').value });
+    // A page load after a successful sign-in is what tells the browser's password manager to
+    // offer to save the username and password.
+    location.replace('/admin');
   } catch (error) {
     $('login-error').textContent = error.message;
+    $('key').setAttribute('aria-invalid', 'true');
+    $('key').focus();
+    $('key').select();
   }
 });
 

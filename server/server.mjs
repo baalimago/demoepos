@@ -188,8 +188,8 @@ async function admin(req, res, pathname) {
   }
   if (action === 'login' && post) {
     const body = await readBody(req);
-    const session = await signIn(body.key, clientOf(req));
-    if (!session) return send(res, 401, { error: 'That key is not valid.' });
+    const session = await signIn(body.key ?? body.password, clientOf(req), body.name ?? body.username);
+    if (!session) return send(res, 401, { error: 'That username and password do not match.' });
     res.setHeader('set-cookie', `admin=${session.token}; Path=/; Max-Age=${session.maxAge}; HttpOnly; SameSite=Strict; Secure`);
     return send(res, 200, { name: session.name });
   }

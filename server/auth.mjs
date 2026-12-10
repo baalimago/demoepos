@@ -11,7 +11,7 @@ import { join } from 'node:path';
 import { config } from './config.mjs';
 import { readJson, writeJson } from './store.mjs';
 
-const SESSION_HOURS = 12;
+const SESSION_HOURS = 30 * 24; // a cookie keeps the director signed in on that browser
 const HASH = /^\$2[aby]\$\d\d\$[./A-Za-z0-9]{53}$/;
 
 export function loadUsers() {
@@ -38,7 +38,8 @@ const failures = new Map(); // client -> [timestamps]
 let queue = Promise.resolve();
 let waiting = 0;
 
-export async function signIn(key, client = 'unknown') {
+// `name` is the username typed on the form. Older callers send only the key; then any user's key signs in.
+export async function signIn(key, client = 'unknown', name = undefined) {
   const recent = (failures.get(client) || []).filter(at => Date.now() - at < 600_000);
   if (recent.length >= 10) throw Object.assign(new Error('Too many wrong keys. Wait ten minutes.'), { status: 429 });
   if (waiting >= 8) throw Object.assign(new Error('Sign-in is busy. Try again in a moment.'), { status: 429 });
@@ -48,13 +49,16 @@ export async function signIn(key, client = 'unknown') {
   failures.set(client, recent);
   if (failures.size > 5000) failures.clear();
   if (typeof key !== 'string' || key.length < 8 || key.length > 200) return null;
-  const users = loadUsers();
-  if (!users.length) throw Object.assign(new Error('No admin keys are configured (auth.json is missing or empty).'), { status: 503 });
+  const wanted = typeof name === 'string' && name.trim() ? name.trim().toLowerCase() : null;
+  const all = loadUsers();
+  // An unknown username still costs one comparison, so the answer takes as long either way.
+  const users = wanted ? (all.some(user => user.name.toLowerCase() === wanted) ? all.filter(user => user.name.toLowerCase() === wanted) : all.slice(0, 1).map(user => ({ ...user, name: null }))) : all;
+  if (!all.length) throw Object.assign(new Error('No admin keys are configured (auth.json is missing or empty).'), { status: 503 });
   const { default: bcrypt } = await import('./vendor/bcryptjs.mjs');
   waiting += 1;
   const run = queue.then(async () => {
     let match = null;
-    for (const user of users) if (await bcrypt.compare(key, user.hash) && !match) match = user;
+    for (const user of users) if (await bcrypt.compare(key, user.hash) && !match && user.name) match = user;
     return match;
   }).finally(() => { waiting -= 1; });
   queue = run.catch(() => {});
