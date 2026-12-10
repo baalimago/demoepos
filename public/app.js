@@ -683,9 +683,23 @@ function stepBar() {
     bar = el('div', 'step-bar'); bar.id = 'step';
     const next = el('button', 'step-next', 'Next panel'); next.type = 'button'; next.onclick = () => stepPanel(1);
     const all = el('button', 'step-all', 'Show all'); all.type = 'button'; all.onclick = () => revealAll();
-    bar.append(next, all); document.body.append(bar);
+    const again = el('button', 'step-all step-replay', 'Replay panel by panel'); again.type = 'button'; again.onclick = () => replayChapter();
+    bar.append(next, all, again); document.body.append(bar);
   }
-  bar.hidden = arranging || !$('chapter') || $('chapter').hidden || !figures().some(figure => figure.classList.contains('later'));
+  const all = figures(), waiting = all.some(figure => figure.classList.contains('later'));
+  bar.hidden = arranging || !$('chapter') || $('chapter').hidden || all.length < 2;
+  bar.querySelector('.step-next').hidden = !waiting;
+  bar.querySelector('.step-all:not(.step-replay)').hidden = !waiting;
+  bar.querySelector('.step-replay').hidden = waiting;
+}
+// Back to the first panel of this chapter, to read it one panel at a time again.
+function replayChapter() {
+  try { localStorage.setItem(readKey(), JSON.stringify(readChapters().filter(n => n !== shown))); } catch {}
+  const all = figures();
+  all.forEach((figure, index) => figure.classList.toggle('later', index > 0));
+  setNow(all[0] || null);
+  stepBar();
+  $('chapter').scrollIntoView({ block: 'start', behavior: calm ? 'auto' : 'smooth' });
 }
 function startReveal() {
   const all = figures(), whole = arranging || archive || readChapters().includes(shown);
@@ -1177,6 +1191,7 @@ document.addEventListener('keydown', event => {
   else if ((key === 'ArrowRight' || key === 'd') && shown < last) go(shown + 1);
   else if (key === 'Home' && last && shown !== 1) { event.preventDefault(); go(1); }
   else if (key === 'End' && last && shown !== last) { event.preventDefault(); go(last); }
+  else if (key === 'r' && !arranging && figures().length > 1) replayChapter();
   else if (key === 'f') { if (document.fullscreenElement) document.exitFullscreen(); else document.documentElement.requestFullscreen?.().catch(() => {}); }
   else if (key === ' ' || key === 's' || key === 'j') { event.preventDefault(); stepPanel(event.shiftKey ? -1 : 1); }
   else if (key === 'w' || key === 'k') { event.preventDefault(); stepPanel(-1); }
