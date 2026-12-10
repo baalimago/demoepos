@@ -194,6 +194,38 @@ try {
   for (const action of ['login.ok', 'login.fail', 'role.grant', 'role.revoke', 'user.disable', 'password.change', 'user.register', 'seed.apply']) assert.ok(actions.includes(action), action);
   assert.ok(!JSON.stringify((await boss.call('/api/admin/audit')).body).includes('127.0.0.1')); // addresses are never stored
 
+  // ---- the suggestion box ----
+  {
+    const from = address => ({ 'x-forwarded-for': address });
+    const anyone = browser();
+    assert.equal((await anyone.call('/api/suggestion', { text: 'hi' }, from('203.0.113.50'))).status, 400); // too short
+    assert.equal((await anyone.call('/api/suggestion', { text: 'x'.repeat(1001) }, from('203.0.113.50'))).status, 400);
+    assert.equal((await anyone.call('/api/suggestion', { text: 'Sent from another site entirely' }, { ...from('203.0.113.50'), origin: 'https://evil.example' })).status, 403);
+    assert.equal((await anyone.call('/api/suggestion', { text: '  Let us zoom into\r\n\r\n\r\n\r\n a panel   by tapping it. ', page: '/chapter/1' }, from('203.0.113.50'))).status, 200); // no account, no cookie
+    assert.equal(anyone.jar.size, 0);
+    assert.equal((await anyone.call('/api/suggestion', { text: 'Let us zoom into\n\n a panel by tapping it.' }, from('203.0.113.50'))).status, 200); // the same again is taken once
+    assert.equal((await anyone.call('/api/suggestion', { text: 'Buy followers cheap', website: 'http://spam.example' }, from('203.0.113.50'))).status, 200); // a bot filled the hidden field: nothing kept
+    assert.equal((await g.call('/api/suggestion', { text: 'A dark mode for the lettering, please.', page: '/<script>' }, from('203.0.113.51'))).status, 200); // signed in
+    let inbox = (await boss.call('/api/admin/box')).body;
+    assert.deepEqual([inbox.counts, inbox.suggestions.map(item => [item.body, item.page, item.name, item.status, item.fromSameAddress])], [{ total: 2, new: 2 }, [['A dark mode for the lettering, please.', null, 'Gina', 'new', 1], ['Let us zoom into\n\n a panel by tapping it.', '/chapter/1', null, 'new', 1]]]);
+    assert.ok(!JSON.stringify(inbox).includes('203.0.113')); // the address itself is never kept
+    assert.equal((await boss.call('/api/admin/state')).body.boxNew, 2);
+    // One network address gets five an hour (the repeat counted too); another address is not held back by it.
+    for (let i = 0; i < 3; i += 1) assert.equal((await anyone.call('/api/suggestion', { text: `Flood number ${i}, more of the same` }, from('203.0.113.50'))).status, 200);
+    const sixth = await anyone.call('/api/suggestion', { text: 'Flood number five, one too many' }, from('203.0.113.50'));
+    assert.deepEqual([sixth.status, sixth.body.error], [429, 'That is a lot of suggestions. Try again in an hour.']);
+    assert.equal((await anyone.call('/api/suggestion', { text: 'From somewhere else, this is fine' }, from('203.0.113.52'))).status, 200);
+    // The desk marks, filters and removes; a flood from one address goes in one click.
+    const first = inbox.suggestions[1].id;
+    assert.equal((await boss.call('/api/admin/box/status', { id: first, status: 'done' })).body.counts.new, 5);
+    assert.equal((await boss.call('/api/admin/box/status', { id: first, status: 'nonsense' })).status, 400);
+    assert.deepEqual((await boss.call('/api/admin/box?status=done')).body.suggestions.map(item => item.id), [first]);
+    const swept = await boss.call('/api/admin/box/remove', { id: first, sameAddress: true });
+    assert.deepEqual([swept.body.removed, swept.body.counts], [4, { total: 2, new: 2 }]);
+    assert.equal((await boss.call('/api/admin/box/remove', { id: first })).status, 404);
+    assert.equal((await anyone.call('/api/admin/box')).status, 401); // readers cannot read the box
+  }
+
   // ---- moderation ----
   {
     const eve2 = browser();

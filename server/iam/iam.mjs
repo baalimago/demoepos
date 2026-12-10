@@ -37,7 +37,7 @@ export const enabled = () => db.configured();
 // that moved. The key is IAM_PEPPER when set, else a random value made once and kept in the
 // database.
 let pepper = process.env.IAM_PEPPER || null;
-async function mark(address) {
+export async function mark(address) {
   if (!pepper) {
     const made = randomBytes(24).toString('hex');
     await db.query(`insert into iam_tasks (name, detail) values ('address_pepper', $1) on conflict (name) do nothing`, [JSON.stringify({ value: made })]);
@@ -48,7 +48,7 @@ async function mark(address) {
 
 // ---- throttles and the audit trail -------------------------------------------------------------
 // A fixed window per key. Returns the count including this hit; throws 429 past the limit.
-async function throttle(key, limit, seconds = 600, message = 'Too many attempts. Wait ten minutes.') {
+export async function throttle(key, limit, seconds = 600, message = 'Too many attempts. Wait ten minutes.') {
   const row = await db.one(
     `insert into rate_limits (key, window_start) values ($1, to_timestamp(floor(extract(epoch from now()) / $2::int) * $2::int))
      on conflict (key, window_start) do update set count = rate_limits.count + 1 returning count`, [key, seconds]);

@@ -7,6 +7,7 @@ import { randomBytes } from 'node:crypto';
 import * as engine from './engine.mjs';
 import * as iam from './iam/iam.mjs';
 import { bootstrap, seedStatus } from './iam/seed.mjs';
+import * as box from './suggestions.mjs';
 const { archiveView, engineStatus, genesisVote, heroVote, listArchive, pitchVote, publicView, shareView, suggest, vote } = engine;
 import { storyDir } from './store.mjs';
 import { activeJobs, getJob, recentJobs } from './jobs.mjs';
@@ -286,7 +287,7 @@ const DESK = {
   'soundtrack/remove': 'story.direct', 'genesis/close': 'story.direct', 'pitch/count': 'story.direct', 'pitch/proceed': 'story.direct', 'pitch/reroll': 'story.direct',
   generate: 'story.generate', 'draft/rewrite': 'story.generate', repaint: 'story.generate', 'cast/sheets': 'story.generate', soundtrack: 'story.generate', 'chapter/rewrite': 'story.generate', relayout: 'story.generate',
   restart: 'story.restart', letters: 'story.letter', effect: 'story.letter',
-  'comment/remove': 'comment.moderate', 'suggestion/approve': 'suggestion.moderate', 'suggestion/reject': 'suggestion.moderate',
+  'comment/remove': 'comment.moderate', 'box/status': 'suggestion.moderate', 'box/remove': 'suggestion.moderate', 'suggestion/approve': 'suggestion.moderate', 'suggestion/reject': 'suggestion.moderate',
   role: 'iam.manage', 'users/role': 'iam.manage', 'users/status': 'iam.manage',
   'users/signout': 'user.ban', 'users/ban': 'user.ban', 'users/unban': 'user.ban', 'users/content/remove': 'user.ban', 'users/delete': 'user.delete',
 };
@@ -329,7 +330,7 @@ async function admin(req, res, pathname) {
   if (req.method === 'GET') {
     // How this request reached us, for checking which address the limits see.
     if (action === 'whoami') return send(res, 200, { client: clientOf(req), forwardedFor: req.headers['x-forwarded-for'] || null, realIp: req.headers['x-real-ip'] || null, socket: req.socket.remoteAddress || null, headers: Object.keys(req.headers).filter(name => /forward|real-ip|client|via|cf-|fly-|true-/.test(name)) });
-    if (action === 'state') return send(res, 200, { ...mine, admins: await staffView(), ...engine.directorView(), jobs: recentJobs(8), lastTick: lastTick() });
+    if (action === 'state') return send(res, 200, { ...mine, boxNew: await box.waiting().catch(() => 0), admins: await staffView(), ...engine.directorView(), jobs: recentJobs(8), lastTick: lastTick() });
     if (action === 'users' || action === 'roles' || action === 'audit') {
       if (!iam.can(user, 'iam.view')) return send(res, 403, { error: 'Your role does not allow that.' });
       const query = new URL(req.url, 'http://localhost').searchParams;
@@ -337,6 +338,7 @@ async function admin(req, res, pathname) {
       if (action === 'audit') return send(res, 200, { entries: await iam.recentAudit(query.get('limit')) });
       return send(res, 200, { users: await iam.listUsers({ search: query.get('search') || '', role: query.get('role') || null, status: query.get('status') || null, before: query.get('before') || null, limit: query.get('limit') }), counts: await iam.userCounts() });
     }
+    if (action === 'box') return send(res, 200, await box.list({ status: new URL(req.url, 'http://localhost').searchParams.get('status') }));
     // One user, with what they wrote and how they voted.
     if (action === 'user') {
       if (!iam.can(user, 'iam.view')) return send(res, 403, { error: 'Your role does not allow that.' });
@@ -370,6 +372,8 @@ async function admin(req, res, pathname) {
       if (body.removeContent) changed.removed = await removeContentOf(user, changed.id);
       break;
     }
+    case 'box/status': await box.setStatus(body.id, body.status); return send(res, 200, { ok: true, ...(await box.list()) });
+    case 'box/remove': { const removed = await box.remove(body.id, { sameAddress: body.sameAddress === true }); return send(res, 200, { ok: true, removed, ...(await box.list()) }); }
     case 'users/unban': changed = await iam.unbanUser(user, body.user); break;
     case 'users/content/remove': {
       const target = await iam.requireRankOver(user, body.user);
@@ -447,6 +451,14 @@ export function createServer() {
       if (pathname === '/api/archive' && req.method === 'GET') return send(res, 200, { stories: listArchive() });
       const old = pathname.match(/^\/api\/archive\/(archive-[0-9]{14})$/);
       if (old && req.method === 'GET') return (found => found ? send(res, 200, found) : send(res, 404, { error: 'Unknown story' }))(archiveView(old[1]));
+      // The suggestion box: anyone may write to the makers; limited per network address.
+      if (pathname === '/api/suggestion') {
+        if (req.method !== 'POST') return send(res, 405, { error: 'POST only' }, { allow: 'POST' });
+        if (req.headers.origin && sameOrigin(req)) return send(res, 403, { error: 'Cross-site request refused' });
+        const address = clientOf(req);
+        if (!voteBudget(address)) return send(res, 429, { error: 'Too many requests. Try again in a minute.' }, { 'retry-after': '60' });
+        return send(res, 200, await box.submit(await readBody(req, 4096), { address, user: await iam.sessionOf(req) }));
+      }
       if (pathname === '/api/suggest') {
         if (req.method !== 'POST') return send(res, 405, { error: 'POST only' }, { allow: 'POST' });
         const address = clientOf(req);

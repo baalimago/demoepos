@@ -108,6 +108,8 @@ Add a user, or give one a new password, with `make user <username>`: it asks for
 | `GET /api/admin/comments` | The newest comments with their authors (needs `comment.moderate`) |
 | `POST /api/admin/users/ban`, `/users/unban` | `{ user, reason, removeContent }`; ends their sessions and refuses sign-in (needs `user.ban`) |
 | `POST /api/admin/users/signout`, `/users/content/remove` | End a user's sessions; remove their comments and suggestions (needs `user.ban`) |
+| `POST /api/suggestion` | The suggestion box: `{ text, page }`, no account needed, five an hour per network address |
+| `GET /api/admin/box`, `POST /api/admin/box/status`, `/box/remove` | Read the box; mark `new`, `read` or `done`; remove one or all from one address |
 | `POST /api/admin/users/delete` | The account and what it wrote, for good (needs `user.delete`, owner only) |
 
 Tests need a Postgres: `npm test` starts a throwaway one from the local binaries, or uses

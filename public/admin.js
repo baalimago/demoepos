@@ -119,7 +119,7 @@ function draw() {
   const current = S.chapters.find(chapter => chapter.n === story.current) || null;
   // One thing at a time: the status stays on top, and tabs choose what is below it.
   const waiting = (S.genesis?.suggestions || []).filter(item => item.state === 'pending').length;
-  const badge = { now: current?.state === 'review' ? 'draft' : waiting ? String(waiting) : '', engine: story.error ? '!' : '' };
+  const badge = { now: current?.state === 'review' ? 'draft' : waiting ? String(waiting) : '', people: S.boxNew ? String(S.boxNew) : '', engine: story.error ? '!' : '' };
   if (!TABS.some(([id]) => id === tab)) tab = 'now';
   const body = {
     now: () => [stage(story, current)],
@@ -519,14 +519,14 @@ function costs(story) {
 // ---- People: who the users are, what they wrote, and what to do about it -----------------------
 // This tab has its own data, fetched when it is opened and after each action.
 const can = permission => (S.permissions || []).includes(permission);
-const P = { users: null, counts: null, search: '', status: '', open: null, comments: null, error: '', confirm: '', loading: false };
+const P = { box: null, boxCounts: null, boxStatus: '', users: null, counts: null, search: '', status: '', open: null, comments: null, error: '', confirm: '', loading: false };
 async function loadPeople() {
   if (!can('iam.view')) return;
   P.loading = true;
   try {
     const query = new URLSearchParams({ search: P.search, status: P.status, limit: '100' });
-    const [list, feed] = await Promise.all([api(`users?${query}`), can('comment.moderate') ? api('comments') : { comments: [] }]);
-    Object.assign(P, { users: list.users, counts: list.counts, comments: feed.comments, error: '' });
+    const [list, feed, box] = await Promise.all([api(`users?${query}`), can('comment.moderate') ? api('comments') : { comments: [] }, api(`box?status=${P.boxStatus}`)]);
+    Object.assign(P, { users: list.users, counts: list.counts, comments: feed.comments, box: box.suggestions, boxCounts: box.counts, error: '' });
   } catch (error) { P.error = error.message; }
   P.loading = false;
   if (tab === 'people') draw();
@@ -556,7 +556,7 @@ const statusChip = user => (user.status === 'disabled' ? h('span', { class: 'chi
 function people() {
   if (!can('iam.view')) return [h('section', { class: 'card' }, h('h2', {}, 'People'), h('p', { class: 'muted' }, 'Your role does not include seeing users.'))];
   if (!P.users && !P.loading && !P.error) loadPeople();
-  return [P.open ? userCard(P.open) : null, usersCard(), can('comment.moderate') ? commentsCard() : null];
+  return [P.open ? userCard(P.open) : null, boxCard(), usersCard(), can('comment.moderate') ? commentsCard() : null];
 }
 
 function usersCard() {
@@ -633,6 +633,31 @@ function userCard(user) {
           moderateUser('users/delete', { user: user.id }, `${user.name}'s account is deleted.`);
         } }, confirming ? 'Click again to delete for good' : 'Delete account')),
       can('user.delete') && h('p', { class: 'muted' }, 'Deleting removes the account, its sign-ins, favourites and everything they wrote. It cannot be undone, and the email becomes free to register again. Their votes stay counted.')]);
+}
+
+// The suggestion box: what readers wrote to the makers from the corner of the reader page.
+async function boxAct(path, body, done) {
+  try { const answer = await api(path, body); Object.assign(P, { box: answer.suggestions, boxCounts: answer.counts }); if (P.boxStatus) await loadPeople(); toast(done(answer)); S.boxNew = answer.counts.new; }
+  catch (error) { if (error.message !== 'signed out') toast(error.message, true); }
+  draw();
+}
+function boxCard() {
+  const list = P.box || [], c = P.boxCounts, edit = can('suggestion.moderate');
+  const filter = h('select', { 'aria-label': 'Which suggestions', onchange: event => { P.boxStatus = event.target.value; loadPeople(); } },
+    [['', 'All'], ['new', 'New'], ['read', 'Read'], ['done', 'Done']].map(([value, label]) => h('option', { value, selected: P.boxStatus === value }, label)));
+  return h('section', { class: 'card' },
+    h('div', { class: 'card-head' }, h('h2', {}, 'Suggestion box'), filter),
+    h('p', { class: 'muted' }, c ? `${c.total} from readers, ${c.new} new. Anyone can write one from the corner of the reader page; each network address gets a few an hour.` : 'Loading…'),
+    !list.length ? (c ? h('p', { class: 'muted' }, 'Nothing here.') : null) :
+      h('ul', { class: 'calls box' }, list.map(item => h('li', { class: item.status === 'new' ? 'fresh' : '' },
+        h('p', { class: 'box-body' }, item.body),
+        h('small', {}, `${when(item.at)}${item.page ? ` · on ${item.page}` : ''} · `, item.user ? h('button', { class: 'link', type: 'button', onclick: () => openUser(item.user) }, item.name) : 'not signed in',
+          item.fromSameAddress > 1 ? ` · ${item.fromSameAddress} from this network address` : '', ' ', h('span', { class: `chip ${item.status === 'new' ? 'bad' : 'ok'}` }, item.status)),
+        edit && h('div', { class: 'box-actions' },
+          item.status !== 'read' && h('button', { class: 'link', type: 'button', onclick: () => boxAct('box/status', { id: item.id, status: 'read' }, () => 'Marked as read.') }, 'Mark read'),
+          item.status !== 'done' && h('button', { class: 'link', type: 'button', onclick: () => boxAct('box/status', { id: item.id, status: 'done' }, () => 'Marked as done.') }, 'Done'),
+          h('button', { class: 'link', type: 'button', onclick: () => boxAct('box/remove', { id: item.id }, () => 'Removed.') }, 'Remove'),
+          item.fromSameAddress > 1 && h('button', { class: 'link', type: 'button', onclick: () => boxAct('box/remove', { id: item.id, sameAddress: true }, answer => `Removed ${answer.removed} from that address.`) }, `Remove all ${item.fromSameAddress} from this address`))))));
 }
 
 function commentsCard() {
