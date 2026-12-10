@@ -69,6 +69,11 @@ try {
   assert.deepEqual(view.chapters[0].poll.questions[0].options.map(option => option.votes), [0, 2, 0]);
   const narrator = stub.calls.filter(item => item.path.endsWith('/chat/completions') && /narrator of a community-voted/.test(item.body.messages[0].content)).at(-1).body;
   assert.match(narrator.messages[0].content, /THE VOTE\. Readers do not choose a plan/);
+  // The state of the world is carried from chapter to chapter, and readers see the hour and the weather.
+  assert.match(narrator.messages.at(-1).content, /THE STATE OF THE WORLD NOW[^]*- When: dusk, day 1\n- Weather and temperature: cold drizzle, about 5 degrees[^]*- Odo: burned hand, frightened/);
+  assert.match(stub.calls.find(item => /narrator of a community-voted/.test(item.body.messages?.[0]?.content || '')).body.messages.at(-1).content, /THE STATE OF THE WORLD is not written down yet/);
+  assert.deepEqual(view.chapters[0].conditions, { when: 'dusk, day 1', weather: 'cold drizzle, about 5 degrees' });
+  assert.equal(state.story.state.people.length, 2);
   // The judge chose the second of three courses, and the narrator was told to follow it.
   assert.match(narrator.messages.at(-1).content, /THE COURSE OF THIS CHAPTER[^]*sit very still until the shape passes[^]*- Odo keeps his burned hand out of the water\./);
   const judged = stub.calls.find(item => /judge of realism for a story/.test(item.body.messages?.[0]?.content || '')).body;

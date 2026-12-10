@@ -260,6 +260,7 @@ function drawChapter(chapter) {
     strip.append(figure);
   });
   parts.push(strip);
+  if (chapter.conditions?.when || chapter.conditions?.weather) parts.push(el('p', 'conditions', [chapter.conditions.when, chapter.conditions.weather].filter(Boolean).join(' · ')));
   if (chapter.consequences?.length) {
     const marks = el('section', 'marks');
     marks.append(el('h3', '', 'What this changed, for good'));

@@ -730,6 +730,7 @@ function publish(story, chapter) {
     ...(last ? { ...story, status: 'ended', resumeTo: undefined } : withStatus(story, 'running')),
     nextNote: chapter.usedNote && chapter.usedNote === story.nextNote ? '' : story.nextNote,
     facts: [...story.facts, ...(chapter.script.facts || [])].slice(-40),
+    state: chapter.script.state || story.state || null,
     marks: [...(story.marks || []), ...(chapter.script.consequences || []).map(text => ({ n: chapter.n, text }))].slice(-30),
   });
 }
@@ -1016,6 +1017,27 @@ function layoutFor(earlier) {
   return earlier.length ? names[(names.indexOf(layoutOf(earlier.at(-1).script)) + 1) % names.length] : names[0];
 }
 
+// The state of the world: the conditions that consequences are worked out from. The narrator
+// hands back an updated sheet with every chapter and gets the latest one with the next.
+export function cleanState(raw) {
+  if (!raw || typeof raw !== 'object') return null;
+  const state = {
+    when: text(raw.when, 80), weather: text(raw.weather, 140), place: text(raw.place, 200), supplies: text(raw.supplies, 240), forces: text(raw.forces, 240),
+    people: (Array.isArray(raw.people) ? raw.people : []).map(person => ({ name: text(person?.name, 40), condition: text(person?.condition, 200) })).filter(person => person.name && person.condition).slice(0, 8),
+  };
+  return state.when || state.weather || state.place || state.people.length ? state : null;
+}
+function stateBrief(story) {
+  const state = story.state;
+  if (!state) return 'THE STATE OF THE WORLD is not written down yet. Settle it from the world and the opening (hour, weather and temperature, place, supplies, unseen forces, each hero\'s condition), write the chapter to fit it, and return it in "state".';
+  return [
+    'THE STATE OF THE WORLD NOW (facts; work out what happens from these, and return the updated sheet in "state"):',
+    state.when && `- When: ${state.when}`, state.weather && `- Weather and temperature: ${state.weather}`, state.place && `- Place: ${state.place}`,
+    state.supplies && `- Supplies: ${state.supplies}`, state.forces && `- Unseen forces: ${state.forces}`,
+    ...state.people.map(person => `- ${person.name}: ${person.condition}`),
+  ].filter(Boolean).join('\n');
+}
+
 // How readers steer. 'questions': three small questions about what happens next, each with three
 // one-sentence alternatives; every winner happens. 'decision': one dilemma with a few plans.
 const styleOf = story => (story.pollStyle === 'decision' || story.pollStyle === 'questions' ? story.pollStyle : config.pollStyle);
@@ -1049,13 +1071,14 @@ function narratorPrompt(story, chapter) {
     'Write tight, concrete comic writing in plain words: short captions, dialogue that sounds spoken. One chapter is one scene in one place, in which one thing happens and one problem comes to a head. Do not cram: introduce at most one new name (person, place, creature or thing) per chapter and say in plain words what it is the moment it appears. A reader who knows only this chapter must be able to follow it. Keep it suitable for a general audience (adventure peril is fine, nothing graphic).',
     'Stay consistent with the world, the cast and the facts so far. Never contradict an established fact. Honour the voted action and the dice outcome exactly: do not soften a failure or undo a success.',
     [
-      'CONSEQUENCES. This is not a fairy tale. What the readers choose changes the story for good, and things do not conveniently work out.',
-      '- Cause and effect: everything that happens in this chapter follows from the voted action, the dice, or something already established. The chapter opens by showing the voted action being carried out and what it did.',
-      '- No lucky breaks. Nothing helpful may turn up by chance: no rope, door, ally, shortcut or rescue that happens to be exactly where it is needed. Help exists only if an earlier chapter put it there, or if the heroes pay for it now. Chance may only make things harder. In particular, a wrong turn never delivers the heroes to where they wanted to go.',
-      '- The price named in the voted option is real. On a failure or a disaster it is paid in full and something more is lost. On a success at a cost it is paid in part. Only a clean success or a triumph escapes it.',
-      '- Consequences are proportionate. Size each one by what would really follow in the real world, in the time that has actually passed, for people who use the obvious remedies they have. An hour of cold gives numb, clumsy fingers, not frostbite; a missed meal gives a bad temper, not starvation. Most consequences are small (tired, wet, late, short of something, on bad terms). Serious harm needs a serious cause that is shown on the page. Never inflate a consequence to make a chapter matter.',
-      '- Costs last. People get hurt and stay hurt for chapters; things break and stay broken; supplies run out; trust cracks; time is lost; enemies learn things. A hero can be crippled, captured, leave, or die if that is where the choices and the dice lead, and a dead hero stays dead. A lasting consequence limits what the heroes can do afterwards, and later chapters must show that.',
-      '- The story may be derailed. If the choices put the objective out of reach, or change what the heroes want, follow that honestly. Never steer events back toward the plan.',
+      'HOW THINGS TURN OUT. This is not a fairy tale, and it is not a morality play either. What happens follows from the state of the world (given in the user message: the hour, the weather and temperature, the place, the supplies, what unseen forces are doing, and each person\'s condition), from what the readers decided, and from the dice.',
+      '- Work it out from the state. Before deciding what an action leads to, look at the conditions: how cold it is and for how long, how hungry and tired each person is, what they have with them, how far things are, what time it is, what the magic or the gods of this world are doing. The same act has different results in different conditions.',
+      '- Proportion. Size every effect by what would really follow in the time that has actually passed, for people who use the obvious remedies they have. An hour of cold gives numb, clumsy fingers, not frostbite; a missed meal gives a bad temper, not starvation. Serious harm needs a serious cause that is on the page.',
+      '- Often nothing much happens. Many actions have no notable consequence at all, and that is a true outcome: say so plainly and move on. Never inflate or invent a consequence to make a choice matter.',
+      '- Some effects are diffuse. A choice may only shift a mood, cost a little time, use up a little of something, or make a later thing slightly more or less likely. Show that lightly; do not turn it into an event.',
+      '- Some things happen with no one causing them. Weather turns, night falls, a tide comes in, people elsewhere go about their own business, the unseen forces of this world move for their own reasons. These come from the state and the world\'s rules, not from the heroes\' deeds, and they may help or hinder without being a reward or a punishment.',
+      '- No convenience. Whatever turns up must be something this world would plausibly put there at this hour, whether it helps or hurts. Nothing appears just because the heroes need it or the plot does, and a wrong turn does not happen to lead where they wanted to go.',
+      '- What does change, lasts. Injuries heal at the speed injuries heal; broken things stay broken; used supplies are gone; people remember. A hero can be hurt badly, leave, or die if that is honestly where the conditions, the choices and the dice lead. If events put the objective out of reach, follow that; never steer back toward the plan.',
     ].join('\n'),
     'Reply with one JSON object only, no markdown, in this shape:',
     '{',
@@ -1067,7 +1090,8 @@ function narratorPrompt(story, chapter) {
       : asking
         ? '  "tempo": "quiet | rising | peak",\n  "questions": [ exactly 3 questions about what happens next: { "about": "2 to 4 words naming who or what this one is about, e.g. Tomas\'s hands / The river / Maren", "options": [ exactly 3 alternatives, each ONE short plain sentence of at most 14 words saying what happens, e.g. Tomas warms his hands in his armpits. ] } ],'
   : '  "tempo": "quiet | rising | peak",\n  "dilemma": "the one question the heroes must answer right now, as a plain question of at most 22 words that names what is at stake, e.g. The bridge guard wants a name. Who does Maren say she is?",\n  "options": [ 2 or 3 different answers to the dilemma: { "label": "what they do, imperative, plain words, at most 8 words", "detail": "one sentence: what it could win, but what it puts at risk" } ],',
-    '  "consequences": [ up to 3 lasting changes this chapter caused, each one plain sentence naming who or what and how it limits them from now on, e.g. \\"Tomas\'s left hand is crushed; he cannot pick locks with it.\\" Only what really follows; an empty list is fine when nothing lasting happened. ],',
+    '  "consequences": [ up to 3 lasting changes this chapter caused, each one plain sentence naming who or what and how it limits them from now on, e.g. \\"Tomas\'s left hand is crushed; he cannot pick locks with it.\\" Only what really follows; an empty list is right when nothing lasting happened, and that is common. ],',
+    '  "state": { "when": "time of day and day of the journey, moved on by however long this chapter really took, e.g. late afternoon, day 2", "weather": "weather and temperature in plain terms", "place": "where they are now, with the shelter and ways out that matter", "supplies": "food, water, fuel, tools and money that matter, and how much is left", "forces": "what the unseen things of this world (magic, spirits, the enemy elsewhere, the season) are doing right now; none if nothing", "people": [ { "name": "each hero by name", "condition": "one line: hunger, tiredness, warmth, injuries, mood" } ] },',
     '  "facts": [ up to 3 short new facts about the world that later chapters must respect ]',
     '}',
     'Each panel has its own picture, and a caption, lines, or both; at most 2 lines per panel, because the lines become speech bubbles inside the picture and must leave it visible. Whoever speaks in a panel must be in its picture, face visible.',
@@ -1099,6 +1123,7 @@ function narratorPrompt(story, chapter) {
     `CAST:\n${castLines(story)}`,
     story.rules?.length ? `RULES OF THIS WORLD (never break them):\n${story.rules.map(line => `- ${line}`).join('\n')}` : '',
     story.objective ? `THE HEROES' OBJECTIVE: ${story.objective}${story.stakes ? `\nIF THEY FAIL: ${story.stakes}` : ''}${story.opposition ? `\nIN THEIR WAY: ${story.opposition}` : ''}\nA reader should always know what they are after, but not every chapter has to advance it: some chapters are about the people, and some set the heroes back for good.` : '',
+    stateBrief(story),
     story.marks?.length ? `LASTING CONSEQUENCES OF EARLIER CHOICES (all still true; they limit the heroes now, and this chapter must respect and show them where they apply):\n${story.marks.map(mark => `- (chapter ${mark.n}) ${mark.text}`).join('\n')}` : '',
     story.facts.length ? `FACTS SO FAR:\n${story.facts.map(fact => `- ${fact}`).join('\n')}` : '',
     recaps.length ? `STORY SO FAR:\n${recaps.join('\n')}` : '',
@@ -1128,6 +1153,7 @@ export function validateScript(raw, { last = false, strict = false, known = '', 
   const problems = [];
   const script = {
     title: text(raw?.title, 80), recap: text(raw?.recap, 500), dilemma: last ? '' : text(raw?.dilemma, 220),
+    state: cleanState(raw?.state),
     panels: [], options: [], facts: [], layout: layoutOf({ layout: layout || raw?.layout }),
     tempo: ['quiet', 'rising', 'peak'].includes(String(raw?.tempo).toLowerCase().trim()) ? String(raw.tempo).toLowerCase().trim() : (tempo === 'free' ? 'rising' : tempo),
     consequences: (Array.isArray(raw?.consequences) ? raw.consequences : []).map(item => text(item, 220)).filter(Boolean).slice(0, 3),
@@ -1266,7 +1292,7 @@ async function planCourse(situation) {
       step: 'judge', model: config.judgeModel, maxTokens: 2000, temperature: 0.1, reasoning: 'low',
       system: [
         'You are the judge of realism for a story. Several possible courses for the next chapter are listed after the situation. Choose the one that would most plausibly happen.',
-        'Think like a practical adult who knows how the physical world works: how long things really take (cold, hunger, travel, healing, freezing, fire), what these people carry and know, the obvious remedies anyone would try first (gloves, pockets, shelter, sharing warmth, asking, waiting, walking round), and how people really react to fear, pain and each other.',
+        'Work from the state of the world given in the situation (hour, weather and temperature, place, supplies, unseen forces, each person\'s condition): the right course is the one those conditions would actually produce. A course in which little happens, or in which something happens that nobody caused, can be the most realistic one. Think like a practical adult who knows how the physical world works: how long things really take (cold, hunger, travel, healing, freezing, fire), what these people carry and know, the obvious remedies anyone would try first (gloves, pockets, shelter, sharing warmth, asking, waiting, walking round), and how people really react to fear, pain and each other.',
         'Prefer the course in which people act sensibly with what they have and the consequences are proportionate. Mark down a course where someone forgets the obvious, where harm or rescue arrives faster or slower than it could, where a problem exists only because nobody did the simple thing, or where something happens only because the plot wants it. Realistic does not mean safe or kind: bad outcomes are welcome when they are earned.',
         'What the readers decided and the dice are fixed, even when unlikely; do not judge those, judge everything around them.',
         'Reply with one JSON object only: { "pick": the number of the chosen course, "why": "one sentence", "fixes": [ up to 3 short corrections the chosen course still needs to be believable, or empty ] }',
@@ -1484,6 +1510,7 @@ export function publicView(reader, id = STORY_ID) {
       n, title: chapter.script.title, layout: layoutOf(chapter.script), panels: withLayout(chapter, id), artLate: Boolean(chapter.artLate),
       publishedAt: chapter.publishedAt,
       consequences: chapter.script.consequences || [],
+      conditions: chapter.script.state ? { when: chapter.script.state.when, weather: chapter.script.state.weather } : null,
       chosen: chapter.chosen ? { picks: chapter.chosen.picks?.map(pick => ({ about: pick.about, label: pick.label })) || null, label: chapter.chosen.label, by: chapter.chosen.by || 'readers', votes: chapter.chosen.votes, total: chapter.chosen.total, d20: chapter.chosen.d20, outcome: chapter.chosen.outcome } : null,
       // How this chapter's own poll went, once it is closed: every option with its count.
       poll: chapter.result && asksOf(chapter) ? {
@@ -1611,7 +1638,7 @@ export function directorView() {
       cast: story.cast || [], resumeTo: story.resumeTo || null,
       id: story.id, title: story.title, status: story.status, error: story.error || story.setupError || null, current: story.current,
       totalChapters: story.totalChapters, pollMinutes: story.pollMinutes, pollStyle: styleOf(story), review: Boolean(story.review), direction: story.direction || '',
-      nextNote: story.nextNote || '', facts: story.facts, spendUsd: costSummary().totalUsd, sheet: story.sheet ? media(story.sheet) : null, createdAt: story.createdAt, audio: story.audio ? { ...story.audio, src: media(story.audio) } : null, audioError: story.audioError || null, soundNote: story.soundNote || '',
+      nextNote: story.nextNote || '', facts: story.facts, spendUsd: costSummary().totalUsd, sheet: story.sheet ? media(story.sheet) : null, createdAt: story.createdAt, audio: story.audio ? { ...story.audio, src: media(story.audio) } : null, state: story.state || null, audioError: story.audioError || null, soundNote: story.soundNote || '',
     },
     chapters, costs: costSummary(25), jobRunning: leaseAlive(), models: { judge: config.judgeModel, text: config.textModel, image: config.imageModel, vision: config.visionModel, music: config.musicModel }, time: iso(),
   };
@@ -1689,7 +1716,7 @@ export function saveDraft(script) {
   idle();
   const { story, chapter } = draftOf();
   const panels = Array.isArray(script?.panels) ? script.panels.map((panel, index) => ({ ...panel, shot: panel?.shot || chapter.script.panels[index]?.shot })) : script?.panels;
-  const clean = validateScript({ ...script, panels, dilemma: script?.dilemma ?? chapter.script.dilemma, questions: script?.questions ?? chapter.script.questions, layout: chapter.script.layout, tempo: script?.tempo ?? chapter.script.tempo, consequences: script?.consequences ?? chapter.script.consequences, recap: script?.recap || chapter.script.recap, facts: script?.facts ?? chapter.script.facts }, { last: isLast(story, chapter.n) });
+  const clean = validateScript({ ...script, panels, dilemma: script?.dilemma ?? chapter.script.dilemma, questions: script?.questions ?? chapter.script.questions, state: script?.state ?? chapter.script.state, layout: chapter.script.layout, tempo: script?.tempo ?? chapter.script.tempo, consequences: script?.consequences ?? chapter.script.consequences, recap: script?.recap || chapter.script.recap, facts: script?.facts ?? chapter.script.facts }, { last: isLast(story, chapter.n) });
   saveChapter(STORY_ID, { ...chapter, script: clean, editedAt: iso() });
 }
 

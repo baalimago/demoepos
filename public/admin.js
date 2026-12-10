@@ -209,6 +209,7 @@ function bible(story) {
     h('h2', {}, 'The story'),
     story.backstory && h('p', {}, h('b', {}, 'Backstory: '), story.backstory),
     artStyle(story),
+    story.state && h('details', {}, h('summary', {}, 'State of the world'), h('ul', { class: 'looks' }, [['When', story.state.when], ['Weather', story.state.weather], ['Place', story.state.place], ['Supplies', story.state.supplies], ['Unseen forces', story.state.forces], ...story.state.people.map(person => [person.name, person.condition])].filter(row => row[1]).map(row => h('li', {}, h('b', {}, `${row[0]}: `), row[1])))),
     story.objective && h('p', {}, h('b', {}, 'Objective: '), story.objective),
     story.stakes && h('p', {}, h('b', {}, 'If they fail: '), story.stakes),
     story.opposition && h('p', {}, h('b', {}, 'In their way: '), story.opposition),

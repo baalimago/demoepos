@@ -141,3 +141,7 @@ A chapter's three panels no longer always sit as one strip over two portraits. `
 ## The judge of realism (0.13.0)
 
 Before a chapter is written, the narrator sketches three different courses it could take (ledger step `plan`) and a judge picks the one that would most plausibly happen and lists corrections (step `judge`, model `JUDGE_MODEL`, default the text model; a cheap model is enough). The narrator then writes that course. What readers voted for and the dice are fixed; the judge rules on everything around them. The desk shows the three courses, the pick and the reason on each draft. If either call fails, the chapter is written without a plan.
+
+## State of the world (0.14.0)
+
+Each story keeps a state sheet (`story.state`): the hour and day, weather and temperature, the place, supplies, what unseen forces are doing, and each hero's condition. The planner, the judge and the narrator all read it, and consequences are worked out from it; every chapter returns the updated sheet. The rules now say that often nothing much happens, that some effects are diffuse, and that some things happen with no one causing them. Readers see the hour and the weather under each chapter; the desk shows the whole sheet.

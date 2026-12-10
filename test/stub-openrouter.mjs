@@ -122,6 +122,7 @@ export function startStub({ fail = () => false, anatomy = () => false } = {}) {
           { label: 'Hail the Tidewarden cutter', detail: 'They will take the lantern, and maybe the skiff.' },
         ],
         facts: [`Fact from chapter ${n}.`],
+        state: { when: `dusk, day ${n}`, weather: 'cold drizzle, about 5 degrees', place: 'a skiff by the drowned bell tower', supplies: 'half a loaf, no dry matches', forces: 'the lantern is awake', people: [{ name: 'Mara', condition: 'wet, hungry, steady' }, { name: 'Odo', condition: 'burned hand, frightened' }] },
       };
       // The three-question style: the narrator is asked for "questions" instead of a dilemma.
       if (/"questions": \[ exactly 3 questions/.test(body.messages[0].content) && !last) {
