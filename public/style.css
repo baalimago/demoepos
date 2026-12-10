@@ -249,3 +249,37 @@ a.jump { display: inline-block; color: inherit; font-weight: 800; }
 .questions.one .question h3 small { display: none; }
 
 .conditions { margin: 14px 0 0; font-size: 12.5px; letter-spacing: .1em; text-transform: uppercase; color: #9fb3c8; }
+
+.sound.account { margin-left: 8px; max-width: 14ch; overflow: hidden; text-overflow: ellipsis; }
+.sheet { width: min(480px, 94vw); max-height: 88vh; padding: 26px 26px 22px; border: 3px solid var(--ink); background: var(--paper); color: var(--ink); box-shadow: 10px 10px 0 var(--accent); }
+.sheet::backdrop { background: rgba(5, 10, 18, .72); }
+.sheet h2 { margin: 0 0 8px; font-family: var(--display); font-size: 30px; text-transform: uppercase; }
+.sheet h3 { margin: 20px 0 8px; font-size: 12px; letter-spacing: .16em; text-transform: uppercase; }
+.sheet-close { position: absolute; top: 8px; right: 10px; } .sheet-close button { border: 0; background: none; font-size: 28px; line-height: 1; cursor: pointer; color: var(--ink); }
+.sheet-lead, .sheet-note { margin: 0 0 14px; font-size: 14.5px; line-height: 1.45; color: #33404d; }
+.providers { display: grid; gap: 8px; margin-bottom: 16px; }
+.provider { display: block; padding: 11px 14px; border: 2px solid var(--ink); background: #fff; color: var(--ink); font-weight: 800; text-align: center; text-decoration: none; }
+.sheet-tabs { display: flex; gap: 6px; margin-bottom: 12px; } .sheet-tabs button { flex: 1; padding: 8px; border: 2px solid var(--ink); background: #fff; color: var(--ink); font: inherit; font-weight: 700; font-size: 13.5px; cursor: pointer; }
+.sheet-tabs button[aria-selected="true"] { background: var(--ink); color: var(--lamp); }
+.sheet-form label { display: block; margin: 0 0 10px; font-size: 13.5px; font-weight: 700; } .sheet-form input { display: block; width: 100%; margin-top: 4px; padding: 9px 10px; border: 2px solid var(--ink); background: #fff; color: var(--ink); font: inherit; }
+.sheet-error { min-height: 1.2em; margin: 0 0 8px; color: #b3261e; font-size: 14px; font-weight: 700; }
+.sheet-go { width: 100%; padding: 11px; border: 2px solid var(--ink); background: var(--ink); color: var(--lamp); font: inherit; font-weight: 800; cursor: pointer; } .sheet-go.quiet { margin-top: 18px; background: #fff; color: var(--ink); }
+.my-votes, .my-favs { margin: 0; padding: 0; list-style: none; display: grid; gap: 6px; font-size: 14.5px; }
+.my-votes li { display: grid; grid-template-columns: auto 1fr auto; gap: 2px 10px; padding: 8px 10px; background: #fff; border: 1.5px solid var(--ink); border-left-width: 6px; }
+.my-votes li.won { border-left-color: #1c8a4a; } .my-votes li.lost { border-left-color: #9aa5b1; }
+.my-votes .about { font-size: 11px; letter-spacing: .12em; text-transform: uppercase; color: #5b6875; align-self: center; } .my-votes .label { grid-column: 1 / -1; font-weight: 700; } .my-votes .how { grid-row: 1; grid-column: 3; font-size: 12.5px; color: #5b6875; }
+.sheet a { color: #1f5fd1; }
+.star { margin-left: 10px; padding: 0 4px; border: 0; background: none; color: var(--lamp); font-size: .7em; line-height: 1; cursor: pointer; vertical-align: middle; opacity: .75; } .star.on, .star:hover { opacity: 1; }
+.talk { margin-top: 22px; padding-top: 16px; border-top: 2px solid currentColor; }
+.result + .talk, .chapter .talk { border-top-color: rgba(255,255,255,.2); }
+.talk h3 { margin: 0 0 10px; font-size: 12px; letter-spacing: .16em; text-transform: uppercase; }
+.talk-list { margin: 0 0 12px; padding: 0; list-style: none; display: grid; gap: 10px; }
+.talk-who { margin: 0; font-size: 13.5px; } .talk-who span { opacity: .75; } .talk-text { margin: 2px 0 0; line-height: 1.45; }
+.talk-none, .talk-note { margin: 0 0 10px; font-size: 14px; opacity: .8; }
+.talk-remove { margin-left: 8px; border: 0; background: none; color: inherit; font: inherit; font-size: 12.5px; text-decoration: underline; cursor: pointer; opacity: .7; }
+.talk-form { display: grid; grid-template-columns: 1fr auto; gap: 8px; } .talk-form select, .talk-form textarea { grid-column: 1 / -1; width: 100%; padding: 8px 10px; border: 2px solid var(--ink); background: #fff; color: var(--ink); font: inherit; }
+.talk-form button, .talk-signin { justify-self: start; padding: 8px 16px; border: 2px solid var(--ink); background: var(--ink); color: var(--lamp); font: inherit; font-weight: 800; cursor: pointer; }
+.talk-form .talk-note { grid-column: 1; align-self: center; margin: 0; color: #b3261e; }
+.sound { flex: none; }
+#sound[hidden] + .account { margin-left: auto; }
+@media (max-width: 480px) { .masthead .strap { display: none; } }

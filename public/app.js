@@ -78,6 +78,160 @@ $('sound').addEventListener('click', () => {
 for (const type of ['pointerdown', 'keydown']) addEventListener(type, () => { if (sound.on && !sound.playing.length) startSound(); }, { passive: true });
 document.addEventListener('visibilitychange', () => { if (sound.ctx) (document.hidden ? sound.ctx.suspend() : sound.on && sound.ctx.resume()); });
 
+// ---- the reader's account --------------------------------------------------------------------
+// Optional. Signed in, a reader has one voting identity everywhere, can star chapters, see how
+// their votes went and comment on an open poll.
+let me = { user: null, providers: {}, votes: [], story: null };
+const post = async (path, body) => {
+  const response = await fetch(path, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
+  const json = await response.json().catch(() => ({}));
+  if (!response.ok) throw new Error(json.error || 'That did not work.');
+  return json;
+};
+function setMe(next) {
+  me = next;
+  $('account').textContent = me.user ? me.user.name : 'Sign in';
+  document.querySelectorAll('.star').forEach(paintStar); // the chapter on screen is drawn once, so its star is updated in place
+  if (view) render();
+}
+async function loadMe() { try { setMe(await (await fetch('/api/me', { cache: 'no-store' })).json()); } catch {} }
+let registering = false;
+function signinMode(register) {
+  registering = register;
+  $('mode-login').setAttribute('aria-selected', String(!register));
+  $('mode-register').setAttribute('aria-selected', String(register));
+  $('name-row').hidden = !register;
+  $('acc-name').required = register;
+  $('acc-password').autocomplete = register ? 'new-password' : 'current-password';
+  $('signin-go').textContent = register ? 'Create my account' : 'Sign in';
+  $('signin-error').textContent = '';
+}
+function openSignin(why) {
+  const box = $('signin-providers');
+  const links = Object.entries(me.providers || {}).filter(([, ready]) => ready).map(([name]) => {
+    const link = el('a', `provider ${name}`, `Continue with ${{ google: 'Google', github: 'GitHub' }[name]}`);
+    link.href = `/auth/${name}`;
+    return link;
+  });
+  box.replaceChildren(...(links.length ? links : [el('p', 'sheet-note', 'Sign-in with Google and GitHub is coming. For now, register with an email.')]));
+  signinMode(false);
+  if (why) $('signin-error').textContent = why;
+  $('signin').showModal();
+}
+function openMine() {
+  const body = $('mine-body');
+  const parts = [el('p', 'sheet-lead', `Signed in as ${me.user.name}${me.user.email ? ` (${me.user.email})` : ''}.`)];
+  parts.push(el('h3', '', 'Your votes in this story'));
+  if (me.votes.length) {
+    const list = el('ol', 'my-votes');
+    for (const vote of me.votes) {
+      const row = el('li', vote.won === true ? 'won' : vote.won === false ? 'lost' : '');
+      const link = el('a', '', `Chapter ${vote.chapter}`);
+      link.href = `/chapter/${vote.chapter}`;
+      row.append(link, el('span', 'about', vote.about), el('span', 'label', vote.label), el('em', 'how', vote.open ? 'poll open' : vote.won ? 'it happened' : 'outvoted'));
+      list.append(row);
+    }
+    const settled = me.votes.filter(vote => vote.won != null);
+    parts.push(list);
+    if (settled.length) parts.push(el('p', 'sheet-note', `The story went your way ${settled.filter(vote => vote.won).length} of ${settled.length} times.`));
+  } else parts.push(el('p', 'sheet-note', 'No votes yet. Your votes will be listed here with how each one went.'));
+  parts.push(el('h3', '', 'Favourite chapters'));
+  if (me.user.favorites.length) {
+    const list = el('ul', 'my-favs');
+    for (const item of [...me.user.favorites].reverse()) {
+      const row = el('li');
+      if (item.story === me.story) { const link = el('a', '', `Chapter ${item.n}: ${item.title}`); link.href = `/chapter/${item.n}`; row.append(link); }
+      else row.append(el('span', '', `${item.storyTitle}, chapter ${item.n}: ${item.title}`));
+      list.append(row);
+    }
+    parts.push(list);
+  } else parts.push(el('p', 'sheet-note', 'Press the star beside a chapter title to keep it here.'));
+  const out = el('button', 'sheet-go quiet', 'Sign out');
+  out.type = 'button';
+  out.onclick = async () => { try { setMe(await post('/api/account/logout', {})); } catch {} $('mine').close(); load(); };
+  parts.push(out);
+  body.replaceChildren(...parts);
+  $('mine').showModal();
+}
+$('account').addEventListener('click', () => (me.user ? openMine() : openSignin()));
+$('mode-login').addEventListener('click', () => signinMode(false));
+$('mode-register').addEventListener('click', () => signinMode(true));
+$('signin-form').addEventListener('submit', async event => {
+  event.preventDefault();
+  $('signin-error').textContent = '';
+  try {
+    await post(registering ? '/api/account/register' : '/api/account/login', { email: $('acc-email').value, password: $('acc-password').value, name: $('acc-name').value });
+    location.reload(); // a page load after sign-in lets the browser offer to save the password
+  } catch (error) { $('signin-error').textContent = error.message; }
+});
+function paintStar(star) {
+  const on = isFav(Number(star.dataset.n));
+  star.classList.toggle('on', on);
+  star.textContent = on ? '★' : '☆';
+  star.setAttribute('aria-pressed', String(on));
+  star.setAttribute('aria-label', on ? 'Remove this chapter from your favourites' : 'Add this chapter to your favourites');
+}
+const isFav = n => Boolean(me.user?.favorites.some(item => item.story === me.story && item.n === n));
+async function toggleFav(n) {
+  if (!me.user) return openSignin('Sign in to keep favourite chapters.');
+  try { setMe(await post('/api/favorite', { chapter: n, on: !isFav(n) })); } catch {}
+}
+
+// What readers said for and against the alternatives of one chapter's poll. `open`: the poll
+// is still running, so a signed-in reader can add to it.
+function drawComments(chapter, ballot) {
+  const box = el('section', 'talk');
+  const comments = chapter.comments || [];
+  box.append(el('h3', '', comments.length ? `The argument (${comments.length})` : 'The argument'));
+  if (!comments.length) box.append(el('p', 'talk-none', ballot ? 'Nobody has argued a case yet. Why should your alternative win?' : 'Nobody argued a case on this poll.'));
+  const list = el('ul', 'talk-list');
+  for (const item of comments) {
+    const row = el('li');
+    const head = el('p', 'talk-who');
+    head.append(el('b', '', item.name), el('span', '', item.label ? ` for “${item.label}”` : ''));
+    if (me.user?.id === item.by) {
+      const remove = el('button', 'talk-remove', 'remove');
+      remove.type = 'button';
+      remove.onclick = async () => { try { const next = await post('/api/comment/remove', { chapter: chapter.n, id: item.id }); delete $('chapter').dataset.n; apply(next); } catch {} };
+      head.append(remove);
+    }
+    row.append(head, el('p', 'talk-text', item.text));
+    list.append(row);
+  }
+  if (comments.length) box.append(list);
+  if (!ballot) return box;
+  if (!me.user) {
+    const ask = el('button', 'talk-signin', 'Sign in to argue your case');
+    ask.type = 'button';
+    ask.onclick = () => openSignin();
+    box.append(ask);
+    return box;
+  }
+  const form = el('form', 'talk-form');
+  const pick = el('select');
+  pick.setAttribute('aria-label', 'The alternative you are arguing for');
+  pick.append(new Option('In general', ''));
+  if (ballot.questions) ballot.questions.forEach((question, at) => question.options.forEach((option, index) => pick.append(new Option(`${question.title}: ${option.label}`, `${at}:${index}`))));
+  else ballot.options.forEach((option, index) => pick.append(new Option(option.label, `0:${index}`)));
+  const words = el('textarea');
+  words.maxLength = 400; words.rows = 2; words.required = true; words.placeholder = 'Make your case in a sentence or two.';
+  words.setAttribute('aria-label', 'Your comment');
+  const note = el('p', 'talk-note');
+  const send = el('button', '', 'Post');
+  send.type = 'submit';
+  form.append(pick, words, send, note);
+  form.onsubmit = async event => {
+    event.preventDefault();
+    const [question, option] = pick.value ? pick.value.split(':').map(Number) : [null, null];
+    try { const next = await post('/api/comment', { chapter: chapter.n, question, option, text: words.value }); talkDraft = ''; apply(next); } catch (error) { note.textContent = error.message; }
+  };
+  words.value = talkDraft;
+  words.oninput = () => { talkDraft = words.value; };
+  box.append(form);
+  return box;
+}
+let talkDraft = ''; // a comment being typed survives the page's periodic redraw
+
 let view = null;        // last /api/story answer
 // A link to /chapter/3 opens on chapter 3; the plain address follows the newest chapter.
 const linked = () => Number(/^\/chapter\/(\d+)\/?$/.exec(location.pathname)?.[1] || 0);
@@ -178,7 +332,11 @@ function render() {
 
   const box = $('ballot');
   if (archive && newest) { box.hidden = false; const back = el('a', 'jump', 'This story is in the archive. Go to the one running now'); back.href = '/'; box.replaceChildren(back); }
-  else if (ballot && newest) { box.hidden = false; drawBallot(box, ballot); }
+  else if (ballot && newest) {
+    box.hidden = false;
+    // Someone is typing a comment: leave the ballot alone until they are done.
+    if (!(box.contains(document.activeElement) && document.activeElement.matches('textarea, select'))) { drawBallot(box, ballot); box.append(drawComments(chapters.find(item => item.n === ballot.chapter), ballot)); }
+  }
   else if (story?.status === 'ended' && newest) { box.hidden = false; box.replaceChildren(el('h2', 'end', 'The End'), el('p', 'hint', 'Thank you for steering.')); }
   else if (story?.status === 'paused' && newest) { box.hidden = false; box.replaceChildren(el('p', 'hint', 'The story is paused while the engine is looked at.')); }
   else if (!newest && chapters.length) {
@@ -201,7 +359,14 @@ function go(n, push = true) {
 function drawChapter(chapter) {
   const parts = [];
   const head = el('header', 'chapter-head');
-  head.append(el('p', 'kicker', `Chapter ${chapter.n}`), el('h2', '', chapter.title));
+  const star = el('button', 'star');
+  star.type = 'button';
+  star.dataset.n = String(chapter.n);
+  paintStar(star);
+  star.onclick = () => toggleFav(chapter.n);
+  const title = el('h2', '', chapter.title);
+  title.append(star);
+  head.append(el('p', 'kicker', `Chapter ${chapter.n}`), title);
   parts.push(head);
 
   if (chapter.chosen) {
@@ -270,6 +435,7 @@ function drawChapter(chapter) {
     parts.push(marks);
   }
   if (chapter.poll) parts.push(drawResult(chapter));
+  if (chapter.poll && chapter.comments?.length) parts.push(drawComments(chapter, null));
   if (chapter.artLate) parts.push(el('p', 'late', 'The art for this chapter is late, so the story runs over the previous picture.'));
   return parts;
 }
@@ -815,3 +981,6 @@ loop();
 loadShelf();
 refreshStatus();
 setInterval(refreshStatus, 30_000);
+
+loadMe();
+{ const why = new URLSearchParams(location.search).get('signin'); if (why) { history.replaceState(null, '', location.pathname); loadMe().then(() => openSignin(why)); } }

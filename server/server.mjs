@@ -6,6 +6,7 @@ import { tick, lastTick, nudge } from './tick.mjs';
 import { randomBytes } from 'node:crypto';
 import * as engine from './engine.mjs';
 import { sessionOf, signIn, signOut } from './auth.mjs';
+import * as accounts from './accounts.mjs';
 const { archiveView, engineStatus, genesisVote, listArchive, pitchVote, publicView, shareView, suggest, vote } = engine;
 import { storyDir } from './store.mjs';
 import { activeJobs, getJob, recentJobs } from './jobs.mjs';
@@ -116,6 +117,9 @@ export function status() {
 // Voting identity for the proof of concept: an anonymous id in a cookie (architecture, open
 // decision 4). One vote per id per poll, changeable until the poll closes.
 function readerOf(req, res, create) {
+  // A signed-in reader votes as their account, on any device.
+  const user = accounts.userOf(req);
+  if (user) return user.reader;
   const found = /(?:^|;\s*)reader=([0-9a-f]{32})(?:;|$)/.exec(req.headers.cookie || '');
   if (found) return found[1];
   if (!create) return null;
@@ -172,6 +176,67 @@ function voteBudget(address) {
   return entry.count <= config.voteRequestsPerMinute;
 }
 
+// Reader accounts: who is signed in, registering, signing in and out, favourites, comments, and
+// the Google and GitHub round trip.
+const originOf = req => {
+  const host = String(String(req.headers['x-forwarded-host'] || '').split(',')[0].trim() || req.headers.host || 'localhost').replace(/[^a-zA-Z0-9.:\-\[\]]/g, '');
+  return config.publicUrl || `${/^(localhost|127\.|\[::1\])/.test(host) ? 'http' : 'https'}://${host}`;
+};
+function sessionCookies(session) {
+  return [
+    `account=${session.token}; Path=/; Max-Age=${session.maxAge}; HttpOnly; SameSite=Lax; Secure`,
+    `reader=${session.user.reader}; Path=/; Max-Age=31536000; HttpOnly; SameSite=Lax; Secure`,
+  ];
+}
+const meView = user => ({ user: accounts.publicUser(user), providers: accounts.providers(), story: engine.currentStoryKey(), votes: user ? engine.voteHistory(user.reader) : [] });
+async function account(req, res, pathname) {
+  const anonymous = /(?:^|;\s*)reader=([0-9a-f]{32})(?:;|$)/.exec(req.headers.cookie || '')?.[1] || null;
+  const oauth = pathname.match(/^\/auth\/(google|github)(\/callback)?$/);
+  if (oauth && req.method === 'GET') {
+    const redirectUri = `${originOf(req)}/auth/${oauth[1]}/callback`;
+    try {
+      if (!oauth[2]) { res.writeHead(302, { location: accounts.startOAuth(oauth[1], redirectUri), 'cache-control': 'no-store' }); return res.end(); }
+      const query = new URL(req.url, 'http://localhost').searchParams;
+      const session = await accounts.finishOAuth(oauth[1], { code: query.get('code'), state: query.get('state') }, anonymous);
+      res.writeHead(302, { location: '/', 'set-cookie': sessionCookies(session), 'cache-control': 'no-store' });
+      return res.end();
+    } catch (error) {
+      res.writeHead(302, { location: `/?signin=${encodeURIComponent(String(error.message || 'Sign-in failed.').slice(0, 120))}`, 'cache-control': 'no-store' });
+      return res.end();
+    }
+  }
+  if (pathname === '/api/me' && req.method === 'GET') return send(res, 200, meView(accounts.userOf(req)));
+  if (req.method !== 'POST') return send(res, 405, { error: 'POST only' }, { allow: 'POST' });
+  // Writes must come from our own pages.
+  const origin = req.headers.origin;
+  if (origin) {
+    let host = null;
+    try { host = new URL(origin).host; } catch {}
+    const ours = [req.headers.host, ...String(req.headers['x-forwarded-host'] || '').split(',').map(item => item.trim()), config.publicUrl ? new URL(config.publicUrl).host : null].filter(Boolean);
+    if (!ours.includes(host)) return send(res, 403, { error: 'Cross-site request refused' });
+  }
+  const client = clientOf(req);
+  if (!voteBudget(client)) return send(res, 429, { error: 'Too many requests. Try again in a minute.' }, { 'retry-after': '60' });
+  const body = await readBody(req, 4096);
+  if (pathname === '/api/account/register' || pathname === '/api/account/login') {
+    const session = pathname.endsWith('register') ? await accounts.register({ ...body, reader: anonymous }, client) : await accounts.login(body, client);
+    res.setHeader('set-cookie', sessionCookies(session));
+    return send(res, 200, meView(session.user));
+  }
+  if (pathname === '/api/account/logout') {
+    accounts.endSession(req);
+    // The voting id goes with the account; this browser starts afresh as an anonymous reader.
+    res.setHeader('set-cookie', ['account=; Path=/; Max-Age=0; HttpOnly; SameSite=Lax; Secure', 'reader=; Path=/; Max-Age=0; HttpOnly; SameSite=Lax; Secure']);
+    return send(res, 200, meView(null));
+  }
+  const user = accounts.userOf(req);
+  if (!user) return send(res, 401, { error: 'Sign in first.' });
+  if (pathname === '/api/favorite') return send(res, 200, meView(accounts.setFavorite(user, engine.favoriteTarget(body.chapter), body.on !== false)));
+  if (pathname === '/api/comment') { engine.addComment(user, body.chapter, body); return send(res, 200, publicView(user.reader)); }
+  if (pathname === '/api/comment/remove') { engine.removeComment(body.chapter, String(body.id), user); return send(res, 200, publicView(user.reader)); }
+  return send(res, 404, { error: 'Not found' });
+}
+
 // The director's API. Everything but sign-in needs a session; writes must also come from our
 // own pages (same origin), on top of the SameSite=Strict cookie.
 async function admin(req, res, pathname) {
@@ -209,6 +274,7 @@ async function admin(req, res, pathname) {
     case 'draft/publish': engine.publishDraft(); break;
     case 'draft/rewrite': job = engine.rewriteDraft(body.note); break;
     case 'repaint': job = engine.repaint(); break;
+    case 'comment/remove': engine.removeComment(body.chapter, body.id); break;
     case 'soundtrack': job = engine.makeSoundtrack(body.note); break;
     case 'soundtrack/remove': engine.removeSoundtrack(); break;
     case 'chapter/rewrite': job = engine.rewriteChapter(body.note); break;
@@ -256,6 +322,7 @@ export function createServer() {
         else vote(reader, body.chapter, body.option, body.label, address, body.question);
         return send(res, 200, publicView(reader));
       }
+      if (pathname === '/api/me' || pathname.startsWith('/api/account/') || pathname === '/api/favorite' || pathname.startsWith('/api/comment') || pathname.startsWith('/auth/')) return await account(req, res, pathname);
       if (pathname === '/api/archive' && req.method === 'GET') return send(res, 200, { stories: listArchive() });
       const old = pathname.match(/^\/api\/archive\/(archive-[0-9]{14})$/);
       if (old && req.method === 'GET') return (found => found ? send(res, 200, found) : send(res, 404, { error: 'Unknown story' }))(archiveView(old[1]));

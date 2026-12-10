@@ -24,6 +24,10 @@ export const config = {
   judgeModel: env.JUDGE_MODEL || env.TEXT_MODEL || 'google/gemini-4-neon', // picks the most realistic course of a chapter; a cheap model will do
   visionModel: env.VISION_MODEL || env.TEXT_MODEL || 'google/gemini-4-neon',
   imageModel: env.IMAGE_MODEL || 'openai/gpt-image-2',
+  oauth: {
+    google: { id: env.GOOGLE_CLIENT_ID || '', secret: env.GOOGLE_CLIENT_SECRET || '' },
+    github: { id: env.GITHUB_CLIENT_ID || '', secret: env.GITHUB_CLIENT_SECRET || '' },
+  },
   musicModel: env.MUSIC_MODEL || 'google/lyria-3-clip-preview',
   imageQuality: env.IMAGE_QUALITY ?? 'medium',
   // JPEG so the server can crop and resize it (images.mjs); 90 keeps the master clean for that.

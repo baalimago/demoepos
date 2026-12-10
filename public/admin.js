@@ -353,6 +353,7 @@ function asksCard(story, chapter) {
           !counts[index] && h('button', { class: 'link', type: 'button', onclick: () => { const wording = window.prompt('New wording for this alternative (one short sentence):', option.label); if (wording) act('option', { question: at, index, label: wording }, 'Alternative saved.'); } }, ' edit')))),
         select);
     }),
+    commentList(chapter),
     custom, note,
     h('button', { class: 'primary', type: 'button', onclick: () => {
       const body = { note: note.value };
@@ -374,6 +375,15 @@ function judged(chapter) {
     h('ol', {}, plan.courses.map((course, index) => h('li', { class: index + 1 === plan.pick ? 'lead' : 'muted' }, course))),
     plan.why && h('p', {}, h('b', {}, 'Why: '), plan.why),
     plan.fixes.length ? h('p', {}, h('b', {}, 'Corrections: '), plan.fixes.join(' ')) : null);
+}
+
+// Readers' comments on a poll, with a remove button each.
+function commentList(chapter) {
+  const comments = chapter.comments || [];
+  if (!comments.length) return null;
+  return h('details', {}, h('summary', {}, `Readers' comments (${comments.length})`),
+    h('ul', { class: 'looks' }, comments.map(item => h('li', {}, h('b', {}, `${item.name}${item.label ? ` for “${item.label}”` : ''}: `), item.text,
+      h('button', { class: 'link', type: 'button', onclick: () => act('comment/remove', { chapter: chapter.n, id: item.id }, 'Comment removed.') }, ' remove')))));
 }
 
 function optionForm(index, option) {

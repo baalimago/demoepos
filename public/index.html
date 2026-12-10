@@ -15,7 +15,31 @@
   <a class="wordmark" href="/">Demoepos</a>
   <span class="strap">A comic you steer</span>
   <button class="sound" id="sound" type="button" aria-pressed="false" hidden>Sound off</button>
+  <button class="sound account" id="account" type="button" aria-haspopup="dialog">Sign in</button>
 </header>
+
+<dialog id="signin" class="sheet" aria-labelledby="signin-title">
+  <form method="dialog" class="sheet-close"><button aria-label="Close">×</button></form>
+  <h2 id="signin-title">Sign in</h2>
+  <p class="sheet-lead">An account keeps your votes together on every device, lets you save favourite chapters, and lets you argue for an alternative while a poll is open.</p>
+  <div id="signin-providers" class="providers"></div>
+  <form id="signin-form" class="sheet-form">
+    <div class="sheet-tabs" role="tablist">
+      <button type="button" role="tab" id="mode-login" aria-selected="true">I have an account</button>
+      <button type="button" role="tab" id="mode-register" aria-selected="false">Register with email</button>
+    </div>
+    <label id="name-row" hidden>Name, as other readers see it <input id="acc-name" name="name" autocomplete="nickname" maxlength="30" minlength="2"></label>
+    <label>Email <input id="acc-email" name="email" type="email" autocomplete="email" required maxlength="200"></label>
+    <label>Password <input id="acc-password" name="password" type="password" autocomplete="current-password" required minlength="8" maxlength="200"></label>
+    <p class="sheet-error" id="signin-error" role="alert"></p>
+    <button class="sheet-go" type="submit" id="signin-go">Sign in</button>
+  </form>
+</dialog>
+<dialog id="mine" class="sheet" aria-labelledby="mine-title">
+  <form method="dialog" class="sheet-close"><button aria-label="Close">×</button></form>
+  <h2 id="mine-title">Your page</h2>
+  <div id="mine-body"></div>
+</dialog>
 
 <main id="app" aria-live="polite">
   <section class="cover" id="cover">

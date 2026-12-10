@@ -1507,7 +1507,7 @@ export function publicView(reader, id = STORY_ID) {
     const chapter = loadChapter(id, n);
     if (!chapter?.script || chapter.state === 'generating' || chapter.state === 'review') continue;
     chapters.push({
-      n, title: chapter.script.title, layout: layoutOf(chapter.script), panels: withLayout(chapter, id), artLate: Boolean(chapter.artLate),
+      n, title: chapter.script.title, comments: commentsOf(chapter, id), layout: layoutOf(chapter.script), panels: withLayout(chapter, id), artLate: Boolean(chapter.artLate),
       publishedAt: chapter.publishedAt,
       consequences: chapter.script.consequences || [],
       conditions: chapter.script.state ? { when: chapter.script.state.when, weather: chapter.script.state.weather } : null,
@@ -1625,7 +1625,7 @@ export function directorView() {
       closesAt: chapter.closesAt || null, extended: chapter.extended || 0, publishedAt: chapter.publishedAt || null,
       looks: (chapter.script?.panels || []).map((_, index) => { const vision = chapter.visions?.[index]; return vision ? { failed: Boolean(vision.failed), faces: (vision.subjects || []).filter(subject => subject.kind === 'face').map(subject => subject.name), anatomy: vision.anatomy || null, paints: vision.paints || null } : null; }),
       visionFailed: Boolean(chapter.images?.some(Boolean)) && (!chapter.visions || chapter.visions.some(vision => vision?.failed)),
-      attempts: chapter.attempts || 0, errors: chapter.errors || [], plan: chapter.plan || null, textModel: chapter.textModel || null, directorNote: chapter.directorNote || '',
+      attempts: chapter.attempts || 0, errors: chapter.errors || [], comments: chapter.script ? commentsOf(chapter) : [], plan: chapter.plan || null, textModel: chapter.textModel || null, directorNote: chapter.directorNote || '',
     });
   }
   return {
@@ -1796,6 +1796,67 @@ export function makeSoundtrack(note) {
 export function removeSoundtrack() {
   const story = loadStory(STORY_ID);
   if (story) saveStory({ ...story, audio: null });
+}
+
+// ---- what a signed-in reader gets ------------------------------------------------------------
+const storyKey = story => createHash('sha256').update(`${story.seed}:key`).digest('hex').slice(0, 12);
+
+// Every vote this voting id cast in the running story, oldest first, with how it went.
+export function voteHistory(reader) {
+  const story = loadStory(STORY_ID);
+  if (!story || !reader) return [];
+  const rows = [];
+  for (let n = 1; n <= story.current; n += 1) {
+    const chapter = loadChapter(STORY_ID, n);
+    if (!chapter?.script || !chapter.publishedAt) continue;
+    const asks = asksOf(chapter);
+    const add = (about, options, picked, winner) => { if (picked != null && options[picked]) rows.push({ chapter: n, title: chapter.script.title, about, label: options[picked].label, open: chapter.state === 'open', won: chapter.result ? winner === picked : null }); };
+    if (asks) asks.forEach((ask, index) => add(ask.about, ask.options, readVote(STORY_ID, askKey(n, index), reader), chapter.result?.winners?.[index]));
+    else add(chapter.script.dilemma || 'The decision', chapter.script.options, readVote(STORY_ID, n, reader), chapter.result?.winner);
+  }
+  return rows;
+}
+
+// A chapter a reader may keep as a favourite: it must be out.
+export function favoriteTarget(n) {
+  const story = loadStory(STORY_ID);
+  const chapter = story && Number.isInteger(n) ? loadChapter(STORY_ID, n) : null;
+  if (!chapter?.script || !chapter.publishedAt) throw bad('Unknown chapter.', 404);
+  return { story: storyKey(story), storyTitle: story.title, n, title: chapter.script.title };
+}
+export const currentStoryKey = () => { const story = loadStory(STORY_ID); return story ? storyKey(story) : null; };
+
+// Comments: readers argue for an alternative while the poll is open. Text only, short, a few
+// per reader; the author and the director can remove one.
+const commentsFile = (n, id = STORY_ID) => join(storyDir(id), 'comments', `${n}.json`);
+const commentsOf = (chapter, id = STORY_ID) => (readJson(commentsFile(chapter.n, id))?.comments || []).map(item => ({ id: item.id, by: item.user, name: item.name, question: item.question, option: item.option, label: item.label, text: item.text, at: item.at }));
+const lastComment = new Map(); // user -> time
+export function addComment(user, n, { question, option, text: words }) {
+  const story = loadStory(STORY_ID);
+  const chapter = story && loadChapter(STORY_ID, story.current);
+  if (!chapter || chapter.n !== n || chapter.state !== 'open') throw bad('Comments are open while the poll is open.');
+  const body = text(words, 400);
+  if (body.length < 3) throw bad('Write a few words.', 400);
+  const asks = asksOf(chapter);
+  const options = asks ? asks[question]?.options : chapter.script.options;
+  const label = Number.isInteger(option) && options?.[option] ? options[option].label : null;
+  const file = commentsFile(n);
+  const comments = readJson(file)?.comments || [];
+  if (comments.filter(item => item.user === user.id).length >= 5) throw bad('You have made your case five times on this poll. Let others have a say.', 429);
+  if (now() - (lastComment.get(user.id) || 0) < 15_000) throw bad('Wait a few seconds before the next comment.', 429);
+  if (comments.length >= 300) throw bad('This poll has all the comments it can hold.', 429);
+  lastComment.set(user.id, now());
+  if (lastComment.size > 5000) lastComment.clear();
+  comments.push({ id: randomBytes(6).toString('hex'), user: user.id, name: user.name, question: asks && label != null ? question : null, option: label != null ? option : null, label, text: body, at: iso() });
+  writeJson(file, { comments });
+}
+// user: the author; null means the director.
+export function removeComment(n, id, user = null) {
+  const file = commentsFile(Number(n));
+  const comments = readJson(file)?.comments || [];
+  const target = comments.find(item => item.id === id);
+  if (!target || (user && target.user !== user.id)) throw bad('Unknown comment.', 404);
+  writeJson(file, { comments: comments.filter(item => item.id !== id) });
 }
 
 export function repaint() {

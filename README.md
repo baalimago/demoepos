@@ -145,3 +145,12 @@ Before a chapter is written, the narrator sketches three different courses it co
 ## State of the world (0.14.0)
 
 Each story keeps a state sheet (`story.state`): the hour and day, weather and temperature, the place, supplies, what unseen forces are doing, and each hero's condition. The planner, the judge and the narrator all read it, and consequences are worked out from it; every chapter returns the updated sheet. The rules now say that often nothing much happens, that some effects are diffuse, and that some things happen with no one causing them. Readers see the hour and the weather under each chapter; the desk shows the whole sheet.
+
+## Reader accounts (0.15.0)
+
+Readers can register with an email and password, and sign in with Google or GitHub once those apps exist. An account keeps one voting identity across devices, shows the reader's own votes over time ("Your page"), lets them star favourite chapters, and lets them argue for an alternative under an open poll. Voting still works without an account.
+
+- Code: `server/accounts.mjs` (users, sessions, OAuth code flow), routes under `/api/me`, `/api/account/*`, `/api/favorite`, `/api/comment`, `/auth/<provider>`.
+- Google and GitHub buttons appear by themselves when `GOOGLE_CLIENT_ID` + `GOOGLE_CLIENT_SECRET` or `GITHUB_CLIENT_ID` + `GITHUB_CLIENT_SECRET` are set. Register the callback URLs `https://<host>/auth/google/callback` and `https://<host>/auth/github/callback` with the providers.
+- Not there yet: email verification, password reset. Comments appear at once; the director removes them from the desk.
+- Users carry an unused `role` and `credits` field as the hook for later reader content, overrule and paid features.
