@@ -175,7 +175,7 @@ export function costSummary(recent = 0) {
     const cost = entry.costUsd || 0;
     sum.totalUsd += cost;
     if (String(entry.at).startsWith(month)) sum.monthUsd += cost;
-    const kind = { write: 'text', check: 'text', shot: 'text', plan: 'text', judge: 'text', level: 'text', genesis: 'text', cast: 'text', music: 'music', sheet: 'art', model: 'art', paint: 'art', repaint: 'art', look: 'vision' }[entry.step] || 'other';
+    const kind = { write: 'text', check: 'text', shot: 'text', logic: 'text', plan: 'text', judge: 'text', level: 'text', genesis: 'text', cast: 'text', music: 'music', sheet: 'art', model: 'art', paint: 'art', repaint: 'art', look: 'vision' }[entry.step] || 'other';
     sum.byStep[kind] = round((sum.byStep[kind] || 0) + cost);
     sum.byModel[entry.model || 'unknown'] = round((sum.byModel[entry.model || 'unknown'] || 0) + cost);
     // The per-chapter table covers the story that is running now, not archived ones.
@@ -1674,7 +1674,7 @@ function narratorPrompt(story, chapter) {
     previous ? `PREVIOUS CHAPTER IN FULL:\n${JSON.stringify({ title: previous.script.title, panels: previous.script.panels.map(({ caption, lines }) => ({ caption, lines })) })}` : '',
     chapter.chosen
       ? chapter.chosen.picks?.length
-        ? `THE READERS DECIDED WHAT HAPPENS NEXT. All of these happen in this chapter, exactly as worded, and the chapter is about them:\n${chapter.chosen.picks.map((pick, index) => `${index + 1}. (${pick.about}) ${pick.label}`).join('\n')}\nFORTUNE: d20 = ${chapter.chosen.d20}, which means ${chapter.chosen.outcome}.\nWeave the three into one scene with cause and effect between them. If one of them is a piece of luck, that is the readers' doing and it stands; you add no luck of your own. Show what each one costs or changes.`
+        ? `THE READERS DECIDED WHAT HAPPENS NEXT. All of these happen in this chapter, exactly as worded, and the chapter is about them:\n${chapter.chosen.picks.map((pick, index) => `${index + 1}. (${pick.about}) ${pick.label}`).join('\n')}\nFORTUNE: d20 = ${chapter.chosen.d20}, which means ${chapter.chosen.outcome}.\nWeave the three into one scene with cause and effect between them. Every action needs a reason the page gives: if they pull people apart, say why each goes where they go, keep what each carries with them, and show any regrouping or hand-over on the page. If one of them is a piece of luck, that is the readers' doing and it stands; you add no luck of your own. Show what each one costs or changes.`
         : `THE READERS VOTED: "${chapter.chosen.label}" (${chapter.chosen.detail})\nTHE DICE: d20 = ${chapter.chosen.d20}, which means ${chapter.chosen.outcome}.\nShow this action and this exact outcome first, and make its cost visible on the page.`
       : story.coldOpen
         ? `${story.backstory ? `BACKSTORY (readers have NOT seen this; let it surface over later chapters): ${story.backstory}\n\n` : ''}OPENING SITUATION: ${story.opening}\n\nThis is the first chapter and the readers chose a cold open: start in the middle of a scene, with no narrated history and no formal introductions. In the middle of a scene does not mean in the middle of a chase, a fight or an escape: open on the heroes at what they were doing when the first sign of trouble shows, so that the reader meets them as people before anything hunts them. The danger may be glimpsed or felt at the end of the chapter; it does not catch up with them yet. A cold open still has to be understood: the first caption says in one plain sentence what is happening this minute and what the heroes are getting away from or toward. Let names and what the heroes are after come out in what they say and do under pressure. End on the first decision.`
@@ -1973,6 +1973,72 @@ async function designLevel(story, chapter, course, scene) {
 // and rewrites only the lines the camera cannot deliver. The plan and the camera win; the story
 // beat stays. Chapter 5, panel 1 asked for "the alley opening behind them" from a camera standing
 // in the alley, and the painter moved the camera to obey. Fixes the script in place; returns the cost.
+// Lorentz on chapter 6 of "Gnome Alone on Ice": "quite a few illogical actions". Riders charged
+// at nobody in particular and were "blinded" so they could miss; Marisol shouted at Trundle to get
+// into an alley the reader never saw; the gnome left Trundle's hatch and Trundle crossed the street
+// between panels with nothing said. The sceptical reader mostly tests the vote, and staging fixes
+// can use up the narrator's tries, so one more adversarial read asks "would anyone do this?" of the
+// finished script and rewrites only words (caption, lines, picture, must), never where people stand.
+// It runs before the shot checker, so the camera has the last word on what the picture says.
+async function checkLogic(story, chapter, script, level) {
+  const before = chapter.n > 1 ? loadChapter(STORY_ID, chapter.n - 1)?.script : null;
+  const picks = chapter.chosen?.picks?.length ? chapter.chosen.picks.map(pick => pick.label) : chapter.chosen?.label ? [chapter.chosen.label] : [];
+  let reply;
+  try {
+    reply = await chatJson({
+      step: 'logic', temperature: 0, maxTokens: 6000, reasoning: 'low',
+      system: [
+        'You are the logic editor of a comic. You did not write this chapter and you are hard to please. Read the three panels in order, as a stranger who sees only the pictures, captions and spoken lines, and ask of every action: would anyone really do this, here, for this reason? Your job is adversarial: find what a sharp reader would call illogical, and fix the words before anything is painted.',
+        'Flag it when:',
+        '- someone acts with no reason the page gives or that is plain from the pictures (a chase with no visible aim, a charge at nobody, an order with no cause);',
+        '- someone ignores what is plainly in front of them (riders who do not notice a large robot or a person beside their path, a guard who does not look at a shout);',
+        '- a convenience makes a danger miss or go away (suddenly blinded, slipping, looking away) and nothing shown causes it;',
+        '- a person or thing changes place, holder or state between panels and neither picture nor words show or say how (an object hidden in one panel is in someone\'s hands in the next; someone far away is suddenly beside them);',
+        '- the words disagree with the staging (who is near or far, "both" when one of them is far off, "beside" when they are metres apart);',
+        '- someone speaks of a place, thing or person the reader has not been shown or told about, or gives an order that cannot be understood from the page;',
+        '- something meant to stay hidden or secret is shown openly with no reason, or a hero does the very thing that would give it away;',
+        '- the chapter contradicts what was true at its start.',
+        'What the readers decided and the dice are fixed and must still happen; do not remove them. Fix around them: give the reason, show the step between, make the words match the positions.',
+        'Fix with the fewest words: rewrite a panel\'s caption (under 160 characters), its spoken lines (same speakers; under 120 characters each), its picture (under 500 characters) or its must list (2 to 5 items, each under 160 characters). Never move anyone: the STAGING given with each panel is fixed. Leave a panel that holds up alone. Only flag what a careful reader would notice; do not invent problems.',
+        'Reply with one JSON object only: { "panels": [ { "n": 1, "problems": [ "short description" ], "caption": "rewritten, or empty when unchanged", "lines": [ { "speaker": "...", "text": "..." } ] or null when unchanged, "picture": "rewritten, or empty", "must": [ "..." ] or null } ] }',
+      ].join('\n'),
+      user: [
+        before?.recap ? `THE CHAPTER BEFORE, IN SHORT: ${before.recap}` : '',
+        story.state ? `TRUE AT THE START OF THIS CHAPTER: ${[story.state.place, story.state.supplies, story.state.forces, ...(story.state.people || []).map(one => `${one.name}: ${one.condition}`)].filter(Boolean).join(' / ')}` : '',
+        story.marks?.length ? `STILL TRUE FROM EARLIER CHAPTERS:\n${story.marks.slice(-8).map(mark => `- ${mark.text}`).join('\n')}` : '',
+        picks.length ? `WHAT THE READERS DECIDED (fixed):\n${picks.map(pick => `- ${pick}`).join('\n')}` : '',
+        `THE CHAPTER, "${script.title}":`,
+        ...script.panels.map((panel, index) => [`PANEL ${index + 1}`, level && panel.stage ? `STAGING (fixed): ${stageLine(level, panel.stage)}` : '', `picture: ${panel.picture}`, `caption: ${panel.caption || '(none)'}`, ...panel.lines.map(line => `${line.speaker}: ${line.text}`), `must:\n${(panel.must || []).map(item => `- ${item}`).join('\n') || '- (none)'}`].filter(Boolean).join('\n')),
+      ].filter(Boolean).join('\n\n'),
+    });
+  } catch (error) {
+    traceNote('Logic check skipped', `The logic editor did not answer (${String(error.message || error).slice(0, 200)}), so the panels go on as written.`, null, 'write');
+    return 0;
+  }
+  const fixes = [];
+  for (const item of Array.isArray(reply.value?.panels) ? reply.value.panels : []) {
+    const panel = script.panels[Number(item?.n) - 1];
+    if (!panel) continue;
+    const problems = (Array.isArray(item.problems) ? item.problems : []).map(line => text(line, 240)).filter(Boolean).slice(0, 6);
+    if (!problems.length) continue;
+    const was = { caption: panel.caption, lines: panel.lines, picture: panel.picture, must: panel.must };
+    const caption = text(item.caption, 200), picture = text(item.picture, 500);
+    const must = Array.isArray(item.must) ? item.must.map(line => text(line, 160)).filter(Boolean).slice(0, 5) : null;
+    // Spoken lines keep their speakers, so a fix never puts words in the mouth of someone who is not there.
+    const speakers = new Set(panel.lines.map(line => line.speaker));
+    const lines = Array.isArray(item.lines) ? item.lines.map(line => ({ speaker: text(line?.speaker, 80), text: text(line?.text, 160) })).filter(line => line.text && speakers.has(line.speaker)) : null;
+    if (caption.length >= 10) panel.caption = caption;
+    if (picture.length >= 15) panel.picture = picture;
+    if (must?.length >= 2) panel.must = must;
+    if (lines && lines.length === panel.lines.length) panel.lines = lines;
+    const changed = Object.fromEntries(Object.keys(was).filter(key => JSON.stringify(was[key]) !== JSON.stringify(panel[key])).map(key => [key, { before: was[key], after: panel[key] }]));
+    fixes.push({ panel: Number(item.n), problems, ...changed });
+  }
+  markCall(reply.span, fixes.length ? { verdict: 'fixed', why: `The logic editor found ${fixes.reduce((sum, fix) => sum + fix.problems.length, 0)} thing(s) a reader would call illogical and rewrote those lines: ${fixes.flatMap(fix => fix.problems.map(problem => `panel ${fix.panel}: ${problem}`)).join(' ').slice(0, 600)}` } : { verdict: 'clean', why: 'Every action in the chapter has a reason, and nothing moves between panels unexplained.' });
+  if (fixes.length) traceNote('Logic check: illogical actions were rewritten', 'An adversarial reader asked of every action "would anyone do this?" (reasons, reactions, convenient luck, things that move between panels unexplained, words that disagree with the staging) and rewrote the words; nobody was moved.', { fixes }, 'write');
+  return reply.cost;
+}
+
 async function checkShots(script, level) {
   const panels = script.panels.map((panel, index) => ({ n: index + 1, size: panel.shot.size, picture: panel.picture, must: panel.must || [], facts: cameraFacts(level, panel.stage, panel.shot.size) }));
   let reply;
@@ -2049,6 +2115,7 @@ async function writeScript(story, chapter) {
       }
       markCall(reply.span, { verdict: 'accepted', why: round < 2 ? 'The script passed every check in code, and the sceptical reader did not send it back.' : 'Third try: the script only had to be well-formed, so the story does not stall.' });
       if (level) traceNote('Staging checked against the floor plan', script.panels.every(panel => panel.stage) ? 'Every panel has a camera and a position for everyone, and nobody moves further than one doorway between panels. The painter gets each panel\'s positions worked out from the plan.' : 'A panel has no usable staging, so it is painted from its description alone.', { plan: level.id, panels: script.panels.map(panel => stageLine(level, panel.stage)), changes: script.changes || [] }, 'write');
+      cost += await checkLogic(story, chapter, script, level);
       if (level) cost += await checkShots(script, level);
       return { script, cost, model: reply.model, note, checks, level, levelLink: designed.link || null, sceneStart: scene || null, plan: plan.course ? { courses: plan.courses, pick: plan.pick, why: plan.why, fixes: plan.fixes } : null };
     } catch (error) {
@@ -3005,7 +3072,7 @@ const viewsOf = n => { const row = loadViews()[n]; return { views: row?.views ||
 // Every paid or failed call of the running story, with what it was for and what became of it.
 const STAGES = [
   ['genesis', 'World-builder', 'text'], ['cast', 'Casting', 'text'], ['sheet', 'Cast sheet', 'art'], ['plan', 'Planner', 'text'], ['judge', 'Judge of realism', 'text'], ['level', 'Level designer', 'text'],
-  ['write', 'Narrator', 'text'], ['check', 'Sceptical reader', 'text'], ['shot', 'Shot checker', 'text'], ['model', 'Figure sheet', 'art'], ['paint', 'Painter', 'art'], ['repaint', 'Painter, again after a mistake', 'art'],
+  ['write', 'Narrator', 'text'], ['check', 'Sceptical reader', 'text'], ['shot', 'Shot checker', 'text'], ['logic', 'Logic editor', 'text'], ['model', 'Figure sheet', 'art'], ['paint', 'Painter', 'art'], ['repaint', 'Painter, again after a mistake', 'art'],
   ['look', 'Picture check', 'vision'], ['music', 'Composer', 'music'],
 ];
 export function costReport() {

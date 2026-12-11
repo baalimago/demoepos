@@ -160,6 +160,11 @@ export function startStub({ fail = () => false, anatomy = () => false, creature 
         const verdict = { pick: 2, why: 'Sitting still is what frightened people in a small boat do.', fixes: ['Odo keeps his burned hand out of the water.'] };
         return reply(200, { id: 'gen-judge', model: body.model, choices: [{ message: { content: JSON.stringify(verdict) } }], usage: { prompt_tokens: 800, completion_tokens: 40, total_tokens: 840, cost: 0.001 } });
       }
+      if (/You are the logic editor/.test(body.messages[0].content)) {
+        // Finds one action with no reason (panel 3) and rewrites its caption; the other panels hold up.
+        const verdict = { panels: [{ n: 1, problems: [] }, { n: 3, problems: ['Odo stops rowing for no reason the page gives.'], caption: 'Odo stops rowing to listen for the cutter.', lines: null, picture: '', must: null }] };
+        return reply(200, { id: 'gen-logic', model: body.model, choices: [{ message: { content: JSON.stringify(verdict) } }], usage: { prompt_tokens: 900, completion_tokens: 90, total_tokens: 990, cost: 0.002 } });
+      }
       if (/You are the shot checker/.test(body.messages[0].content)) {
         // Finds one line the camera cannot show (panel 2 asks for Odo behind Mara) and rewrites it.
         const verdict = { panels: [{ n: 1, problems: [] }, { n: 2, problems: ['Odo is said to be behind Mara, but both sit on one spot facing the camera.'], picture: '', must: ['Mara holds the lantern at arm\'s length, startled.', 'Odo sits beside her, staring at it.'] }] };
