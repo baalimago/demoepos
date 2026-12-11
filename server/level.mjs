@@ -310,9 +310,16 @@ export function viewOf(level, stage) {
       const [gx, gy] = DIRS[one.facing], glen = Math.hypot(gx, gy), toEye = [eye.x - point.x, eye.y - point.y], elen = Math.hypot(...toEye) || 1;
       const toward = (gx * toEye[0] + gy * toEye[1]) / (glen * elen), across = (gx * right[0] + gy * right[1]) / glen;
       const frame = across > 0 ? 'the right of the frame' : 'the left of the frame';
-      turned = at.metres < 1 ? '' : toward > 0.85 ? 'facing the camera' : toward < -0.85 ? 'back to the camera, facing away from it' : toward > 0.35 ? `turned three-quarters toward the camera, facing ${frame}` : toward < -0.35 ? `seen three-quarters from behind, facing ${frame}` : `in profile, facing ${frame}`;
+      // Someone on the move travels along the way they face. A line that only points near the
+      // camera passes it at a distance: "facing the camera" made the painter drive a plow
+      // straight at the bus shelter (chapter 8, panel 2), when it was going along the street.
+      const pass = Math.abs(gx * toEye[1] - gy * toEye[0]) / glen * level.cell;
+      const moving = Boolean(one.heading);
+      if (moving && toward > 0.35 && pass >= 2.5) turned = `travelling toward ${frame} at an angle, on a line that passes about ${Math.round(pass)} m to the ${across > 0 ? 'left' : 'right'} of the camera: seen three-quarters from the front, going past, never coming straight at the camera`;
+      else turned = at.metres < 1 ? '' : toward > 0.85 ? 'facing the camera' : toward < -0.85 ? 'back to the camera, facing away from it' : toward > 0.35 ? `turned three-quarters toward the camera, facing ${frame}` : toward < -0.35 ? `seen three-quarters from behind, facing ${frame}` : `in profile, facing ${frame}`;
     }
-    const target = one.heading ? level.exits.find(exit => exit.id === one.heading)?.name || areaOf(level, one.heading)?.name || '' : '';
+    // A heading that names the area they are already in means moving along it, not toward it.
+    const target = !one.heading ? '' : one.heading === one.area ? '' : level.exits.find(exit => exit.id === one.heading)?.name || areaOf(level, one.heading)?.name || '';
     seen.push({ name: one.name, area: one.area, ...at, turned, heading: target, through });
   }
   seen.sort((a, b) => a.metres - b.metres);

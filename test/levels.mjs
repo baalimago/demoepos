@@ -298,3 +298,15 @@ process.exit(0);
   assert.match(yardShot('Marisol waves. The yard gate is behind her.'), /puts the yard behind the people/);
   assert.doesNotMatch(yardShot('Marisol waves; beyond her is the yard gate.'), /behind the people/);
 }
+
+// Something driving along a road passes the camera at a distance; it does not come straight at it
+// (chapter 8, panel 2: "facing the camera" put the plow head-on at the bus shelter). A heading of
+// the area it is already in means along it, not toward it.
+{
+  const town = cleanLevel({ name: 'Town', cell: 4, areas: [{ id: 'road', name: 'the main road', kind: 'outside', x: 0, y: 0, w: 12, h: 4 }, { id: 'walk', name: 'the south walk', kind: 'outside', x: 0, y: 4, w: 12, h: 2 }], exits: [{ id: 'curb', name: 'the curb gap', kind: 'path', a: 'road', b: 'walk' }] }).level;
+  const plowShot = who => stageBrief(town, { camera: { area: 'walk', spot: 'centre', facing: 'ne' }, who: [who] }, { size: 'close', picture: 'The plow.' }).join('\n');
+  const passing = plowShot({ name: 'the plow', area: 'road', spot: 'e', facing: 'w', heading: 'road' });
+  assert.match(passing, /the plow: [^\n]*travelling toward the left of the frame at an angle, on a line that passes about \d+ m to the right of the camera[^\n]*never coming straight at the camera/);
+  assert.doesNotMatch(passing, /moving toward the main road|facing the camera/);
+  assert.doesNotMatch(plowShot({ name: 'the plow', area: 'road', spot: 'e', facing: 'w' }), /travelling/); // standing still keeps the plain words
+}
