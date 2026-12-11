@@ -160,6 +160,15 @@ export function startStub({ fail = () => false, anatomy = () => false, creature 
         const verdict = { pick: 2, why: 'Sitting still is what frightened people in a small boat do.', fixes: ['Odo keeps his burned hand out of the water.'] };
         return reply(200, { id: 'gen-judge', model: body.model, choices: [{ message: { content: JSON.stringify(verdict) } }], usage: { prompt_tokens: 800, completion_tokens: 40, total_tokens: 840, cost: 0.001 } });
       }
+      if (/You are the editor of a community-voted comic/.test(body.messages[0].content)) {
+        // The lean editor: one caption fixed in panel 3, a must list for every panel (one too long), nothing else.
+        const verdict = { panels: [
+          { n: 1, problems: [], caption: '', lines: null, picture: '', must: ['Mara and Odo sit in one small skiff beside the bell tower.', 'The lantern glows blue in Mara\'s lap.'] },
+          { n: 2, problems: [], must: ['Mara holds the lantern up.'] },
+          { n: 3, problems: ['Odo stops rowing for no reason the page gives.'], caption: 'Odo stops rowing to listen for the cutter.', must: ['Odo rests the oars.', 'The cutter is far off.', 'Mara looks back.', 'A fourth item.'] },
+        ] };
+        return reply(200, { id: 'gen-editor', model: body.model, choices: [{ message: { content: JSON.stringify(verdict) } }], usage: { prompt_tokens: 1500, completion_tokens: 200, total_tokens: 1700, cost: 0.003 } });
+      }
       if (/You are the logic editor/.test(body.messages[0].content)) {
         // Finds one action with no reason (panel 3) and rewrites its caption; the other panels hold up.
         const verdict = { panels: [{ n: 1, problems: [] }, { n: 3, problems: ['Odo stops rowing for no reason the page gives.'], caption: 'Odo stops rowing to listen for the cutter.', lines: null, picture: '', must: null }] };
