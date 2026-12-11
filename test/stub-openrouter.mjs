@@ -58,7 +58,7 @@ const IMAGE_MODELS = [
   { id: 'recraft/recraft-v2', name: 'Recraft V2', supported_parameters: { aspect_ratio: { type: 'enum', values: ['16:9', '4:5', '3:2'] } } },
 ];
 
-export function startStub({ fail = () => false, anatomy = () => false, creature = false, catalogue = false, stagingJump = false, badPlan = false } = {}) {
+export function startStub({ fail = () => false, anatomy = () => false, creature = false, catalogue = false, stagingJump = false, badPlan = false, mustMiss = () => false } = {}) {
   const calls = [];
   const server = http.createServer(async (req, res) => {
     const chunks = [];
@@ -77,13 +77,14 @@ export function startStub({ fail = () => false, anatomy = () => false, creature 
       if (/inspect one comic illustration/.test(body.messages[0].content)) {
         const looks = calls.filter(c => /inspect one comic illustration/.test(c.body.messages?.[0]?.content || '')).length;
         const flawed = anatomy(looks, calls);
+        const missed = mustMiss(looks, calls) && /MUST plainly show/.test(body.messages[1].content[0].text);
         // The stub picture: a sun top-left-ish, a tower on the right. Pretend Mara's face is top-left.
         return reply(200, { model: body.model, choices: [{ message: { content: JSON.stringify({ subjects: [
           { name: 'Mara Venn', kind: 'face', box: [0.05, 0.08, 0.2, 0.34] },
           { name: 'Mara Venn', kind: 'figure', box: [0.03, 0.08, 0.25, 0.9] },
           { name: 'Odo Pell', kind: 'face', box: [650, 300, 740, 480] },
           { name: 'junk', kind: 'face', box: ['a', 0, 1, 1] },
-        ], people: [{ name: 'Mara Venn', arms: flawed ? 3 : 2, hands: 2, legs: 2, heads: 1 }], problems: [] }) } }], usage: { cost: 0.002 } });
+        ], people: [{ name: 'Mara Venn', arms: flawed ? 3 : 2, hands: 2, legs: 2, heads: 1 }], problems: [], checks: missed ? [{ item: 'Mara and Odo sit in one small skiff beside the bell tower.', shown: false, why: 'Odo stands on the tower steps' }, { item: 'The lantern glows blue.', shown: true }] : [] }) } }], usage: { cost: 0.002 } });
       }
       if (/You are the world-builder/.test(body.messages[0].content)) {
         const bible = {
@@ -171,9 +172,9 @@ export function startStub({ fail = () => false, anatomy = () => false, creature 
         title: `Stub chapter ${n}`,
         recap: `Things happened in chapter ${n}.`,
         panels: [
-          { shot: { size: 'wide', angle: 'high', light: 'last grey daylight', mood: 'quiet, uneasy', effect: 'Fog' }, picture: 'Wide shot: Mara and Odo in a small skiff at dusk beside a drowned bell tower, the Salt Lantern glowing blue.', caption: `Chapter ${n} opens over the drowned rooftops of Verrow, and the lantern burns cold blue.`, lines: [] },
-          { shot: { size: 'Medium shot', angle: 'eye', light: 'blue lantern glow from below', mood: 'startled' }, picture: 'Close on Mara holding the glowing lantern at arm\'s length, Odo behind her.', caption: '', lines: [{ speaker: 'Mara', text: 'It lit itself. I did not touch anything!' }, { speaker: 'Odo', text: 'Then put it down. Slowly.' }] },
-          { shot: { size: 'detail', angle: 'top', light: 'faint blue on black water', mood: 'dread' }, picture: `The dark water beside the skiff, a huge shape turning below the surface.${creature ? ' The pale eel circles the skiff.' : ''}`, caption: 'Out in the dark water, something turns. A Tidewarden cutter idles by the bell tower.', lines: [{ speaker: 'Mara', text: 'Too late for slowly. Tower, bilge, or the cutter?' }] },
+          { shot: { size: 'wide', angle: 'high', light: 'last grey daylight', mood: 'quiet, uneasy', effect: 'Fog' }, picture: 'Wide shot: Mara and Odo in a small skiff at dusk beside a drowned bell tower, the Salt Lantern glowing blue.', caption: `Chapter ${n} opens over the drowned rooftops of Verrow, and the lantern burns cold blue.`, lines: [], must: ['Mara and Odo sit in one small skiff beside the bell tower.', 'The lantern glows blue in Mara\'s lap.'] },
+          { shot: { size: 'Medium shot', angle: 'eye', light: 'blue lantern glow from below', mood: 'startled' }, picture: 'Close on Mara holding the glowing lantern at arm\'s length, Odo behind her.', caption: '', lines: [{ speaker: 'Mara', text: 'It lit itself. I did not touch anything!' }, { speaker: 'Odo', text: 'Then put it down. Slowly.' }], must: ['Mara holds the lantern at arm\'s length, startled.'] },
+          { shot: { size: 'detail', angle: 'top', light: 'faint blue on black water', mood: 'dread' }, picture: `The dark water beside the skiff, a huge shape turning below the surface.${creature ? ' The pale eel circles the skiff.' : ''}`, caption: 'Out in the dark water, something turns. A Tidewarden cutter idles by the bell tower.', lines: [{ speaker: 'Mara', text: 'Too late for slowly. Tower, bilge, or the cutter?' }], must: ['A huge dark shape turns under the water beside the skiff.'] },
         ],
         ...(creature ? { extras: [{ name: 'the pale eel', look: 'A chalk-white eel as long as two men lying down and as thick as a man\'s thigh.', returns: true }] } : {}),
         tempo: /"tempo": "quiet"\)/.test(user) ? 'quiet' : 'rising',
