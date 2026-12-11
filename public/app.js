@@ -814,7 +814,7 @@ function drawBallot(box, ballot) {
     }
     button.onclick = () => castVote(ballot.chapter, index, option.label);
     list.append(button);
-    const extra = extraControl(ballot.chapter, null, index, option);
+    const extra = ballot.myVote === index ? extraControl(ballot.chapter, null, index, option) : null;
     if (extra) list.append(extra);
   });
 
@@ -853,7 +853,7 @@ function drawAsks(box, ballot) {
   });
   const cards = el('div', 'questions one');
   cards.append(tabs, ...questionCards([ballot.questions[at]], false, false, (question, index, option) => {
-    if (index == null) return extraControl(ballot.chapter, question.id, option.index, option.option); // the counter beside an option
+    if (index == null) return question.myVote === option.index ? extraControl(ballot.chapter, question.id, option.index, option.option) : null; // the strip under your own pick
     // After a first answer, move on to the next topic that still has none.
     const next = ballot.questions.findIndex((item, i) => i !== at && item.myVote == null);
     if (question.myVote == null && next >= 0) askOpen.at = next;
@@ -869,7 +869,8 @@ function drawAsks(box, ballot) {
 
 // ---- extra votes ----------------------------------------------------------------------------
 // Every account has a balance of extra votes, earned by taking part. The balance sits beside the
-// account button; an option of the open poll gets a plain counter to add some. Added votes count
+// account button. The option you voted for gets one strip under it to back it with some (only
+// that one: the server refuses the others). Added votes count
 // like any others, and an option says how many of its votes were added, never by whom. Nothing
 // here sells or asks for anything: how it works (and buying) is on /support. `shop` is what
 // GET /api/support says.
@@ -887,13 +888,20 @@ function drawBalance() {
   const badge = $('votes-badge'), balance = shop?.mine?.balance;
   badge.hidden = !(me.user && shop?.votes && balance != null);
   if (badge.hidden) return;
-  badge.textContent = `+${balance}`;
+  badge.replaceChildren(ballotBox(), el('span', '', String(balance)));
   badge.title = `${votesText(balance)} you can add to any option. How it works`;
   badge.setAttribute('aria-label', `${votesText(balance)} to add. How extra votes work`);
   const key = `votes:${me.user.id}`;
   let before = null;
   try { before = localStorage.getItem(key); localStorage.setItem(key, String(balance)); } catch {}
   if (before != null && balance > Number(before)) bling(balance - Number(before));
+}
+// A small ballot box with a tick: the icon for extra votes, in the badge and on the strip.
+function ballotBox() {
+  const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+  svg.setAttribute('viewBox', '0 0 24 24'); svg.setAttribute('aria-hidden', 'true'); svg.setAttribute('class', 'ballot-box');
+  svg.innerHTML = '<path d="M3 12h18v9H3z" fill="currentColor"/><path d="M7 3h10v9H7z" fill="none" stroke="currentColor" stroke-width="2"/><path d="M9.5 7.5l2 2 3.5-4" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/><path d="M8 15h8" stroke="var(--slot, #0b1622)" stroke-width="2"/>';
+  return svg;
 }
 function bling(gained) {
   const badge = $('votes-badge');
@@ -911,7 +919,7 @@ function superTag(label, option) {
   tag.title = `${votesText(option.superVotes)} here were added by readers from their extra votes${option.supers ? `, in ${option.supers} go${option.supers === 1 ? '' : 'es'}` : ''}. Nobody sees by whom.`;
   label.append(tag);
 }
-// The counter beside an option: minus, how many, plus, and "Add" once it is above zero. Shown
+// The strip under your own pick: minus, how many, plus, and "Add" once it is above zero. Shown
 // only to a signed-in reader who has extra votes. Shift with plus or minus moves ten at a time.
 const extraPick = new Map();
 function extraControl(chapter, question, index, option) {
@@ -929,7 +937,7 @@ function extraControl(chapter, question, index, option) {
   };
   const count = el('output', '', String(picked));
   count.setAttribute('aria-label', `${votesText(picked)} to add`);
-  row.append(el('span', 'extra-label', 'Extra votes'), step('One extra vote fewer', -1, picked <= 0), count, step('One extra vote more', 1, picked >= balance));
+  row.append(ballotBox(), el('span', 'extra-label', 'Back it with extra votes'), step('One extra vote fewer', -1, picked <= 0), count, step('One extra vote more', 1, picked >= balance));
   if (picked > 0) {
     const add = el('button', 'extra-add', 'Add');
     add.type = 'button'; add.disabled = busy;
