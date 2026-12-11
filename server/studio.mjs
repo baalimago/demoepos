@@ -116,8 +116,9 @@ export function keeperPrompt({ ledger = [], state = '', marks = [], facts = [], 
       'You are the script supervisor of a daily comic: you keep its continuity ledger, so that no picture forgets what happened earlier. The ledger holds only LASTING, VISIBLE facts about the cast and their things that a painter could easily draw wrong in a later picture: an injury and where it is (which hand), clothes put on, taken off or ruined, an item lost, broken, carried or handed over, a light or screen dead, a hatch or door shut, someone hidden inside something. Not moods, plans, weather or where people stand.',
       'Each fact is one short statement a stranger could confirm at a glance from a picture of that subject, said as what the picture shows ("Marisol\'s lanyard is empty: the yellow charger is gone", "Trundle\'s cargo hatch is shut and latched"), never as history.',
       'From the ledger before this chapter and the chapter itself:',
-      '1. For each panel, up to 3 facts true AT THAT MOMENT about someone or something that is in that picture. Only facts the panel would get wrong without being told; none when nothing applies.',
-      '2. The whole ledger after the chapter: keep what is still true, change what the chapter changed, add what it made true, drop what no longer holds. At most 12 facts.',
+      '1. For each panel, up to 3 ledger facts (copied word for word from the ledger before or after this chapter) that are true AT THAT MOMENT about someone or something in that picture. Never a fact about this panel alone (what someone does, which way they face, a light flashing now): only lasting ledger facts. None when nothing applies.',
+      '2. The whole ledger after the chapter: keep what is still true, change what the chapter changed, add what it made true, drop what no longer holds. At most 12 facts. "since" is the chapter the fact became true; when you do not know, the current chapter.',
+      'Where someone or something is INSIDE or ON something (in a shelter, in a hatch, under a table) and stays there, that is a ledger fact too: chapter 9 drew the gnome outside the bus shelter it was trapped in.',
       'Reply with one JSON object only: { "panels": [ { "n": 1, "true": [ "..." ] } ], "ledger": [ { "subject": "who or what", "fact": "...", "since": chapter number } ] }',
     ].join('\n'),
     user: [
@@ -132,7 +133,7 @@ export function keeperPrompt({ ledger = [], state = '', marks = [], facts = [], 
   };
 }
 
-export function cleanKeeper(raw, panels, n) {
+export function cleanKeeper(raw, panels, n, before = []) {
   const perPanel = panels.map(() => []);
   for (const item of Array.isArray(raw?.panels) ? raw.panels : []) {
     const at = Number(item?.n) - 1;
@@ -140,7 +141,11 @@ export function cleanKeeper(raw, panels, n) {
     perPanel[at] = (Array.isArray(item.true) ? item.true : []).map(line => text(line, 160)).filter(line => line.length > 8).slice(0, 3);
   }
   const ledger = (Array.isArray(raw?.ledger) ? raw.ledger : []).map(item => ({ subject: text(item?.subject, 60), fact: text(item?.fact, 160), since: Number.isInteger(Number(item?.since)) && Number(item.since) > 0 ? Number(item.since) : n })).filter(item => item.subject && item.fact.length > 8).slice(0, 12);
-  return { perPanel, ledger };
+  // Only lasting facts reach the painter and the check: a panel fact must be a ledger fact
+  // (chapter 9's keeper sent "the plow's beacons are flashing" as "still true").
+  const known = [...ledger, ...before].map(item => item.fact.toLowerCase());
+  const lasting = line => { const low = line.toLowerCase(); return known.some(fact => fact.includes(low) || low.includes(fact)); };
+  return { perPanel: perPanel.map(items => items.filter(lasting)), ledger };
 }
 
 // What the picture check verifies in v3: the must list, the lead sheet, and the ledger facts that

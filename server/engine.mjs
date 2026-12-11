@@ -1238,7 +1238,7 @@ async function studioWrite(story, chapter, script, level) {
   const asked = keeperPrompt({ ledger: ledgerBefore, state, marks: (story.marks || []).slice(-12).map(mark => mark.text), facts: (story.facts || []).slice(-12), script, n: chapter.n });
   try {
     const reply = await chatJson({ step: 'keep', ...asked, temperature: 0, maxTokens: 3000, model: modelOf('plan').from === 'story' ? modelOf('plan').id : CHEAP_MODEL });
-    const kept = cleanKeeper(reply.value, script.panels, chapter.n);
+    const kept = cleanKeeper(reply.value, script.panels, chapter.n, ledgerBefore);
     script.panels.forEach((panel, index) => { panel.continuity = kept.perPanel[index]; });
     script.ledger = kept.ledger.length ? kept.ledger : ledgerBefore;
     markCall(reply.span, { verdict: 'accepted', why: `The ledger holds ${script.ledger.length} lasting fact(s); ${kept.perPanel.flat().length} go to the painter and the check as "still true".` });
