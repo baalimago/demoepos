@@ -3222,6 +3222,15 @@ async function runBench({ owner, log }) {
       const image = done.images?.[index];
       return { picture: panel.picture, caption: panel.caption, lines: panel.lines, must: panel.must, size: panel.shot.size, file: image ? (image.variants?.find(variant => variant.w >= 800) || image).file : null, paints: done.visions?.[index]?.paints || (image ? 1 : 0), misses: done.visions?.[index]?.anatomy || [] };
     });
+    // A chapter whose own paints all failed (e.g. the provider is out of credits) runs over the
+    // chapter before's art. Judging that would score old pictures, so it is left out and the run stops.
+    if (done.artLate || panels.some(panel => panel.file && !panel.file.startsWith(`c${String(n).padStart(4, '0')}-`))) {
+      const why = 'No picture of its own could be painted (see the paint errors in the trace); not judged.';
+      pending = { ...benchPending(), chapters: [...pending.chapters, { n, title: spec.title, panels, results: [], breaks: [], judgeModel: null, judgeError: why, unpainted: true }] };
+      writeJson(benchPendingFile(), pending);
+      traceNote(`Chapter ${n} not judged`, why, null);
+      break;
+    }
     // The judge: this chapter's three pictures (and the last panel before, for reference).
     const prior = pending.chapters.at(-1)?.panels.at(-1)?.file || null;
     const asked = judgePrompt(spec, { previous: Boolean(prior) });

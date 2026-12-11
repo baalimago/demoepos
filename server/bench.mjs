@@ -268,8 +268,9 @@ export function readJudge(raw, statements) {
 export function benchScore(chapters) {
   const all = chapters.flatMap(chapter => chapter.results || []);
   const held = all.filter(one => one.shown).length;
-  const panels = chapters.flatMap(chapter => chapter.panels || []);
+  const panels = chapters.filter(chapter => !chapter.unpainted).flatMap(chapter => chapter.panels || []);
   return {
+    unpainted: chapters.filter(chapter => chapter.unpainted).map(chapter => chapter.n),
     statements: all.length, held, percent: all.length ? Math.round((held / all.length) * 100) : 0,
     breaks: chapters.reduce((sum, chapter) => sum + (chapter.breaks || []).length, 0),
     panels: panels.length,
