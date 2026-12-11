@@ -1,0 +1,342 @@
+// The level: a floor plan of the place a chapter happens in, kept the way a game master keeps a
+// battle map. Rooms and outdoor areas are rectangles on a small grid, with north up; doors,
+// windows and other ways through sit on the walls between them; fixed things stand in them.
+// Each panel of a chapter then has a staging: where the camera stands and looks, and where
+// everyone and everything that matters is. The writer gets the plan and must move people
+// through its doors; code checks the moves; and the painter is told, worked out from the
+// plan, who is in the foreground, who is behind, which way each one faces and which door is
+// on the far wall. Nothing in this file is shown to readers.
+
+export const GRID = { w: 12, h: 8 };
+const DIRS = { n: [0, -1], ne: [1, -1], e: [1, 0], se: [1, 1], s: [0, 1], sw: [-1, 1], w: [-1, 0], nw: [-1, -1] };
+const DIR_WORDS = { n: 'north', ne: 'north-east', e: 'east', se: 'south-east', s: 'south', sw: 'south-west', w: 'west', nw: 'north-west', centre: 'the middle' };
+export const SPOTS = ['centre', ...Object.keys(DIRS)];
+const KINDS = ['door', 'opening', 'window', 'stairs', 'gate', 'hatch', 'path'];
+export const GONE = 'gone';
+
+const text = (value, max) => String(value ?? '').replace(/\s+/g, ' ').trim().slice(0, max);
+export const slug = value => String(value ?? '').toLowerCase().trim().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 30);
+function dirOf(value, fallback = null) {
+  const key = String(value ?? '').toLowerCase().replace(/[^a-z]/g, '');
+  if (DIRS[key]) return key;
+  const long = { north: 'n', northeast: 'ne', east: 'e', southeast: 'se', south: 's', southwest: 'sw', west: 'w', northwest: 'nw' }[key];
+  return long || fallback;
+}
+export const cleanSpot = value => (/^(centre|center|middle|c)$/i.test(String(value ?? '').trim()) ? 'centre' : dirOf(value, 'centre'));
+const int = (value, fallback) => (Number.isFinite(Number(value)) ? Math.round(Number(value)) : fallback);
+const lastWord = name => String(name).toLowerCase().replace(/^(the|a|an)\s+/, '').trim().split(/\s+/).at(-1) || '';
+// "Marisol" and "Marisol Vega" are one person, and so are "the patrons" and "the diner patrons".
+const article = /^(the|a|an)\s+/;
+const same = (a, b) => {
+  const x = String(a).toLowerCase().trim(), y = String(b).toLowerCase().trim();
+  return x === y || lastWord(x) === lastWord(y) || (!article.test(x) && !article.test(y) && x.split(/\s+/)[0] === y.split(/\s+/)[0]);
+};
+
+// ---- geometry ------------------------------------------------------------------------------
+
+// The stretch of wall two areas share, or null when they do not touch along a side.
+function shared(a, b) {
+  const y1 = Math.max(a.y, b.y), y2 = Math.min(a.y + a.h, b.y + b.h);
+  const x1 = Math.max(a.x, b.x), x2 = Math.min(a.x + a.w, b.x + b.w);
+  if (y2 > y1 && (a.x + a.w === b.x || b.x + b.w === a.x)) { const x = a.x + a.w === b.x ? b.x : a.x; return { x1: x, y1, x2: x, y2, side: a.x + a.w === b.x ? 'e' : 'w' }; }
+  if (x2 > x1 && (a.y + a.h === b.y || b.y + b.h === a.y)) { const y = a.y + a.h === b.y ? b.y : a.y; return { x1, y1: y, x2, y2: y, side: a.y + a.h === b.y ? 's' : 'n' }; }
+  return null;
+}
+const wall = (a, side) => ({ n: { x1: a.x, y1: a.y, x2: a.x + a.w, y2: a.y }, s: { x1: a.x, y1: a.y + a.h, x2: a.x + a.w, y2: a.y + a.h }, w: { x1: a.x, y1: a.y, x2: a.x, y2: a.y + a.h }, e: { x1: a.x + a.w, y1: a.y, x2: a.x + a.w, y2: a.y + a.h } }[side]);
+const areaOf = (level, id) => level.areas.find(area => area.id === id) || null;
+
+// A point on the grid for "this area, this part of it".
+export function pointOf(level, areaId, spot = 'centre') {
+  const area = areaOf(level, areaId);
+  if (!area) return null;
+  const [dx, dy] = DIRS[spot] || [0, 0];
+  return { x: area.x + area.w / 2 + dx * Math.max(0, area.w / 2 - 0.6), y: area.y + area.h / 2 + dy * Math.max(0, area.h / 2 - 0.6) };
+}
+
+// Which areas can be walked between: through a passable exit, or across open ground.
+function links(level) {
+  const map = new Map(level.areas.map(area => [area.id, new Set()]));
+  for (const exit of level.exits) if (exit.passable && exit.b) { map.get(exit.a)?.add(exit.b); map.get(exit.b)?.add(exit.a); }
+  for (const a of level.areas) for (const b of level.areas) if (a !== b && a.kind === 'outside' && b.kind === 'outside' && shared(a, b)) map.get(a.id).add(b.id);
+  return map;
+}
+// How many doorways lie between two areas (0 = the same area, Infinity = no way).
+export function hops(level, from, to) {
+  if (from === to) return 0;
+  const map = links(level), seen = new Set([from]);
+  let edge = [from], steps = 0;
+  while (edge.length) {
+    steps += 1;
+    const next = [];
+    for (const id of edge) for (const other of map.get(id) || []) { if (other === to) return steps; if (!seen.has(other)) { seen.add(other); next.push(other); } }
+    edge = next;
+  }
+  return Infinity;
+}
+// ---- the plan ------------------------------------------------------------------------------
+
+// Reads a plan a model (or the director) wrote. Returns { level, problems }: the level is
+// always well-formed; the problems say what has to be fixed before it can be used.
+export function cleanLevel(raw, id = '') {
+  const problems = [];
+  const level = { id: slug(id || raw?.id || raw?.name) || 'place', name: text(raw?.name, 60) || 'The place', summary: text(raw?.summary, 240), cell: Math.min(100, Math.max(1, Number(raw?.cell) || 2)), areas: [], exits: [], things: [], marks: [] };
+  for (const item of (Array.isArray(raw?.areas) ? raw.areas : []).slice(0, 10)) {
+    const key = slug(item?.id || item?.name);
+    if (!key || level.areas.some(area => area.id === key)) { problems.push(`an area has no id of its own (${text(item?.name, 40) || 'unnamed'})`); continue; }
+    const x = int(item?.x, NaN), y = int(item?.y, NaN), w = int(item?.w, NaN), h = int(item?.h, NaN);
+    if ([x, y, w, h].some(Number.isNaN) || w < 1 || h < 1 || x < 0 || y < 0 || x + w > GRID.w || y + h > GRID.h) { problems.push(`area "${key}" needs whole numbers x, y, w, h that fit the grid (x + w at most ${GRID.w}, y + h at most ${GRID.h})`); continue; }
+    level.areas.push({ id: key, name: text(item?.name, 50) || key, kind: /out|open|street|yard|field/i.test(String(item?.kind)) ? 'outside' : 'room', x, y, w, h, look: text(item?.look, 220) });
+  }
+  if (!level.areas.length) problems.push('"areas" is empty');
+  for (let i = 0; i < level.areas.length; i += 1) for (let j = i + 1; j < level.areas.length; j += 1) {
+    const a = level.areas[i], b = level.areas[j];
+    if (a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h) problems.push(`areas "${a.id}" and "${b.id}" overlap; every square belongs to one area`);
+  }
+  const ids = new Set();
+  for (const item of (Array.isArray(raw?.exits) ? raw.exits : []).slice(0, 16)) {
+    let key = slug(item?.id || item?.name);
+    if (!key) continue;
+    while (ids.has(key)) key = `${key.slice(0, 27)}-2`;
+    const a = areaOf(level, slug(item?.a)), b = item?.b ? areaOf(level, slug(item.b)) : null;
+    if (!a) { problems.push(`exit "${key}": "a" must be the id of an area`); continue; }
+    if (item?.b && !b) { problems.push(`exit "${key}": "b" must be the id of an area, or null when it leads off the plan`); continue; }
+    if (b && a === b) continue;
+    const kind = KINDS.includes(String(item?.kind).toLowerCase().trim()) ? String(item.kind).toLowerCase().trim() : 'door';
+    let edge, side;
+    if (b) {
+      edge = shared(a, b);
+      if (!edge) { problems.push(`exit "${key}" joins "${a.id}" and "${b.id}", which do not share a wall on the grid; move one of them so they touch`); continue; }
+      side = edge.side;
+    } else {
+      side = dirOf(item?.side);
+      if (!side || side.length > 1) side = ['n', 's', 'w', 'e'].find(s => (s === 'n' && a.y === 0) || (s === 's' && a.y + a.h === GRID.h) || (s === 'w' && a.x === 0) || (s === 'e' && a.x + a.w === GRID.w)) || 'n';
+      edge = wall(a, side);
+    }
+    ids.add(key);
+    level.exits.push({ id: key, name: text(item?.name, 50) || key, kind, a: a.id, b: b?.id || null, side, to: b ? '' : text(item?.to, 80), look: text(item?.look, 160), passable: kind === 'window' ? item?.passable === true : item?.passable !== false, edge });
+  }
+  // Several ways through the same wall are spread along it.
+  const groups = new Map();
+  for (const exit of level.exits) { const key = exit.b ? `${exit.edge.x1},${exit.edge.y1},${exit.edge.x2},${exit.edge.y2}` : `${exit.a}|${exit.side}`; groups.set(key, [...(groups.get(key) || []), exit]); }
+  for (const group of groups.values()) group.forEach((exit, index) => {
+    const t = (index + 1) / (group.length + 1), { edge } = exit;
+    exit.at = { x: Math.round((edge.x1 + (edge.x2 - edge.x1) * t) * 10) / 10, y: Math.round((edge.y1 + (edge.y2 - edge.y1) * t) * 10) / 10 };
+    delete exit.edge;
+  });
+  for (const item of (Array.isArray(raw?.things) ? raw.things : []).slice(0, 14)) {
+    const area = areaOf(level, slug(item?.area)), name = text(item?.name, 50);
+    if (area && name) level.things.push({ name, area: area.id, spot: cleanSpot(item?.spot), note: text(item?.note, 120) });
+  }
+  level.marks = (Array.isArray(raw?.marks) ? raw.marks : []).map(item => ({ ...cleanChanges([item], level)[0], n: int(item?.n, 0) })).filter(mark => mark.what).slice(-12);
+  if (raw?.madeIn != null) level.madeIn = int(raw.madeIn, 0);
+  if (level.areas.length > 1) {
+    const cut = level.areas.filter(area => hops(level, level.areas[0].id, area.id) === Infinity);
+    if (cut.length) problems.push(`no way leads to ${cut.map(area => `"${area.id}"`).join(', ')}; every area needs a door, opening or path to its neighbour`);
+  }
+  return { level, problems };
+}
+
+// Lasting physical changes a chapter made to the place: a spill, a broken door, a fire.
+export function cleanChanges(raw, level) {
+  return (Array.isArray(raw) ? raw : []).map(item => ({ area: slug(item?.area), spot: cleanSpot(item?.spot), what: text(item?.what, 140) })).filter(item => item.what && areaOf(level, item.area)).slice(0, 12);
+}
+
+// ---- the staging of one panel ---------------------------------------------------------------
+
+// { camera: { area, spot, facing }, who: [{ name, area, spot, facing, heading }] } or null.
+// Without a level only the shape is kept (a director's edit of a chapter).
+export function cleanStage(raw, level = null, problems = [], label = '') {
+  if (!raw || typeof raw !== 'object') return null;
+  const known = id => !level || Boolean(areaOf(level, id));
+  const camera = { area: slug(raw.camera?.area), spot: cleanSpot(raw.camera?.spot), facing: dirOf(raw.camera?.facing) };
+  const who = [];
+  for (const item of (Array.isArray(raw.who) ? raw.who : []).slice(0, 10)) {
+    const name = text(item?.name, 50), area = slug(item?.area);
+    if (!name || who.some(other => other.name.toLowerCase() === name.toLowerCase())) continue;
+    if (area !== GONE && !known(area)) { problems.push(`${label}"${name}" stands in "${area}", which is not an area of the plan`); continue; }
+    const heading = slug(item?.heading);
+    who.push({ name, area, spot: cleanSpot(item?.spot), facing: dirOf(item?.facing), heading: !level || level.exits.some(exit => exit.id === heading) || areaOf(level, heading) ? heading : '' });
+  }
+  if (!camera.area || !known(camera.area) || !camera.facing) { problems.push(`${label}"stage.camera" needs an area of the plan, a spot and a facing (n, ne, e, se, s, sw, w or nw)`); return who.length ? { camera: null, who } : null; }
+  return { camera, who };
+}
+
+// Checks the three stagings of a chapter against the plan and fills each one in: whoever a
+// panel leaves out stays where the panel before left them. `start` is where the last chapter
+// ended (same plan only), `heroes` the cast's names, `pictures` each panel's picture text.
+export function checkStaging(level, stages, { start = [], heroes = [], pictures = [] } = {}) {
+  const problems = [];
+  let before = (start || []).filter(one => areaOf(level, one.area) && heroes.some(hero => same(hero, one.name)));
+  const fromStart = new Set(before.map(one => one.name.toLowerCase()));
+  const filled = stages.map((stage, index) => {
+    if (!stage) { problems.push(`panel ${index + 1} has no "stage"`); return null; }
+    const who = stage.who.filter(one => one.area !== GONE);
+    for (const old of before) if (!stage.who.some(one => same(one.name, old.name))) who.push({ ...old, heading: '' });
+    for (const one of who) {
+      const old = before.find(other => same(other.name, one.name));
+      if (!old) continue;
+      const far = hops(level, old.area, one.area), most = index === 0 && fromStart.has(old.name.toLowerCase()) ? 2 : 1;
+      if (far === Infinity) problems.push(`panel ${index + 1}: ${one.name} is in "${one.area}" but was in "${old.area}", and the plan has no way between them`);
+      else if (far > most) problems.push(`panel ${index + 1}: ${one.name} jumps from "${old.area}" to "${one.area}" (${far} doorways away) in one step; show them passing through, or keep them nearer`);
+    }
+    const picture = String(pictures[index] || '').toLowerCase();
+    for (const hero of heroes) if (picture.includes(hero.toLowerCase().split(/\s+/)[0]) && !who.some(one => same(one.name, hero))) problems.push(`panel ${index + 1}: the picture names ${hero}, but "stage.who" does not say where ${hero} is`);
+    const full = { camera: stage.camera, who: who.slice(0, 10) };
+    if (full.camera) {
+      const view = viewOf(level, full);
+      for (const hidden of view.unseen) if (picture.includes(lastWord(hidden.name)) && heroes.some(hero => same(hero, hidden.name))) problems.push(`panel ${index + 1}: the picture shows ${hidden.name}, but the camera in "${full.camera.area}" looking ${DIR_WORDS[full.camera.facing]} cannot see them (${hidden.why}); move or turn the camera, or move ${hidden.name}`);
+    }
+    before = full.who;
+    return full;
+  });
+  return { stages: filled, problems };
+}
+
+// What the camera of a staging sees, worked out on the grid: for each figure how far, where in
+// the frame and which way it faces; and the doors, windows and fixed things in view.
+export function viewOf(level, stage) {
+  const eye = pointOf(level, stage.camera.area, stage.camera.spot), [fx, fy] = DIRS[stage.camera.facing];
+  const length = Math.hypot(fx, fy), f = [fx / length, fy / length], right = [-f[1], f[0]];
+  const place = point => {
+    const vx = point.x - eye.x, vy = point.y - eye.y, dist = Math.hypot(vx, vy);
+    const forward = vx * f[0] + vy * f[1], side = vx * right[0] + vy * right[1];
+    const angle = Math.atan2(side, forward) * 180 / Math.PI, metres = Math.round(dist * level.cell);
+    const inView = dist < 0.8 || (forward > 0 && Math.abs(angle) <= 62);
+    return { inView, metres, depth: metres < 4 ? 'foreground' : metres < 10 ? 'middle distance' : 'background', side: dist < 0.8 || Math.abs(angle) <= 15 ? 'centre' : angle < 0 ? 'left' : 'right' };
+  };
+  const seen = [], unseen = [];
+  for (const one of stage.who) {
+    const point = pointOf(level, one.area, one.spot);
+    if (!point) continue;
+    const at = place(point);
+    // Into another room the camera sees only through a door or window that is itself in view.
+    let through = '';
+    if (one.area !== stage.camera.area && !(areaOf(level, one.area)?.kind === 'outside' && areaOf(level, stage.camera.area)?.kind === 'outside')) {
+      const gap = level.exits.find(exit => ((exit.a === stage.camera.area && exit.b === one.area) || (exit.b === stage.camera.area && exit.a === one.area)) && place(exit.at).inView);
+      if (!gap) { unseen.push({ name: one.name, why: 'a wall is between them' }); continue; }
+      through = gap.name;
+    }
+    if (!at.inView) { unseen.push({ name: one.name, why: 'they are behind or beside the camera' }); continue; }
+    let turned = '';
+    if (one.facing) {
+      const [gx, gy] = DIRS[one.facing], glen = Math.hypot(gx, gy), toEye = [eye.x - point.x, eye.y - point.y], elen = Math.hypot(...toEye) || 1;
+      const toward = (gx * toEye[0] + gy * toEye[1]) / (glen * elen), across = (gx * right[0] + gy * right[1]) / glen;
+      const frame = across > 0 ? 'the right of the frame' : 'the left of the frame';
+      turned = at.metres < 1 ? '' : toward > 0.85 ? 'facing the camera' : toward < -0.85 ? 'back to the camera, facing away from it' : toward > 0.35 ? `turned three-quarters toward the camera, facing ${frame}` : toward < -0.35 ? `seen three-quarters from behind, facing ${frame}` : `in profile, facing ${frame}`;
+    }
+    const target = one.heading ? level.exits.find(exit => exit.id === one.heading)?.name || areaOf(level, one.heading)?.name || '' : '';
+    seen.push({ name: one.name, area: one.area, ...at, turned, heading: target, through });
+  }
+  seen.sort((a, b) => a.metres - b.metres);
+  const areas = new Set([stage.camera.area, ...seen.map(one => one.area)]);
+  const exits = level.exits.filter(exit => exit.a === stage.camera.area || exit.b === stage.camera.area).map(exit => ({ name: exit.name, kind: exit.kind, look: exit.look, ...place(exit.at) })).filter(exit => exit.inView && exit.metres >= 1).sort((a, b) => a.metres - b.metres).slice(0, 4);
+  const fixed = [...level.things.map(thing => ({ name: thing.name, note: thing.note, area: thing.area, spot: thing.spot })), ...level.marks.map(mark => ({ name: mark.what, note: '', area: mark.area, spot: mark.spot }))]
+    .filter(thing => areas.has(thing.area)).map(thing => ({ name: thing.name, note: thing.note, ...place(pointOf(level, thing.area, thing.spot)) })).filter(thing => thing.inView).sort((a, b) => a.metres - b.metres).slice(0, 5);
+  return { seen, unseen, exits, things: fixed };
+}
+
+// ---- words for the models -------------------------------------------------------------------
+
+const where = (level, areaId, spot) => { const area = areaOf(level, areaId); return area ? `${spot === 'centre' ? 'the middle' : `the ${DIR_WORDS[spot]} part`} of ${area.name}` : areaId; };
+const wallWords = { n: 'north', s: 'south', e: 'east', w: 'west' };
+
+// The plan as text, for the planner, the writer and the sceptical reader.
+export function levelBrief(level, { start = null, before = Infinity } = {}) {
+  const letters = 'ABCDEFGHIJ';
+  const rows = Array.from({ length: GRID.h }, (_, y) => Array.from({ length: GRID.w }, (_, x) => { const index = level.areas.findIndex(area => x >= area.x && x < area.x + area.w && y >= area.y && y < area.y + area.h); return index < 0 ? '.' : letters[index]; }).join(''));
+  const marks = level.marks.filter(mark => mark.n < before);
+  return [
+    `THE PLACE, AS A FLOOR PLAN: "${level.name}" (plan id "${level.id}"). ${level.summary}`,
+    `Seen from above on a grid ${GRID.w} squares wide (x, west to east) and ${GRID.h} deep (y, north to south). North is up. One square is about ${level.cell} m.`,
+    rows.map(row => `  ${row}`).join('\n'),
+    'Areas:',
+    ...level.areas.map((area, index) => `- ${letters[index]} = "${area.id}" (${area.name}; ${area.kind === 'outside' ? 'outdoors' : 'indoors'}; ${area.w * level.cell} m west to east, ${area.h * level.cell} m north to south)${area.look ? `: ${area.look}` : ''}`),
+    'Ways through (the ONLY ones; a wall without one of these cannot be passed):',
+    ...(level.exits.length ? level.exits.map(exit => `- "${exit.id}" (${exit.name}; ${exit.kind}${exit.passable ? '' : ', cannot be walked through'}) in the ${wallWords[exit.side]} wall of "${exit.a}", ${exit.b ? `leading to "${exit.b}"` : `leading off the plan${exit.to ? ` to ${exit.to}` : ''}`}${exit.look ? `: ${exit.look}` : ''}`) : ['- none']),
+    ...(level.areas.some(area => area.kind === 'outside') ? ['Outdoor areas that touch are open to each other.'] : []),
+    ...(level.things.length ? ['Fixed things:', ...level.things.map(thing => `- ${thing.name}: ${where(level, thing.area, thing.spot)}${thing.note ? ` (${thing.note})` : ''}`)] : []),
+    ...(marks.length ? ['Changed by earlier chapters (still so):', ...marks.map(mark => `- ${mark.what}: ${where(level, mark.area, mark.spot)}`)] : []),
+    ...(start?.length ? ['Where everyone was when the last chapter ended:', ...start.map(one => `- ${one.name}: ${where(level, one.area, one.spot)}`)] : []),
+  ].join('\n');
+}
+
+// One line per panel, for the sceptical reader and the trace.
+export function stageLine(level, stage) {
+  if (!stage?.camera) return 'no staging';
+  return `Camera in ${where(level, stage.camera.area, stage.camera.spot)}, looking ${DIR_WORDS[stage.camera.facing]}. ${stage.who.map(one => `${one.name}: ${where(level, one.area, one.spot)}${one.facing ? `, facing ${DIR_WORDS[one.facing]}` : ''}${one.heading ? `, heading for "${one.heading}"` : ''}`).join('; ')}.`;
+}
+
+// What the painter is told about one panel, worked out from the plan. A wide or full shot gets
+// distances and the doors and fixed things in view. A nearer shot is framed by its shot size,
+// not by where the camera stands on the grid, so it gets only the order of depth, the sides and
+// who faces where, for the people its picture names; a close-up or detail gets no surroundings.
+export function stageBrief(level, stage, { size = 'wide', picture = '' } = {}) {
+  if (!level || !stage?.camera || !areaOf(level, stage.camera.area)) return [];
+  const view = viewOf(level, stage), room = areaOf(level, stage.camera.area);
+  const whole = size === 'wide' || size === 'full', tight = size === 'close' || size === 'detail';
+  const words = String(picture).toLowerCase();
+  const named = name => String(name).toLowerCase().split(/\s+/).some(word => word.length > 2 && !/^(the|and)$/.test(word) && words.includes(word));
+  const far = thing => `${thing.depth}, ${thing.side === 'centre' ? 'centre of the frame' : `${thing.side} of the frame`}`;
+  const side = one => (one.side === 'centre' ? 'centre of the frame' : `${one.side} of the frame`);
+  const rest = one => `${one.turned ? `, ${one.turned}` : ''}${one.heading ? `, moving toward ${one.heading}` : ''}.`;
+  const main = whole ? view.seen : view.seen.filter(one => named(one.name));
+  const beyond = whole || tight || !main.length ? [] : view.seen.filter(one => !named(one.name) && one.metres > main.at(-1).metres);
+  const people = whole
+    ? main.map(one => `- ${one.name}: ${one.through ? `in the next area, seen only through ${one.through}; ` : ''}${far(one)}, about ${Math.max(1, one.metres)} m from the camera${rest(one)}`)
+    : main.map((one, index) => `- ${one.name}: ${index === 0 ? 'nearest the camera' : one.metres === main[index - 1].metres ? `beside ${main[index - 1].name}, as near as they are` : `further back than ${main[index - 1].name}`}, ${side(one)}${rest(one)}`);
+  if (!people.length && !view.unseen.length) return [];
+  return [
+    'STAGING. This picture is one camera position on a floor plan that every panel of the chapter shares. Where people and things stand below is worked out from that plan and is binding; it wins over anything vaguer in the description.',
+    `The camera stands in ${where(level, stage.camera.area, stage.camera.spot)} and looks ${DIR_WORDS[stage.camera.facing]}.${room.look && !tight ? ` This place: ${room.look}` : ''}`,
+    ...people,
+    ...(people.length > 1 ? ['Keep that order of depth: whoever is listed nearer is drawn larger and in front, and nobody swaps sides.'] : []),
+    ...(beyond.length ? [`Far behind them, small, only where the frame takes it in: ${beyond.map(one => `${one.name} (${side(one)})`).join(', ')}.`] : []),
+    ...(tight ? [] : view.exits.filter(exit => whole || exit.depth !== 'foreground').map(exit => `- ${room.kind === 'outside' ? 'At the edge of this ground' : 'On the walls'}, ${whole ? far(exit) : `behind the people, ${side(exit)}`}: ${exit.name} (${exit.kind}${exit.look ? `; ${exit.look}` : ''}). Draw it there, the same as in every other panel.`)),
+    ...(whole ? view.things.map(thing => `- ${thing.name}${thing.note ? ` (${thing.note})` : ''}: ${far(thing)}.`) : []),
+    ...(view.unseen.length ? [`Not in this picture, because ${view.unseen.length > 1 ? 'they are' : 'it is'} behind the camera or behind a wall: ${view.unseen.map(one => one.name).join(', ')}. Do not draw ${view.unseen.length > 1 ? 'them' : 'it'}.`] : []),
+    ...(tight ? [] : ['Add no door, window, stairs or opening that is not listed here.']),
+  ];
+}
+
+// The level designer's brief: draw the plan for where this chapter happens, or keep the one in use.
+export function designerPrompt({ world, place, earlier, course, current, known = [], start = null, heroes = [], chapterN = 1 }) {
+  const system = [
+    'You are the level designer of a comic that is written one chapter at a time. Like a game master drawing a battle map before a session, you draw the floor plan of the place where the next chapter happens. The writer must then move the characters through your doors, and the painter draws every panel from your plan, so that readers always know where everyone is and how they got there. Readers never see the plan itself.',
+    `The plan is a top-down grid ${GRID.w} squares wide (x from 0 in the west) and ${GRID.h} deep (y from 0 in the north). North is up. You choose how many metres one square is ("cell", 1 to 100) so that the whole place fits: a diner is about 2, a village street about 5, a stretch of valley about 50.`,
+    'Rules:',
+    '- Areas are rectangles of whole squares that never overlap: rooms, corridors, and the outdoor ground directly outside (street, yard, car park). Always include what lies just outside each way out of a building, so that leaving it can be shown. 2 to 8 areas; they need not fill the grid.',
+    '- Two areas that are joined by a way through must share a wall on the grid (their rectangles touch along a side). Every area can be reached.',
+    '- Ways through are doors, openings, stairs, gates, hatches and paths, each joining two areas ("a" and "b"), or leading off the plan ("b": null, with "side" n, e, s or w and "to" saying where). Windows go in the same list with "kind": "window"; they can be seen through but not walked through.',
+    '- Lay it out the ordinary way such a place is built, so nobody is surprised: a kitchen behind the counter with a back door to the yard, a front door onto the street. Respect everything earlier chapters showed or said about the place (a door mentioned at the rear is at the rear).',
+    '- "look" is for the painter: materials, colours and light of an area in at most 30 words; for a way through, what it looks like in at most 20 words (e.g. green double swing doors with round windows), so it is drawn the same every time.',
+    '- "things" are the few fixed things that matter for moving and hiding: counter, rows of booths, a parked truck, a frozen fountain. At most 10, each in an area and a part of it ("spot": centre, n, ne, e, se, s, sw, w or nw).',
+    '- "start" says where each hero, and anyone else present, is as the chapter begins.',
+    'If a plan is in use and the chapter stays in that place, do not redraw it: answer { "use": "<its id>", "start": [...] }. If the chapter returns to a place with an earlier plan, use that one the same way. Draw a new plan only when the chapter happens somewhere no plan covers; then include the way the heroes arrive as a way through.',
+    'Reply with one JSON object only:',
+    '{ "use": "id of an existing plan, or empty", "level": null or { "name": "short name of the place", "summary": "one sentence", "cell": 2, "areas": [ { "id": "short-id", "name": "...", "kind": "room | outside", "x": 0, "y": 0, "w": 6, "h": 5, "look": "..." } ], "exits": [ { "id": "short-id", "name": "...", "kind": "door | opening | window | stairs | gate | hatch | path", "a": "area id", "b": "area id or null", "side": "", "to": "", "look": "..." } ], "things": [ { "name": "...", "area": "area id", "spot": "centre", "note": "" } ] }, "start": [ { "name": "...", "area": "area id", "spot": "centre" } ] }',
+  ].join('\n');
+  const user = [
+    `WORLD:\n${world.map(line => `- ${line}`).join('\n')}`,
+    `HEROES: ${heroes.join(', ')}`,
+    place ? `WHERE THEY ARE NOW (from the story's notes): ${place}` : '',
+    earlier ? `WHAT THE LAST CHAPTER SHOWED OF THE PLACE (pictures and words, in order):\n${earlier}` : '',
+    current ? `THE PLAN IN USE:\n${levelBrief(current, { start, before: chapterN })}` : 'There is no plan in use yet.',
+    known.length ? `EARLIER PLANS (reusable by id): ${known.map(level => `"${level.id}" (${level.name})`).join(', ')}` : '',
+    course ? `WHAT HAPPENS IN THE NEXT CHAPTER:\n${course}` : '',
+  ].filter(Boolean).join('\n\n');
+  return { system, user };
+}
+
+// What the writer is told about staging, added to the narrator's instructions when a plan exists.
+export const STAGING_RULES = [
+  'STAGING ON THE FLOOR PLAN. The user message holds a floor plan of the place. It is the truth about this place: the pictures are drawn from it, so write the chapter as moves on that plan.',
+  '- Every panel carries a "stage": { "camera": { "area": "area id", "spot": "centre | n | ne | e | se | s | sw | w | nw", "facing": "n | ne | e | se | s | sw | w | nw" }, "who": [ { "name": "exactly the name used in the picture", "area": "area id", "spot": "centre | n | ne | ...", "facing": "the compass direction they face", "heading": "id of the way through or area they are moving toward, or empty" } ] }. "who" lists everyone and everything that matters in the scene at that moment, in the frame or not: each hero, other people, a crowd (as one entry), a creature, a hazard such as a spill or a fire, an important object. Whoever a panel leaves out stays where the panel before left them; to take someone out of the scene give them "area": "gone".',
+  '- People move only through the ways the plan lists. Between one panel and the next, anyone moves at most through one doorway into the neighbouring area. There is no door, window, corridor or shortcut that the plan does not have; if the heroes need one that is not there, they do not get it.',
+  '- Work out the route before you write. To get away, the heroes head for a way out that lies away from whoever is after them, and each panel shows them nearer to it. They never run toward the people they flee, and a pursuer does not turn up ahead of them unless the plan gives it another way round and a panel shows it. Anything the heroes put down to slow a pursuer (a spill, a barricade, a shut door) lies between them and the pursuer, never across their own way out.',
+  '- The first time a way out matters, the picture shows it where the plan puts it, and a caption or a line says in plain words where it is ("the kitchen door, behind the counter at the back"). The reader must know where the heroes are going before they get there.',
+  '- When the heroes pass into another area, the next picture is set there with the way they came through visible behind them, and the caption opens by saying where they are now and how they got there ("Through the kitchen and out of the back door into the yard.").',
+  '- When people move through the place, one panel (usually the first) is wide enough to show the room, where everyone stands in it, and the way out they are about to use.',
+  '- Choose each camera so that it sees what the panel is about: stand it where a person could stand, and face it toward the people in the picture. Whoever is behind the camera is not in the picture. Whoever speaks in a panel must not have their back to the camera: stand the camera where it sees their face. Vary the camera from panel to panel.',
+  '- The "picture" text must agree with the stage: say who is nearer and who is further, who faces whom, and what is behind them, using the plan\'s own names for rooms and doors.',
+  '- "changes" (top level) lists lasting physical changes this chapter made to the place: [ { "area": "area id", "spot": "...", "what": "plain words, e.g. hot soup spilled across the floor, slippery" } ]. Empty when there are none.',
+].join('\n');

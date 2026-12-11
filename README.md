@@ -26,6 +26,19 @@ simpler prompt, then to the previous art marked "late"; a chapter that cannot be
 attempts pauses the story. Every step is saved, and a lease with a heartbeat lets a later tick pick
 up a job whose instance died.
 
+Before a chapter is written, a level designer call draws the place it happens in as a floor plan
+(`server/level.mjs`): rooms and outdoor ground as rectangles on a 12 by 8 grid with north up, the
+doors, windows and paths between them, and the fixed things in them. Code refuses a plan with
+overlapping rooms, a door between rooms that do not touch, or a room nobody can reach. The
+narrator gets the plan and gives every panel a staging (where the camera stands and looks, where
+everyone is, which way they face and where they are heading); code refuses a chapter in which
+someone moves further than one doorway between panels or a hero is where the camera cannot see
+them. The painter is then told, worked out on the grid, who is in front, who is behind, who faces
+the camera and which door is on the far wall. Where a chapter ends and what it changed in the
+place (a spill, a broken door) is kept for the next one. Plans are kept per story and reused when
+the heroes stay or return; the desk's Levels tab shows each plan and each panel's positions and
+lets the director redraw a plan. Readers never get any of it.
+
 A new story can begin with a founding vote (`server/genesis.mjs`): readers answer nine questions
 (the age, the place, how hard the physics are, magic, tone, the company, the lead, the objective,
 the opposition), and one model call turns the winners into the story's bible: world, rules, cast

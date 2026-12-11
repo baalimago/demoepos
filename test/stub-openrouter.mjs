@@ -58,7 +58,7 @@ const IMAGE_MODELS = [
   { id: 'recraft/recraft-v2', name: 'Recraft V2', supported_parameters: { aspect_ratio: { type: 'enum', values: ['16:9', '4:5', '3:2'] } } },
 ];
 
-export function startStub({ fail = () => false, anatomy = () => false, creature = false, catalogue = false } = {}) {
+export function startStub({ fail = () => false, anatomy = () => false, creature = false, catalogue = false, stagingJump = false, badPlan = false } = {}) {
   const calls = [];
   const server = http.createServer(async (req, res) => {
     const chunks = [];
@@ -129,6 +129,28 @@ export function startStub({ fail = () => false, anatomy = () => false, creature 
         const cast = { cast: [{ name: 'Ines Varga', sheet: sheet('woman', 15), look: 'A woman of thirty, wiry, cropped silver hair, long plum coat and one brass glove.' }, { name: 'Pilot', sheet: sheet('clockwork heron', 7) }] };
         return reply(200, { id: 'gen-cast', model: body.model, choices: [{ message: { content: JSON.stringify(cast) } }], usage: { prompt_tokens: 500, completion_tokens: 300, total_tokens: 800, cost: 0.004 } });
       }
+      if (/You are the level designer/.test(body.messages[0].content)) {
+        const designs = calls.filter(c => /You are the level designer/.test(c.body.messages?.[0]?.content || '')).length;
+        const user = body.messages[1].content;
+        // With badPlan, the first plan ever asked for has two rooms on top of each other; the engine sends it back once.
+        const overlap = badPlan && designs === 1;
+        const level = {
+          name: 'The drowned bell tower', summary: 'Open water around a drowned bell tower with one door at the waterline.', cell: 3,
+          areas: [
+            { id: 'water', name: 'the open water', kind: 'outside', x: 0, y: 0, w: 8, h: 8, look: 'Black water under a grey sky, roofs breaking the surface.' },
+            { id: 'tower', name: 'the bell tower', kind: 'room', x: overlap ? 6 : 8, y: 2, w: 4, h: 4, look: 'A round stone room, green with weed, a bell rope hanging.' },
+          ],
+          exits: [
+            { id: 'tower-door', name: 'the tower door', kind: 'door', a: 'water', b: 'tower', look: 'a low arched oak door, half under water' },
+            { id: 'tower-slit', name: 'the arrow slit', kind: 'window', a: 'tower', b: 'water' },
+            { id: 'channel', name: 'the channel', kind: 'path', a: 'water', b: null, side: 'west', to: 'the harbour' },
+          ],
+          things: [{ name: 'a Tidewarden cutter', area: 'water', spot: 'ne', note: 'idling, lamps lit' }, { name: 'junk', area: 'nowhere' }],
+        };
+        const start = [{ name: 'Mara', area: 'water', spot: 'centre' }, { name: 'Odo', area: 'water', spot: 'centre' }];
+        const answer = /THE PLAN IN USE:/.test(user) ? { use: 'the-drowned-bell-tower', level: null, start } : { use: '', level, start };
+        return reply(200, { id: 'gen-level', model: body.model, choices: [{ message: { content: JSON.stringify(answer) } }], usage: { prompt_tokens: 900, completion_tokens: 300, total_tokens: 1200, cost: 0.004 } });
+      }
       if (/You plan one chapter/.test(body.messages[0].content)) {
         const courses = { courses: [{ summary: 'Mara drops the lantern and it sinks; Odo rows for the tower.' }, { summary: 'Mara sets the lantern on the thwart and they sit very still until the shape passes.' }, { summary: 'The lantern explodes for no reason.' }] };
         return reply(200, { id: 'gen-plan', model: body.model, choices: [{ message: { content: JSON.stringify(courses) } }], usage: { prompt_tokens: 700, completion_tokens: 120, total_tokens: 820, cost: 0.003 } });
@@ -165,6 +187,14 @@ export function startStub({ fail = () => false, anatomy = () => false, creature 
         facts: [`Fact from chapter ${n}.`],
         state: { when: `dusk, day ${n}`, weather: 'cold drizzle, about 5 degrees', place: 'a skiff by the drowned bell tower', supplies: 'half a loaf, no dry matches', forces: 'the lantern is awake', people: [{ name: 'Mara', condition: 'wet, hungry, steady' }, { name: 'Odo', condition: 'burned hand, frightened' }] },
       };
+      // With a floor plan in the brief the narrator stages every panel on it.
+      if (/STAGING ON THE FLOOR PLAN/.test(body.messages[0].content)) {
+        const boat = facing => [{ name: 'Mara', area: 'water', spot: 'centre', facing, heading: 'tower-door' }, { name: 'Odo', area: 'water', spot: 'centre', facing }];
+        script.panels[0].stage = { camera: { area: 'water', spot: 'sw', facing: 'ne' }, who: [...boat('e'), { name: 'the shape below', area: 'water', spot: 'w', facing: 'e' }] };
+        script.panels[1].stage = { camera: { area: 'water', spot: 'w', facing: 'east' }, who: boat('w') };
+        script.panels[2].stage = { camera: { area: 'water', spot: 'centre', facing: 'w' }, who: [{ name: 'Mara', area: stagingJump ? 'nowhere' : 'water', spot: 'centre', facing: 'w' }] };
+        script.changes = [{ area: 'water', spot: 'centre', what: `lamp oil spilled on the water in chapter ${n}` }];
+      }
       // The three-question style: the narrator is asked for "questions" instead of a dilemma.
       if (/"questions": \[ exactly 3 questions/.test(body.messages[0].content) && !last) {
         delete script.dilemma; delete script.options;

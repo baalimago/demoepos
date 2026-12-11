@@ -9,6 +9,7 @@ import { config } from './config.mjs';
 export const ROLES = [
   { id: 'text', kind: 'text', label: 'Narrator', does: 'Writes each chapter. Also builds the world and the cast when a story is founded.' },
   { id: 'plan', kind: 'text', label: 'Planner', does: 'Sketches three courses a chapter could take.', follows: 'text' },
+  { id: 'level', kind: 'text', label: 'Level designer', does: 'Draws the floor plan of the place a chapter happens in: rooms, doors, windows and where everyone stands.', follows: 'text' },
   { id: 'judge', kind: 'text', label: 'Judge of realism', does: 'Picks the most plausible course. A cheap model will do.', follows: 'text' },
   { id: 'check', kind: 'text', label: 'Sceptical reader', does: 'Tries to break the chapter\'s vote before readers see it.', follows: 'text' },
   { id: 'vision', kind: 'vision', label: 'Picture check', does: 'Looks at every painted picture: faces for the lettering, anatomy, who is who.', follows: 'text' },
@@ -17,7 +18,7 @@ export const ROLES = [
 ];
 const ROLE = Object.fromEntries(ROLES.map(role => [role.id, role]));
 // The ledger step of a chat call decides its role; everything else is the narrator's model.
-const STEP_ROLE = { plan: 'plan', judge: 'judge', check: 'check', look: 'vision' };
+const STEP_ROLE = { plan: 'plan', level: 'level', judge: 'judge', check: 'check', look: 'vision' };
 export const roleOfStep = step => STEP_ROLE[step] || 'text';
 
 const fromEnv = role => ({ text: config.textModel, judge: config.judgeModelOwn, vision: config.visionModelOwn, image: config.imageModel, music: config.musicModel }[role] || '');

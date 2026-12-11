@@ -305,7 +305,7 @@ const DESK = {
   dials: 'story.direct', models: 'story.direct', 'draft/save': 'story.direct', 'draft/publish': 'story.direct', option: 'story.direct', pause: 'story.direct', resume: 'story.direct',
   'soundtrack/remove': 'story.direct', 'genesis/close': 'story.direct', 'pitch/count': 'story.direct', 'pitch/proceed': 'story.direct', 'pitch/reroll': 'story.direct',
   generate: 'story.generate', 'draft/rewrite': 'story.generate', repaint: 'story.generate', 'cast/sheets': 'story.generate', soundtrack: 'story.generate', 'chapter/rewrite': 'story.generate', relayout: 'story.generate',
-  restart: 'story.restart', letters: 'story.letter', effect: 'story.letter',
+  restart: 'story.restart', letters: 'story.letter', effect: 'story.letter', level: 'story.direct',
   'comment/remove': 'comment.moderate', 'box/status': 'suggestion.moderate', 'box/remove': 'suggestion.moderate', 'suggestion/approve': 'suggestion.moderate', 'suggestion/reject': 'suggestion.moderate',
   role: 'iam.manage', 'users/role': 'iam.manage', 'users/status': 'iam.manage',
   'users/signout': 'user.ban', 'users/ban': 'user.ban', 'users/unban': 'user.ban', 'users/content/remove': 'user.ban', 'users/delete': 'user.delete',
@@ -423,6 +423,7 @@ async function admin(req, res, pathname) {
     case 'draft/publish': engine.publishDraft(); break;
     case 'draft/rewrite': job = engine.rewriteDraft(body.note); break;
     case 'repaint': job = engine.repaint(body.chapter, body.panel, body.note); break;
+    case 'level': engine.saveLevel(body.id, body.level); break;
     case 'letters': engine.setLetters(body.chapter, body.panel, body.spots); break;
     case 'effect': engine.setEffect(body.chapter, body.panel, body.effect, body.at, body.wind, body.sfx); break;
     case 'cast/sheets': job = engine.writeSheets(body.note); break;

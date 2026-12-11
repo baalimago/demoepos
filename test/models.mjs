@@ -69,7 +69,7 @@ try {
   // Chapter 1 with the defaults: Nano Banana 3 paints, everything else follows the narrator.
   await fetch(`${base}/api/tick`, { method: 'POST' });
   let state = await until(s => s.story && currentOf(s)?.state === 'open', 'chapter 1 poll');
-  assert.deepEqual(state.models, { text: 'google/gemini-4-neon', plan: 'google/gemini-4-neon', judge: 'google/gemini-4-neon', check: 'google/gemini-4-neon', vision: 'google/gemini-4-neon', image: 'google/gemini-nano-banana-3', music: 'google/lyria-3-clip-preview' });
+  assert.deepEqual(state.models, { text: 'google/gemini-4-neon', plan: 'google/gemini-4-neon', level: 'google/gemini-4-neon', judge: 'google/gemini-4-neon', check: 'google/gemini-4-neon', vision: 'google/gemini-4-neon', image: 'google/gemini-nano-banana-3', music: 'google/lyria-3-clip-preview' });
   assert.equal(state.modelRoles.list.find(role => role.id === 'judge').from, 'text');
   const first = images();
   assert.ok(first.length >= 5, 'a sheet, three panels and one repaint');

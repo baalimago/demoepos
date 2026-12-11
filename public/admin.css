@@ -296,3 +296,12 @@ legend { padding: 0 8px; font-size: 12px; letter-spacing: .1em; text-transform: 
 .desk .courses button.course { display: grid; gap: 2px; text-align: left; font-weight: 400; min-height: 0; padding: 9px 12px; border-width: 1px; }
 .desk .courses button.course.picked { border-color: var(--sea); opacity: 1; }
 .course span { font-size: 14px; color: #d7e3ee; }
+
+/* Levels: the floor plan beside the picture painted from it. */
+.level-view { display: grid; grid-template-columns: minmax(0, 1.5fr) minmax(0, 1fr); gap: 20px; align-items: start; margin: 12px 0; }
+@media (max-width: 900px) { .level-view { grid-template-columns: minmax(0, 1fr); } }
+.plan { display: block; width: 100%; height: auto; border: 1px solid #2d4963; border-radius: 8px; }
+.plan text { font-family: inherit; }
+.level-view .art { width: 100%; border-radius: 6px; margin: 0 0 10px; }
+.told { margin: 6px 0 10px; padding-left: 20px; } .told li { margin: 4px 0; }
+textarea.mono { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 13px; }

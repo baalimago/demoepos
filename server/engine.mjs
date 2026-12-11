@@ -15,6 +15,7 @@ import { startJob, getJob } from './jobs.mjs';
 import { chatJson, paint, setMeter, compose, setTracer, markCall } from './openrouter.mjs';
 import * as trace from './trace.mjs';
 import { makeCopy, makeVariants } from './images.mjs';
+import { cleanLevel, cleanStage, cleanChanges, checkStaging, levelBrief, stageBrief, stageLine, designerPrompt, STAGING_RULES, slug, cleanSpot } from './level.mjs';
 import { ROLES, QUALITIES, modelOf, setChooser, catalogue, checkChoices, painterAbilities } from './models.mjs';
 import {
   admitVoter, appendCost, appendCostNote, readCostNotes, castVote, claim, loadChapter, readCosts, loadStory, readJson, readVote, saveChapter, saveStory, storyDir, tally, writeBytes, writeJson, clearVotes,
@@ -172,7 +173,7 @@ export function costSummary(recent = 0) {
     const cost = entry.costUsd || 0;
     sum.totalUsd += cost;
     if (String(entry.at).startsWith(month)) sum.monthUsd += cost;
-    const kind = { write: 'text', check: 'text', plan: 'text', judge: 'text', genesis: 'text', cast: 'text', music: 'music', sheet: 'art', model: 'art', paint: 'art', repaint: 'art', look: 'vision' }[entry.step] || 'other';
+    const kind = { write: 'text', check: 'text', plan: 'text', judge: 'text', level: 'text', genesis: 'text', cast: 'text', music: 'music', sheet: 'art', model: 'art', paint: 'art', repaint: 'art', look: 'vision' }[entry.step] || 'other';
     sum.byStep[kind] = round((sum.byStep[kind] || 0) + cost);
     sum.byModel[entry.model || 'unknown'] = round((sum.byModel[entry.model || 'unknown'] || 0) + cost);
     // The per-chapter table covers the story that is running now, not archived ones.
@@ -853,6 +854,8 @@ async function runChapter({ owner, log }) {
       chapter.textModel = written.model;
       chapter.usedNote = written.note;
       chapter.plan = written.plan;
+      chapter.level = written.level;
+      chapter.sceneStart = written.sceneStart;
       saveChapter(STORY_ID, chapter);
       log({ step: 'write', ok: true, cost: written.cost, model: written.model, checks: written.checks });
     } catch (error) {
@@ -941,6 +944,7 @@ function publish(story, chapter) {
   saveChapter(STORY_ID, chapter);
   saveStory({
     ...(last ? { ...story, status: 'ended', resumeTo: undefined } : withStatus(story, 'running')),
+    ...sceneAfter(story, chapter),
     nextNote: chapter.usedNote && chapter.usedNote === story.nextNote ? '' : story.nextNote,
     facts: [...story.facts, ...(chapter.script.facts || [])].slice(-40),
     state: chapter.script.state || story.state || null,
@@ -948,6 +952,20 @@ function publish(story, chapter) {
     marks: [...(story.marks || []), ...(chapter.script.consequences || []).map(text => ({ n: chapter.n, text }))].slice(-30),
   });
 }
+
+// The floor plan a chapter used goes back on the story with the lasting changes the chapter
+// made to the place, and where everyone stood in its last panel is where the next one begins.
+function sceneAfter(story, chapter) {
+  if (!chapter.level) return {};
+  const marks = [...(chapter.level.marks || []).filter(mark => mark.n !== chapter.n), ...(chapter.script.changes || []).map(change => ({ ...change, n: chapter.n }))].slice(-12);
+  const level = { ...chapter.level, marks };
+  const who = (chapter.script.panels.at(-1)?.stage?.who || []).map(({ name, area, spot }) => ({ name, area, spot }));
+  const levels = Object.fromEntries(Object.entries({ ...(story.levels || {}), [level.id]: level }).slice(-12));
+  return { levels, scene: who.length ? { n: chapter.n, level: level.id, who } : story.scene || null };
+}
+// Where a chapter begins: the scene the chapter before it left. A chapter that is written again
+// starts from where it started the first time, not from its own ending.
+const sceneBefore = (story, chapter) => (chapter.sceneStart !== undefined ? chapter.sceneStart : story.scene && story.scene.n < chapter.n ? story.scene : null);
 
 // Paints every panel of the current chapter again without touching its state (admin: "repaint").
 // With `only` (a panel index) just that panel is painted again, and `wish` is the director's
@@ -1120,6 +1138,7 @@ async function paintOne(story, chapter, index, first, fail, complaint = [], step
   // tends to copy a reference's composition, so those are painted from the cast sheet alone.
   const scene = room > sheet.length && index > 0 && first && shot.size !== 'close' && shot.size !== 'detail' ? artReference(first) : [];
   const lettered = Boolean(panel.caption || panel.lines?.length);
+  const staging = stageBrief(chapter.level, panel.stage, { size: shot.size, picture });
   const extras = [...Object.entries(story.extras || {}).map(([name, look]) => ({ name, look })), ...(chapter.script.extras || [])];
   // Whoever has been met before, or is marked as coming back, is painted from their own model sheet.
   const lastWord = name => modelKey(name).split(/\s+/).at(-1);
@@ -1128,8 +1147,8 @@ async function paintOne(story, chapter, index, first, fail, complaint = [], step
   const id = artId(chapter.n, index);
   const tag = { panel: index + 1, art: id, round: round + 1, ...(complaint.length ? { why: complaint.join(' ').slice(0, 300) } : {}) };
   const tries = [
-    () => paint({ step, tag: { ...tag, refs: sheet.length + scene.length + models.length }, prompt: panelPrompt(story, picture, { wide, sheet: sheet.length > 0, scene: scene.length > 0, complaint, shot, lettered, extras, wish, models: models.map((model, i) => ({ name: model.name, at: sheet.length + scene.length + i + 1 })) }), references: [...sheet, ...scene, ...models.map(model => model.ref)], aspectRatio: wide ? '16:9' : '4:5' }),
-    () => paint({ step, tag: { ...tag, refs: 0, plain: true }, prompt: panelPrompt(story, picture, { wide, simple: true, complaint, shot, lettered, extras, wish }), aspectRatio: wide ? '16:9' : '4:5' }),
+    () => paint({ step, tag: { ...tag, refs: sheet.length + scene.length + models.length }, prompt: panelPrompt(story, picture, { wide, sheet: sheet.length > 0, scene: scene.length > 0, complaint, shot, lettered, extras, wish, staging, models: models.map((model, i) => ({ name: model.name, at: sheet.length + scene.length + i + 1 })) }), references: [...sheet, ...scene, ...models.map(model => model.ref)], aspectRatio: wide ? '16:9' : '4:5' }),
+    () => paint({ step, tag: { ...tag, refs: 0, plain: true }, prompt: panelPrompt(story, picture, { wide, simple: true, complaint, shot, lettered, extras, wish, staging }), aspectRatio: wide ? '16:9' : '4:5' }),
   ];
   for (const attempt of tries) {
     try { return { ...(await attempt()), id }; } catch (error) { fail('paint', error); }
@@ -1305,7 +1324,7 @@ export function cleanShot(raw, index = 0) {
   };
 }
 
-function panelPrompt(story, picture, { wide, sheet = false, scene = false, simple = false, complaint = [], shot = null, lettered = true, extras = [], models = [], wish = '' }) {
+function panelPrompt(story, picture, { wide, sheet = false, scene = false, simple = false, complaint = [], shot = null, lettered = true, extras = [], models = [], wish = '', staging = [] }) {
   const inScene = story.cast.filter(c => picture.toLowerCase().includes(c.name.split(' ')[0].toLowerCase()));
   const plan = cleanShot(shot, wide ? 0 : 1);
   const tight = plan.size === 'close' || plan.size === 'detail';
@@ -1328,6 +1347,7 @@ function panelPrompt(story, picture, { wide, sheet = false, scene = false, simpl
     ...(scene ? [`The ${sheet ? 'second' : ''} attached image is an earlier panel of the same scene. Use it only for continuity: the same place, time of day, clothes and props. Do NOT reuse its composition, poses, framing or background layout. This panel has its own camera, given above, and must look clearly different at a glance.`] : []),
     ...models.map(model => `Attached image number ${model.at} is the model sheet of ${model.name}, drawn beside a grey silhouette of a grown person for scale. Match its shape and colours, and above all its size against people, exactly. Do not draw the grey silhouette.`),
     'Positions: put everyone and everything exactly where the description says (behind, below, at the far end, how far away), and have each creature face and attend to what the description says it attends to. A creature said to be unaware of the people does not look at them.',
+    ...staging,
     'Scale: every creature, machine and person keeps the size its description gives, measured against the people in the picture. Something far away is smaller only by perspective, never a different size of thing; something said to be bear-sized is never drawn as big as a house or as small as a dog.',
     ...(tight ? [] : [`Setting, for reference only (show no more of it than this shot needs): ${story.world[0]}`]),
     lettered
@@ -1525,7 +1545,7 @@ function narratorPrompt(story, chapter) {
 const text = (value, max) => String(value ?? '').replace(/\s+/g, ' ').trim().slice(0, max);
 
 // Returns a cleaned script or throws with a message the narrator can act on.
-export function validateScript(raw, { last = false, strict = false, known = '', tempo = 'free', asking = false, layout = null, cast = [] } = {}) {
+export function validateScript(raw, { last = false, strict = false, known = '', tempo = 'free', asking = false, layout = null, cast = [], level = null, start = [] } = {}) {
   const problems = [];
   const script = {
     title: text(raw?.title, 80), recap: text(raw?.recap, 500), dilemma: last ? '' : text(raw?.dilemma, 220),
@@ -1547,8 +1567,18 @@ export function validateScript(raw, { last = false, strict = false, known = '', 
     const picture = text(panel?.picture, 500);
     if (!caption && !lines.length) problems.push('a panel has neither caption nor lines');
     if (picture.length < 15) problems.push('a panel has no "picture" description');
-    script.panels.push({ picture, shot: cleanShot(panel?.shot, script.panels.length), caption, lines });
+    script.panels.push({ picture, shot: cleanShot(panel?.shot, script.panels.length), caption, lines, ...(panel?.stage ? { stage: panel.stage } : {}) });
   }
+  // Staging on the floor plan: every panel says where the camera and everyone stands, and code
+  // checks the moves against the plan's doors. Without a plan only the shape is kept.
+  if (level) {
+    const staging = [];
+    const stages = script.panels.map((panel, index) => cleanStage(panel.stage, level, staging, `panel ${index + 1}: `));
+    const checked = checkStaging(level, stages, { start, heroes: cast, pictures: script.panels.map(panel => panel.picture) });
+    script.panels.forEach((panel, index) => { panel.stage = checked.stages[index]?.camera ? checked.stages[index] : null; });
+    script.changes = cleanChanges(raw?.changes, level);
+    if (strict) problems.push(...[...staging, ...checked.problems].slice(0, 6));
+  } else script.panels.forEach(panel => { if (panel.stage) panel.stage = cleanStage(panel.stage); });
   script.extras = cleanExtras(raw?.extras);
   if (strict && cast.length) {
     // The page must be readable: whoever speaks is in the picture, and whoever is not a hero
@@ -1626,8 +1656,9 @@ export function cleanExtras(raw) {
 // The fail-safe for decision points: a second reader with no stake in the script tries to break
 // the dilemma (an obvious free way out, a price that is not real, an option nobody would take).
 // Returns the problems it found; an empty list passes. A failed check never blocks a chapter.
-async function critique(story, script) {
-  const system = script.questions?.length ? [
+async function critique(story, script, level = null) {
+  const space = level ? '\nAlso check the space, using the floor plan and the staging given with each panel: flag it when someone moves toward the people or the danger they are getting away from; when a pursuer or a crowd is suddenly ahead of them or changes side without a way round; when something the heroes put down to block pursuers lies across their own way out; when they go through a door the reader was never shown or told about; or when they are somewhere new and the page does not say how they got there.' : '';
+  const system = (script.questions?.length ? [
     'You are a sceptical, practical reader checking the vote at the end of a comic chapter before readers see it. Readers answer three small questions about what happens next; each has three one-sentence alternatives, and the winner of every question will happen in the next chapter. You did not write it and you are hard to please. Judge by common sense and by how real people and the real world behave.',
     'Try to break it:',
     '1. Could each alternative plausibly happen next, given what the panels show and what is still true from earlier chapters? Flag any that contradicts the chapter, or that makes no physical or human sense.',
@@ -1646,13 +1677,14 @@ async function critique(story, script) {
     '5. Is it forced? Does the dilemma rest on a scarcity, rule or coincidence invented in this chapter just to create a choice?',
     '6. Does every option answer the question that is asked, using only what the chapter shows?',
     'Also read the three panels themselves as a stranger who sees only the pictures, captions and lines of this chapter. Flag it when a danger that is close in one panel is missing or ignored in the next without the page saying where it went; when someone reacts in a way that makes no sense for what the pictures show (calm, idle or fussing with clothes beside something that can kill them) and no caption gives the reason; or when you cannot tell where people and threats are relative to each other.',    'Be concrete and brief. Reply with one JSON object only: { "verdict": "ok" or "redo", "problems": [ up to 4 short sentences, each naming the flaw and the common-sense reason ], "better": "one sentence suggesting what these people would really be torn about here, or empty" }. Say "redo" only for flaws a normal reader would notice; small quibbles are "ok".',
-  ].join('\n');
+  ].join('\n')) + space;
   const user = [
     `WORLD: ${story.world.slice(0, 3).join(' ')}`,
     story.rules?.length ? `RULES OF THIS WORLD: ${story.rules.join(' ')}` : '',
     story.objective ? `WHAT THE HEROES ARE AFTER: ${story.objective}` : '',
     story.marks?.length ? `STILL TRUE FROM EARLIER CHAPTERS:\n${story.marks.map(mark => `- ${mark.text}`).join('\n')}` : '',
-    `THE CHAPTER, "${script.title}":\n${script.panels.map((panel, index) => `Panel ${index + 1}. Picture: ${panel.picture}${panel.caption ? `\nCaption: ${panel.caption}` : ''}${panel.lines.map(line => `\n${line.speaker}: ${line.text}`).join('')}`).join('\n')}`,
+    level ? levelBrief(level) : '',
+    `THE CHAPTER, "${script.title}":\n${script.panels.map((panel, index) => `Panel ${index + 1}. Picture: ${panel.picture}${level && panel.stage ? `\nStaging: ${stageLine(level, panel.stage)}` : ''}${panel.caption ? `\nCaption: ${panel.caption}` : ''}${panel.lines.map(line => `\n${line.speaker}: ${line.text}`).join('')}`).join('\n')}`,
     ...(script.questions?.length
       ? [`THE THREE QUESTIONS PUT TO READERS:\n${script.questions.map((ask, index) => `${index + 1}. ${ask.about}\n${ask.options.map(option => `   - ${option.label}`).join('\n')}`).join('\n')}`]
       : [`THE QUESTION PUT TO READERS: ${script.dilemma}`, `THE OPTIONS:\n${script.options.map((option, index) => `${index + 1}. ${option.label}: ${option.detail}`).join('\n')}`]),
@@ -1709,15 +1741,71 @@ async function planCourse(situation) {
   }
 }
 
+// The level designer: one cheap call per chapter, after its course is known. It keeps the floor
+// plan in use when the chapter stays put, takes out an earlier one when the heroes return to a
+// place, or draws a new one. A new plan is checked in code (rooms that overlap, doors between
+// rooms that do not touch, rooms nobody can reach) and sent back once. A failure never blocks
+// the chapter: it is then written and painted without a plan, as chapters were before.
+async function designLevel(story, chapter, course, scene) {
+  const levels = story.levels || {};
+  const snapshot = level => ({ ...level, marks: (level.marks || []).filter(mark => mark.n < chapter.n) });
+  const current = scene && levels[scene.level] ? snapshot(levels[scene.level]) : null;
+  const previous = loadChapter(STORY_ID, chapter.n - 1);
+  const heroes = story.cast.map(member => member.name);
+  const prompt = designerPrompt({
+    world: story.world, place: story.state?.place || '', heroes, chapterN: chapter.n, current, start: scene?.who || null,
+    known: Object.values(levels).filter(level => level.id !== current?.id),
+    earlier: previous?.script ? previous.script.panels.map((panel, index) => `${index + 1}. ${panel.picture}${panel.caption ? ` Caption: ${panel.caption}` : ''}${panel.lines.map(line => ` ${line.speaker}: ${line.text}`).join('')}`).join('\n') : '',
+    course: course || (chapter.chosen ? (chapter.chosen.picks?.length ? chapter.chosen.picks.map(pick => pick.label).join(' ') : chapter.chosen.label) : story.opening),
+  });
+  let cost = 0, complaint = '';
+  for (let round = 0; round < 2; round += 1) {
+    let reply;
+    try {
+      reply = await chatJson({ step: 'level', system: prompt.system, user: complaint ? `${prompt.user}\n\nYour previous plan was rejected: ${complaint}. Send the full corrected JSON.` : prompt.user, maxTokens: 6000, temperature: 0.3, reasoning: 'low', tag: { round: round + 1 } });
+    } catch { break; }
+    cost += reply.cost;
+    const use = slug(reply.value?.use);
+    let level = null, made = false;
+    if (use && levels[use] && !reply.value?.level?.areas?.length) level = use === current?.id ? current : snapshot(levels[use]);
+    else {
+      let id = slug(reply.value?.level?.name) || 'place';
+      if (levels[id]) { const base = id.slice(0, 24); let k = 2; while (levels[`${base}-${k}`]) k += 1; id = `${base}-${k}`; }
+      const drawn = cleanLevel(reply.value?.level, id);
+      if (drawn.problems.length) {
+        complaint = drawn.problems.slice(0, 6).join('; ');
+        markCall(reply.span, { verdict: 'rejected', why: `The check in code refused the plan: ${complaint}` });
+        continue;
+      }
+      level = { ...drawn.level, madeIn: chapter.n };
+      made = true;
+    }
+    // Where the chapter begins: on a plan that stays in use, where the last chapter left everyone.
+    const said = (Array.isArray(reply.value?.start) ? reply.value.start : []).map(one => ({ name: text(one?.name, 50), area: slug(one?.area), spot: cleanSpot(one?.spot) })).filter(one => one.name && level.areas.some(area => area.id === one.area)).slice(0, 10);
+    const start = !made && scene && level.id === scene.level ? scene.who : said;
+    markCall(reply.span, { verdict: 'accepted', why: made ? `A new floor plan, "${level.name}": ${level.areas.length} areas and ${level.exits.length} ways through. The writer must move people through its doors, and the painter gets every panel's positions from it.` : `The chapter stays on the plan "${level.name}", so everyone starts where they stood.` });
+    return { level, start, made, cost };
+  }
+  traceNote('No floor plan for this chapter', complaint ? `The level designer's plan did not pass the check twice (${complaint}), so the chapter is written and painted without one.` : 'The level designer did not answer, so the chapter is written and painted without a floor plan.', null, 'plan');
+  return { level: null, start: [], made: false, cost };
+}
+
 async function writeScript(story, chapter) {
   const prompt = narratorPrompt(story, chapter);
-  const { system, last, note, tempo, asking, layout } = prompt;
+  const { last, note, tempo, asking, layout } = prompt;
+  const scene = sceneBefore(story, chapter);
+  const inUse = scene && story.levels?.[scene.level] ? story.levels[scene.level] : null;
   traceNote('Set by code before writing', 'The tempo and the page layout are not the narrator\'s choice: code picks them from the chapters before, so quiet chapters follow peaks and pages do not all look alike.', { tempo, layout: LAYOUTS[layout], pollStyle: asking ? 'three questions' : 'one decision', lastChapter: last, ...(note || chapter.directorNote ? { directorNote: [note, chapter.directorNote].filter(Boolean).join(' / ') } : {}) }, 'plan');
-  const plan = await planCourse(prompt.user);
+  // The planner and the judge see the plan in use, so the course they choose fits the place.
+  const plan = await planCourse(inUse ? `${prompt.user}\n\n${levelBrief(inUse, { start: scene.who, before: chapter.n })}` : prompt.user);
+  const designed = await designLevel(story, chapter, plan.course, scene);
+  const level = designed.level;
+  const system = level ? `${prompt.system}\n${STAGING_RULES}` : prompt.system;
+  const situation = level ? `${prompt.user}\n\n${levelBrief(level, { start: designed.start })}` : prompt.user;
   const user = plan.course
-    ? `${prompt.user}\n\nTHE COURSE OF THIS CHAPTER. A judge of realism compared several ways this chapter could go and chose this one as what would most plausibly happen. Follow it:\n${plan.course}${plan.fixes.length ? `\nThe judge's corrections, which you must also respect:\n${plan.fixes.map(fix => `- ${fix}`).join('\n')}` : ''}`
-    : prompt.user;
-  let cost = plan.cost, complaint = '';
+    ? `${situation}\n\nTHE COURSE OF THIS CHAPTER. A judge of realism compared several ways this chapter could go and chose this one as what would most plausibly happen. Follow it:\n${plan.course}${plan.fixes.length ? `\nThe judge's corrections, which you must also respect:\n${plan.fixes.map(fix => `- ${fix}`).join('\n')}` : ''}`
+    : situation;
+  let cost = plan.cost + designed.cost, complaint = '';
   const checks = [];
   const known = `${story.title} ${story.cast.map(c => c.name).join(' ')}`;
   for (let round = 0; round < 3; round += 1) {
@@ -1726,17 +1814,18 @@ async function writeScript(story, chapter) {
     let checked = false;
     try {
       // The last round only has to be well-formed, so a fussy check never stalls the story.
-      const script = validateScript(reply.value, { last, strict: round < 2, known, tempo, asking, layout, cast: story.cast.map(c => c.name) });
+      const script = validateScript(reply.value, { last, strict: round < 2, known, tempo, asking, layout, cast: story.cast.map(c => c.name), level, start: designed.start });
       // One sceptical read per chapter: it may send the narrator back once.
       if (!last && !checks.length) {
-        const check = await critique(story, script);
+        const check = await critique(story, script, level);
         cost += check.cost;
         checks.push({ round: round + 1, problems: check.problems });
         checked = true;
         if (check.problems.length) throw new Error(`a sceptical reader says the vote does not hold up: ${check.problems.join(' ')}${check.better ? ` A truer dilemma might be: ${check.better}` : ''} Rewrite the chapter's last panel, the dilemma and the options so that the choice survives common sense; change earlier panels too if the dilemma needs a different set-up`);
       }
       markCall(reply.span, { verdict: 'accepted', why: round < 2 ? 'The script passed every check in code, and the sceptical reader did not send it back.' : 'Third try: the script only had to be well-formed, so the story does not stall.' });
-      return { script, cost, model: reply.model, note, checks, plan: plan.course ? { courses: plan.courses, pick: plan.pick, why: plan.why, fixes: plan.fixes } : null };
+      if (level) traceNote('Staging checked against the floor plan', script.panels.every(panel => panel.stage) ? 'Every panel has a camera and a position for everyone, and nobody moves further than one doorway between panels. The painter gets each panel\'s positions worked out from the plan.' : 'A panel has no usable staging, so it is painted from its description alone.', { plan: level.id, panels: script.panels.map(panel => stageLine(level, panel.stage)), changes: script.changes || [] }, 'write');
+      return { script, cost, model: reply.model, note, checks, level, sceneStart: scene || null, plan: plan.course ? { courses: plan.courses, pick: plan.pick, why: plan.why, fixes: plan.fixes } : null };
     } catch (error) {
       complaint = error.message;
       markCall(reply.span, { verdict: 'rejected', why: checked ? `Sent back: ${complaint}` : `The check in code refused it: ${complaint}` });
@@ -2105,7 +2194,7 @@ export function directorView() {
       closesAt: chapter.closesAt || null, extended: chapter.extended || 0, publishedAt: chapter.publishedAt || null,
       looks: (chapter.script?.panels || []).map((_, index) => { const vision = chapter.visions?.[index]; return vision ? { failed: Boolean(vision.failed), faces: (vision.subjects || []).filter(subject => subject.kind === 'face').map(subject => subject.name), anatomy: vision.anatomy || null, paints: vision.paints || null } : null; }),
       visionFailed: Boolean(chapter.images?.some(Boolean)) && (!chapter.visions || chapter.visions.some(vision => vision?.failed)),
-      attempts: chapter.attempts || 0, errors: chapter.errors || [], comments: chapter.script ? commentsOf(chapter) : [], plan: chapter.plan || null, textModel: chapter.textModel || null, directorNote: chapter.directorNote || '',
+      attempts: chapter.attempts || 0, errors: chapter.errors || [], comments: chapter.script ? commentsOf(chapter) : [], plan: chapter.plan || null, level: chapter.level || null, staging: chapter.level ? (chapter.script?.panels || []).map((panel, index) => stageBrief(chapter.level, panel.stage, { size: cleanShot(panel.shot, index).size, picture: panel.picture })) : null, textModel: chapter.textModel || null, directorNote: chapter.directorNote || '',
     });
   }
   return {
@@ -2120,6 +2209,7 @@ export function directorView() {
       totalChapters: story.totalChapters, pollMinutes: story.pollMinutes, pollStyle: styleOf(story), review: Boolean(story.review), direction: story.direction || '',
       nextNote: story.nextNote || '', facts: story.facts, spendUsd: costSummary().totalUsd, sheet: story.sheet ? `${media(story.sheet)}?v=${Date.parse(story.createdAt)}` : null, createdAt: story.createdAt, audio: story.audio ? { ...story.audio, src: media(story.audio) } : null, state: story.state || null, audioError: story.audioError || null, soundNote: story.soundNote || '',
     },
+    levels: Object.values(story.levels || {}), scene: story.scene || null,
     chapters, costs: costSummary(25), jobRunning: leaseAlive(), models: Object.fromEntries(ROLES.map(role => [role.id, modelOf(role.id).id])), modelRoles: rolesView(story), time: iso(),
   };
 }
@@ -2195,8 +2285,8 @@ function draftOf() {
 export function saveDraft(script) {
   idle();
   const { story, chapter } = draftOf();
-  const panels = Array.isArray(script?.panels) ? script.panels.map((panel, index) => ({ ...panel, shot: panel?.shot || chapter.script.panels[index]?.shot })) : script?.panels;
-  const clean = validateScript({ ...script, panels, dilemma: script?.dilemma ?? chapter.script.dilemma, questions: script?.questions ?? chapter.script.questions, state: script?.state ?? chapter.script.state, layout: chapter.script.layout, tempo: script?.tempo ?? chapter.script.tempo, consequences: script?.consequences ?? chapter.script.consequences, recap: script?.recap || chapter.script.recap, facts: script?.facts ?? chapter.script.facts }, { last: isLast(story, chapter.n) });
+  const panels = Array.isArray(script?.panels) ? script.panels.map((panel, index) => ({ ...panel, shot: panel?.shot || chapter.script.panels[index]?.shot, stage: panel?.stage || chapter.script.panels[index]?.stage })) : script?.panels;
+  const clean = validateScript({ ...script, panels, dilemma: script?.dilemma ?? chapter.script.dilemma, questions: script?.questions ?? chapter.script.questions, state: script?.state ?? chapter.script.state, layout: chapter.script.layout, tempo: script?.tempo ?? chapter.script.tempo, consequences: script?.consequences ?? chapter.script.consequences, recap: script?.recap || chapter.script.recap, facts: script?.facts ?? chapter.script.facts, changes: script?.changes ?? chapter.script.changes }, { last: isLast(story, chapter.n), level: chapter.level || null, start: chapter.sceneStart?.who || [], cast: story.cast.map(member => member.name) });
   saveChapter(STORY_ID, { ...chapter, script: clean, editedAt: iso() });
 }
 
@@ -2206,11 +2296,26 @@ export function publishDraft() {
   publish(story, chapter);
 }
 
+// The director redraws a floor plan by hand (the Levels tab). The same checks as for the level
+// designer apply. The newest chapter, if it uses this plan, is repainted from the new one.
+export function saveLevel(id, raw) {
+  idle();
+  const story = loadStory(STORY_ID);
+  const old = story?.levels?.[slug(id)];
+  if (!old) throw bad('There is no floor plan with that id.');
+  const { level, problems } = cleanLevel({ ...raw, marks: raw?.marks ?? old.marks, madeIn: old.madeIn }, old.id);
+  if (problems.length) throw bad(`The plan was not saved: ${problems.slice(0, 4).join('; ')}.`);
+  saveStory({ ...story, levels: { ...story.levels, [old.id]: level } });
+  const chapter = currentOf(story);
+  if (chapter?.level?.id === old.id) saveChapter(STORY_ID, { ...chapter, level: { ...level, marks: level.marks.filter(mark => mark.n < chapter.n) } });
+  return level;
+}
+
 // Throw the draft's text (and its picture) away and write it again, with an optional note.
 export function rewriteDraft(note) {
   idle();
   const { chapter } = draftOf();
-  saveChapter(STORY_ID, { ...chapter, state: 'generating', script: null, images: null, visions: null, artDone: false, artLate: false, attempts: 0, errors: [], directorNote: text(note, 1000) });
+  saveChapter(STORY_ID, { ...chapter, state: 'generating', script: null, level: null, images: null, visions: null, artDone: false, artLate: false, attempts: 0, errors: [], directorNote: text(note, 1000) });
   return dispatch('chapter', { chapter: chapter.n, by: 'director', rewrite: true }, runChapter);
 }
 
@@ -2228,8 +2333,10 @@ export function rewriteChapter(note, force = false) {
     for (const key of [chapter.n, ...[0, 1, 2].map(index => askKey(chapter.n, index))]) { clearVotes(STORY_ID, key); tallyCache.delete(key); }
   }
   const facts = new Set(chapter.script.facts || []);
-  saveStory({ ...story, facts: story.facts.filter(fact => !facts.has(fact)), marks: (story.marks || []).filter(mark => mark.n !== chapter.n) });
-  saveChapter(STORY_ID, { ...chapter, state: 'generating', script: null, images: null, visions: null, artDone: false, artLate: false, attempts: 0, errors: [], closesAt: null, publishedAt: null, directorNote: text(note, 1000) });
+  // The place goes back to how the chapter found it: its own plan and its changes are dropped.
+  const levels = Object.fromEntries(Object.entries(story.levels || {}).filter(([, level]) => level.madeIn !== chapter.n).map(([id, level]) => [id, { ...level, marks: (level.marks || []).filter(mark => mark.n !== chapter.n) }]));
+  saveStory({ ...story, facts: story.facts.filter(fact => !facts.has(fact)), marks: (story.marks || []).filter(mark => mark.n !== chapter.n), levels, scene: chapter.sceneStart !== undefined ? chapter.sceneStart : story.scene || null });
+  saveChapter(STORY_ID, { ...chapter, state: 'generating', script: null, level: null, images: null, visions: null, artDone: false, artLate: false, attempts: 0, errors: [], closesAt: null, publishedAt: null, directorNote: text(note, 1000) });
   return dispatch('chapter', { chapter: chapter.n, by: 'director', rewrite: true }, runChapter);
 }
 
@@ -2630,7 +2737,7 @@ const viewsOf = n => { const row = loadViews()[n]; return { views: row?.views ||
 // ---- the cost page ------------------------------------------------------------------------------
 // Every paid or failed call of the running story, with what it was for and what became of it.
 const STAGES = [
-  ['genesis', 'World-builder', 'text'], ['cast', 'Casting', 'text'], ['sheet', 'Cast sheet', 'art'], ['plan', 'Planner', 'text'], ['judge', 'Judge of realism', 'text'],
+  ['genesis', 'World-builder', 'text'], ['cast', 'Casting', 'text'], ['sheet', 'Cast sheet', 'art'], ['plan', 'Planner', 'text'], ['judge', 'Judge of realism', 'text'], ['level', 'Level designer', 'text'],
   ['write', 'Narrator', 'text'], ['check', 'Sceptical reader', 'text'], ['model', 'Figure sheet', 'art'], ['paint', 'Painter', 'art'], ['repaint', 'Painter, again after a mistake', 'art'],
   ['look', 'Picture check', 'vision'], ['music', 'Composer', 'music'],
 ];

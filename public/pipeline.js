@@ -9,7 +9,7 @@ const GROUPS = [
   ['start', 'Start', ['tally']],
   ['world', 'World', ['genesis']],
   ['cast', 'Cast', ['cast', 'sheet']],
-  ['plan', 'Plan', ['plan', 'judge']],
+  ['plan', 'Plan', ['plan', 'judge', 'level']],
   ['write', 'Write', ['write', 'check']],
   ['paint', 'Paint and check', ['model', 'paint', 'repaint', 'look']],
   ['publish', 'Publish', ['publish']],

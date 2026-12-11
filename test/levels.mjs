@@ -1,0 +1,214 @@
+// Floor plans: the checks in code (rooms, doors, moves, what a camera sees), and the whole loop
+// against the stand-in models: a plan is drawn before chapter 1 (the first try is refused), the
+// writer stages every panel on it, the painter is told the positions, readers see none of it,
+// and chapter 2 starts where chapter 1 ended.
+import assert from 'node:assert/strict';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import bcrypt from '../server/vendor/bcryptjs.mjs';
+import { startStub } from './stub-openrouter.mjs';
+import { startDatabase } from './pg.mjs';
+import { cleanLevel, cleanStage, checkStaging, levelBrief, stageBrief, hops, viewOf } from '../server/level.mjs';
+
+// ---- the checks in code: a diner like the one in "Gnome Alone on Ice", chapter 2 ----------------
+const diner = {
+  name: 'Pancake diner', summary: 'A roadside diner with the kitchen at the rear and a snowed-in yard behind it.', cell: 2,
+  areas: [
+    { id: 'dining', name: 'the dining room', kind: 'room', x: 2, y: 3, w: 7, h: 4, look: 'Red vinyl booths and a chequered floor.' },
+    { id: 'kitchen', name: 'the kitchen', kind: 'room', x: 4, y: 1, w: 5, h: 2 },
+    { id: 'yard', name: 'the back yard', kind: 'outside', x: 2, y: 0, w: 10, h: 1 },
+    { id: 'street', name: 'the street', kind: 'outside', x: 0, y: 7, w: 12, h: 1 },
+  ],
+  exits: [
+    { id: 'kitchen-door', name: 'the kitchen swing door', kind: 'door', a: 'dining', b: 'kitchen', look: 'green double swing doors' },
+    { id: 'back-door', name: 'the back door', kind: 'door', a: 'kitchen', b: 'yard' },
+    { id: 'front-door', name: 'the front door', kind: 'door', a: 'dining', b: 'street' },
+    { id: 'front-window', name: 'the front window', kind: 'window', a: 'dining', b: 'street' },
+    { id: 'road', name: 'the road north', kind: 'path', a: 'yard', b: null, side: 'north', to: 'the highway' },
+  ],
+  things: [{ name: 'the counter', area: 'dining', spot: 'north', note: 'long, with stools' }, { name: 'nothing', area: 'cellar' }],
+};
+const { level, problems } = cleanLevel(diner);
+assert.deepEqual(problems, []);
+assert.equal(level.id, 'pancake-diner');
+assert.deepEqual(level.exits.find(exit => exit.id === 'kitchen-door').at, { x: 6.5, y: 3 }); // the middle of the wall the two rooms share
+assert.notEqual(level.exits.find(exit => exit.id === 'front-door').at.x, level.exits.find(exit => exit.id === 'front-window').at.x); // a door and a window in one wall are spread along it
+assert.equal(level.exits.find(exit => exit.id === 'front-window').passable, false);
+assert.equal(level.things.length, 1); // a thing in a room that does not exist is dropped
+assert.equal(hops(level, 'dining', 'yard'), 2); // through the kitchen
+assert.equal(hops(level, 'dining', 'street'), 1);
+assert.match(levelBrief(level), /"kitchen-door" \(the kitchen swing door; door\) in the north wall of "dining", leading to "kitchen"/);
+assert.match(levelBrief(level), /\n {2}\.\.CCCCCCCCCC\n/); // the grid as letters, north at the top
+
+// A plan the designer got wrong is refused with words it can act on.
+assert.match(cleanLevel({ ...diner, areas: [...diner.areas, { id: 'store', x: 6, y: 2, w: 2, h: 2 }] }).problems.join(' '), /"kitchen" and "store" overlap/);
+assert.match(cleanLevel({ ...diner, exits: [...diner.exits, { id: 'magic', a: 'dining', b: 'yard' }] }).problems.join(' '), /"dining" and "yard", which do not share a wall/);
+assert.match(cleanLevel({ ...diner, exits: diner.exits.filter(exit => exit.id !== 'back-door') }).problems.join(' '), /no way leads to "yard"/);
+assert.match(cleanLevel({ ...diner, areas: [{ id: 'huge', x: 5, y: 0, w: 9, h: 2 }] }).problems.join(' '), /fit the grid/);
+
+// Staging: the escape of chapter 2, told on the plan.
+const heroes = ['Marisol Vega', 'Trundle'];
+const notes = [];
+const stage = raw => cleanStage(raw, level, notes);
+const spill = stage({ camera: { area: 'dining', spot: 's', facing: 'north' }, who: [{ name: 'Marisol Vega', area: 'dining', spot: 'n', facing: 's', heading: 'kitchen-door' }, { name: 'Trundle', area: 'dining', spot: 'n', facing: 'n' }, { name: 'the diner patrons', area: 'dining', spot: 's', facing: 'n' }, { name: 'the soup spill', area: 'dining', spot: 'centre' }] });
+const kitchen = stage({ camera: { area: 'kitchen', spot: 'e', facing: 'w' }, who: [{ name: 'Marisol', area: 'kitchen', spot: 'Center', facing: 'north', heading: 'back-door' }, { name: 'Trundle', area: 'kitchen', spot: 'n' }] });
+const yard = stage({ camera: { area: 'yard', spot: 'w', facing: 'e' }, who: [{ name: 'Marisol', area: 'yard', spot: 'centre', facing: 'e' }, { name: 'Trundle', area: 'yard', spot: 'e' }, { name: 'the soup spill', area: 'gone' }] });
+assert.deepEqual(notes, []);
+const good = checkStaging(level, [spill, kitchen, yard], { heroes, pictures: ['Marisol and Trundle by the counter', 'Marisol and Trundle in the kitchen', 'Marisol and Trundle in the yard'] });
+assert.deepEqual(good.problems, []);
+assert.deepEqual(good.stages[1].who.map(one => `${one.name}@${one.area}`), ['Marisol@kitchen', 'Trundle@kitchen', 'the diner patrons@dining', 'the soup spill@dining']); // whoever a panel leaves out stays where they were
+assert.ok(!good.stages[2].who.some(one => one.name === 'the soup spill')); // "gone" takes something out of the scene
+
+// What went wrong in the real chapter: from the dining room straight to the yard, the kitchen never shown.
+const jump = checkStaging(level, [spill, yard, yard], { heroes, pictures: ['', '', ''] });
+assert.match(jump.problems.join(' '), /Marisol jumps from "dining" to "yard" \(2 doorways away\)/);
+// Through a window, or into a room that is not on the plan.
+assert.match(checkStaging(level, [spill, stage({ camera: { area: 'street', spot: 'centre', facing: 'n' }, who: [{ name: 'Trundle', area: 'street', spot: 'centre' }] })], { heroes, pictures: [] }).problems.join(' '), /^$/); // the front door is one doorway
+const wrong = [];
+cleanStage({ camera: { area: 'dining', spot: 's', facing: 'n' }, who: [{ name: 'Marisol', area: 'cellar' }] }, level, wrong, 'panel 1: ');
+assert.match(wrong.join(' '), /panel 1: "Marisol" stands in "cellar", which is not an area of the plan/);
+// A hero the picture names must be placed, and the camera must be able to see them.
+assert.match(checkStaging(level, [stage({ camera: { area: 'dining', spot: 's', facing: 'n' }, who: [{ name: 'Trundle', area: 'dining', spot: 'n' }] })], { heroes, pictures: ['Marisol pours the soup while Trundle watches.'] }).problems.join(' '), /picture names Marisol Vega, but "stage.who" does not say where/);
+assert.match(checkStaging(level, [stage({ camera: { area: 'dining', spot: 'n', facing: 'n' }, who: [{ name: 'Marisol', area: 'dining', spot: 's' }] })], { heroes, pictures: ['Marisol pours the soup.'] }).problems.join(' '), /camera in "dining" looking north cannot see them \(they are behind or beside the camera\)/);
+// Where the last chapter ended carries into panel 1 for the heroes only.
+const carried = checkStaging(level, [stage({ camera: { area: 'yard', spot: 'w', facing: 'e' }, who: [] })], { heroes, start: [{ name: 'Trundle', area: 'yard', spot: 'e' }, { name: 'the diner patrons', area: 'dining', spot: 's' }], pictures: [''] });
+assert.deepEqual(carried.stages[0].who.map(one => one.name), ['Trundle']);
+
+// What the painter is told, worked out on the grid.
+const view = viewOf(level, good.stages[0]);
+assert.deepEqual(view.seen.map(one => [one.name, one.depth, one.turned]), [
+  ['the diner patrons', 'foreground', ''], ['the soup spill', 'foreground', ''],
+  ['Marisol Vega', 'middle distance', 'facing the camera'], ['Trundle', 'middle distance', 'back to the camera, facing away from it'],
+]);
+const told = stageBrief(level, good.stages[0]).join('\n');
+assert.match(told, /The camera stands in the south part of the dining room and looks north/);
+assert.match(told, /Marisol Vega: middle distance, centre of the frame, about 6 m from the camera, facing the camera, moving toward the kitchen swing door/);
+assert.match(told, /the kitchen swing door \(door; green double swing doors\)/);
+assert.doesNotMatch(told, /front door/); // behind the camera
+const fromKitchen = stageBrief(level, good.stages[1]).join('\n');
+assert.match(fromKitchen, /the diner patrons: in the next area, seen only through the kitchen swing door/);
+assert.deepEqual(stageBrief(level, good.stages[1], { size: 'medium', picture: 'Marisol shoves the back door.' }).filter(line => line.startsWith('- ')).map(line => line.slice(0, 40)), ['- Marisol: nearest the camera, centre of', '- On the walls, behind the people, left ', '- On the walls, behind the people, right']);
+assert.match(stageBrief(level, good.stages[2]).join('\n'), /Not in this picture, because it is behind the camera or behind a wall: the diner patrons/);
+assert.deepEqual(stageBrief(null, spill), []); // no plan, no staging: the painter's brief is as before
+
+// ---- the whole loop -----------------------------------------------------------------------------
+const database = await startDatabase();
+const stub = await startStub({ badPlan: true });
+const dataDir = mkdtempSync(join(tmpdir(), 'demoepos-levels-'));
+const KEY = 'correct-horse-battery';
+Object.assign(process.env, {
+  DATA_DIR: dataDir, OPENROUTER_API_KEY: 'test-key', OPENROUTER_BASE_URL: stub.url, POLL_MINUTES: '60', POLL_STYLE: 'decision', FOUNDING_OPTIONS: 'fixed', HERO_PICKS: 'off',
+  AUTH_JSON: JSON.stringify({ users: [{ name: 'tester', hash: bcrypt.hashSync(KEY, 4), role: 'owner' }] }),
+});
+const { createServer } = await import('../server/server.mjs');
+const server = createServer().listen(0);
+await new Promise(resolve => server.once('listening', resolve));
+const base = `http://127.0.0.1:${server.address().port}`;
+const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
+let cookie = '';
+async function call(path, body) {
+  const response = await fetch(base + path, body === undefined ? { headers: { cookie } } : { method: 'POST', headers: { 'content-type': 'application/json', cookie, origin: base }, body: JSON.stringify(body) });
+  return { status: response.status, body: await response.json().catch(() => null) };
+}
+async function until(check, label) {
+  for (let i = 0; i < 400; i += 1) { const state = (await call('/api/admin/state')).body; if (check(state)) return state; await sleep(25); }
+  throw new Error(`timed out waiting for ${label}`);
+}
+const currentOf = state => state.chapters.find(chapter => chapter.n === state.story.current);
+const system = pattern => stub.calls.filter(item => pattern.test(item.body.messages?.[0]?.content || ''));
+
+try {
+  cookie = (await fetch(`${base}/api/admin/login`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ name: 'tester', key: KEY }) })).headers.get('set-cookie').split(';')[0];
+  await fetch(`${base}/api/tick`, { method: 'POST' });
+  let state = await until(s => s.story && currentOf(s)?.state === 'open' && !s.jobRunning, 'chapter 1 poll');
+
+  // The plan: asked for after the course is chosen, refused once in code, then kept.
+  const designs = system(/You are the level designer/);
+  assert.equal(designs.length, 2);
+  assert.match(designs[0].body.messages[1].content, /WHAT HAPPENS IN THE NEXT CHAPTER:\nMara sets the lantern on the thwart/); // the judge's pick
+  assert.match(designs[1].body.messages[1].content, /Your previous plan was rejected: areas "water" and "tower" overlap/);
+  assert.equal(state.levels.length, 1);
+  const plan = state.levels[0];
+  assert.deepEqual([plan.id, plan.madeIn, plan.areas.length, plan.exits.length, plan.things.length], ['the-drowned-bell-tower', 1, 2, 3, 1]);
+
+  // The writer got the plan and the staging rules, and its stagings were kept on the script.
+  const writes = system(/You are the narrator/);
+  assert.match(writes[0].body.messages[0].content, /STAGING ON THE FLOOR PLAN/);
+  assert.match(writes[0].body.messages[1].content, /THE PLACE, AS A FLOOR PLAN: "The drowned bell tower"[^]*"tower-door" \(the tower door; door\) in the east wall of "water"[^]*Where everyone was when the last chapter ended:\n- Mara: the middle of the open water[^]*THE COURSE OF THIS CHAPTER/);
+  const chapter = currentOf(state);
+  assert.equal(chapter.level.id, plan.id);
+  assert.deepEqual(chapter.script.panels[0].stage.camera, { area: 'water', spot: 'sw', facing: 'ne' });
+  assert.deepEqual(chapter.script.panels[1].stage.camera.facing, 'e'); // "east" is read as e
+  assert.deepEqual(chapter.script.panels[1].stage.who.map(one => one.name), ['Mara', 'Odo', 'the shape below']); // carried from panel 1
+  assert.deepEqual(chapter.script.panels[2].stage.who.map(one => one.name), ['Mara', 'Odo', 'the shape below']);
+  // The sceptical reader reads the plan and each panel's staging too.
+  const check = system(/sceptical, practical reader/)[0].body.messages;
+  assert.match(check[0].content, /Also check the space, using the floor plan/);
+  assert.match(check[1].content, /THE PLACE, AS A FLOOR PLAN[^]*Staging: Camera in the south-west part of the open water, looking north-east\. Mara: the middle of the open water, facing east, heading for "tower-door"/);
+
+  // The painter is told where everyone is, from the plan. A detail shot gets the people only.
+  const paints = stub.calls.filter(item => item.path.endsWith('/images')).map(item => item.body.prompt).filter(prompt => /One panel of a comic/.test(prompt));
+  assert.equal(paints.length, 3);
+  assert.match(paints[0], /STAGING\. This picture is one camera position[^]*The camera stands in the south-west part of the open water and looks north-east\. This place: Black water[^]*- the shape below: background, left of the frame, about 10 m from the camera[^]*- Mara: background, centre of the frame, about 14 m from the camera, seen three-quarters from behind, facing the right of the frame, moving toward the tower door\.[^]*At the edge of this ground, background, right of the frame: the tower door \(door; a low arched oak door, half under water\)[^]*a Tidewarden cutter \(idling, lamps lit\): background, centre of the frame/);
+  // A medium shot is framed by its shot size: the people its picture names, in order of depth, no metres.
+  assert.match(paints[1], /The camera stands in the west part of the open water and looks east[^]*- Mara: nearest the camera, centre of the frame, facing the camera, moving toward the tower door\.\n- Odo: beside Mara, as near as they are, centre of the frame, facing the camera\.[^]*behind the people, centre of the frame: the tower door/);
+  assert.doesNotMatch(paints[1], /shape below|m from the camera|cutter/);
+  assert.match(paints[2], /The camera stands in the middle of the open water and looks west\.\n- the shape below: nearest the camera/); // a detail shot: only what its picture names
+  assert.doesNotMatch(paints[2], /On the walls|At the edge|This place:|Add no door/);
+  assert.deepEqual(chapter.staging.map(lines => lines[0].slice(0, 8)), ['STAGING.', 'STAGING.', 'STAGING.']); // the desk shows what the painter was told
+
+  // Where the chapter ended, and what it left behind, are kept for the next one.
+  assert.deepEqual(state.scene, { n: 1, level: plan.id, who: [{ name: 'Mara', area: 'water', spot: 'centre' }, { name: 'Odo', area: 'water', spot: 'centre' }, { name: 'the shape below', area: 'water', spot: 'w' }] });
+  assert.deepEqual(plan.marks, [{ area: 'water', spot: 'centre', what: 'lamp oil spilled on the water in chapter 1', n: 1 }]);
+
+  // Readers get none of it: no plan, no staging, no scene.
+  const reader = await (await fetch(`${base}/api/story`)).text();
+  for (const word of ['stage', 'camera', 'tower-door', 'levels', 'scene', 'heading', 'lamp oil']) assert.ok(!reader.includes(`"${word}`), `the reader's page data holds "${word}"`);
+  assert.equal((await fetch(`${base}/api/admin/state`)).status, 401);
+  // The run's record shows the designer's two tries and the staging note.
+  const runs = (await call('/api/admin/runs')).body;
+  assert.ok(runs.stages.some(item => item.id === 'level' && item.label === 'Level designer'));
+  const events = (await call(`/api/admin/run?id=${runs.runs[0].id}`)).body.events;
+  assert.deepEqual(events.filter(event => event.t === 'mark' && /plan/.test(event.why || '')).map(event => event.verdict).slice(0, 2), ['rejected', 'accepted']);
+  assert.ok(events.some(event => event.t === 'note' && event.title === 'Staging checked against the floor plan' && event.data.panels.length === 3));
+
+  // The director redraws the plan by hand: checked like the designer's, and the open chapter follows.
+  const mine = { ...plan, areas: plan.areas.map(area => (area.id === 'tower' ? { ...area, look: 'A square brick room.' } : area)) };
+  assert.equal((await call('/api/admin/level', { id: plan.id, level: { ...mine, areas: [mine.areas[0], { ...mine.areas[1], x: 5 }] } })).status, 409);
+  assert.equal((await call('/api/admin/level', { id: 'nope', level: mine })).status, 409);
+  const saved = await call('/api/admin/level', { id: plan.id, level: mine });
+  assert.equal(saved.status, 200);
+  state = (await call('/api/admin/state')).body;
+  assert.equal(state.levels[0].areas[1].look, 'A square brick room.');
+  assert.equal(state.levels[0].marks.length, 1); // what the story changed stays on the plan
+  assert.equal(currentOf(state).level.areas[1].look, 'A square brick room.');
+
+  // Chapter 2 stays in the place: the plan in use goes to the planner and the designer, with the
+  // oil spill and where everyone stood; the designer keeps it; nobody is asked to draw it again.
+  await call('/api/admin/generate', { option: 0 });
+  state = await until(s => s.story.current === 2 && currentOf(s)?.state === 'open' && !s.jobRunning, 'chapter 2 poll');
+  const plans = system(/You plan one chapter/);
+  assert.match(plans.at(-1).body.messages[1].content, /THE PLACE, AS A FLOOR PLAN[^]*Changed by earlier chapters \(still so\):\n- lamp oil spilled on the water in chapter 1: the middle of the open water\nWhere everyone was when the last chapter ended:\n- Mara: the middle of the open water/);
+  const again = system(/You are the level designer/).at(-1).body.messages[1].content;
+  assert.match(again, /THE PLAN IN USE:[^]*A square brick room\./);
+  assert.match(again, /WHAT THE LAST CHAPTER SHOWED OF THE PLACE[^]*1\. Wide shot: Mara and Odo in a small skiff/);
+  assert.equal(state.levels.length, 1);
+  assert.equal(currentOf(state).level.id, plan.id);
+  assert.equal(state.scene.n, 2);
+  assert.deepEqual(state.levels[0].marks.map(item => item.n), [1, 2]);
+
+  // Written again, chapter 2 starts from where chapter 1 ended and its own spill is taken back.
+  const rewrite = await call('/api/admin/chapter/rewrite', { note: 'again' });
+  assert.equal(rewrite.status, 200);
+  state = await until(s => currentOf(s)?.state === 'open' && !s.jobRunning && currentOf(s).script, 'chapter 2 again');
+  assert.deepEqual(state.levels[0].marks.map(item => item.n), [1, 2]);
+  assert.doesNotMatch(system(/You are the narrator/).at(-1).body.messages[1].content, /spilled on the water in chapter 2/);
+  console.log('ok: levels');
+} finally {
+  server.close();
+  stub.close();
+  await database.stop();
+  rmSync(dataDir, { recursive: true, force: true });
+}
+process.exit(0);

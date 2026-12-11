@@ -1,6 +1,7 @@
 // The director's desk. One state object from /api/admin/state, redrawn when it changes.
 // All story text is set with textContent or input values, never as HTML.
 import { createPipeline } from './pipeline.js';
+import { createLevels } from './levels.js';
 const $ = id => document.getElementById(id);
 function h(tag, props = {}, ...children) {
   const node = document.createElement(tag);
@@ -112,7 +113,9 @@ const field = (label, control, hint) => h('label', { class: 'field' }, h('span',
 const mark = () => { dirty = true; };
 
 const pipeline = createPipeline({ h, api, act, toast, usd: (value, digits) => usd(value, digits), when: iso => when(iso), isOpen: () => tab === 'pipeline' && !$('desk').hidden && pipeline.root.isConnected });
-const TABS = [['now', 'Now'], ['story', 'Story'], ['direction', 'Direction'], ['chapters', 'Chapters'], ['pipeline', 'Pipeline'], ['costs', 'Costs'], ['models', 'Models'], ['people', 'People'], ['engine', 'Engine room']];
+const levels = createLevels({ h, act, mark });
+window.addEventListener('desk-redraw', () => draw());
+const TABS = [['now', 'Now'], ['story', 'Story'], ['direction', 'Direction'], ['chapters', 'Chapters'], ['pipeline', 'Pipeline'], ['levels', 'Levels'], ['costs', 'Costs'], ['models', 'Models'], ['people', 'People'], ['engine', 'Engine room']];
 let tab = location.hash.slice(1) || 'now';
 
 function draw() {
@@ -140,6 +143,7 @@ function draw() {
     direction: () => [direction(story)],
     chapters: () => [chapterList() || h('section', { class: 'card' }, h('h2', {}, 'Chapters and votes'), h('p', { class: 'muted' }, 'Finished chapters and how their votes went will be listed here.'))],
     pipeline: () => [pipeline.show()],
+    levels: () => levels.show(S),
     costs: () => [costs(story), ...costPage()],
     models: () => [modelsCard()],
     people: () => people(),
@@ -151,7 +155,7 @@ function draw() {
       class: id === tab ? 'tab on' : 'tab', type: 'button', role: 'tab', 'aria-selected': String(id === tab),
       onclick: () => { if (dirty && !window.confirm('You have unsaved edits on this tab. Leave them?')) return; dirty = false; tab = id; history.replaceState(null, '', `#${id}`); draw(); },
     }, label, badge[id] ? h('span', { class: 'badge' }, badge[id]) : null))),
-    h('div', { class: tab === 'costs' || tab === 'pipeline' ? 'tab-body wide' : 'tab-body', role: 'tabpanel' }, body),
+    h('div', { class: tab === 'costs' || tab === 'pipeline' || tab === 'levels' ? 'tab-body wide' : 'tab-body', role: 'tabpanel' }, body),
   );
 }
 
@@ -947,7 +951,7 @@ function modelsCard() {
   const quality = (M.view?.modelRoles || S.modelRoles)?.imageQuality || '';
   const entries = C.report?.entries || [];
   const chaptersDone = new Set(entries.filter(entry => entry.chapter != null).map(entry => `${entry.storyKey}:${entry.chapter}`)).size;
-  const stepsOf = { text: ['write', 'genesis', 'cast'], plan: ['plan'], judge: ['judge'], check: ['check'], vision: ['look'], image: ['paint', 'repaint', 'sheet', 'model'], music: ['music'] };
+  const stepsOf = { text: ['write', 'genesis', 'cast'], plan: ['plan'], level: ['level'], judge: ['judge'], check: ['check'], vision: ['look'], image: ['paint', 'repaint', 'sheet', 'model'], music: ['music'] };
   const price = (role, id) => {
     const model = known?.[role.kind]?.find(item => item.id === id);
     if (!model) return known ? 'Not in OpenRouter\'s list.' : '';
