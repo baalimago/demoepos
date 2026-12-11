@@ -91,7 +91,7 @@ export function parseJsonLoose(text) {
 // tag: extra facts for the cost ledger (panel, round).
 export async function chatJson({ system, user, maxTokens = 12000, image = null, temperature = 0.9, reasoning = null, step = null, model = null, tag = null }) {
   const role = image ? 'vision' : roleOfStep(step);
-  const models = (image ? [model, pick('vision'), pick('text')] : [model, pick(role), pick('text'), ...config.textFallbacks]).filter((model, index, all) => model && all.indexOf(model) === index);
+  const models = (image ? [model, pick('vision'), pick('text')] : [model, pick(role), pick('text'), ...config.textFallbacks]).filter((model, index, all) => model && all.indexOf(model) === index).slice(0, 3); // OpenRouter refuses more than 3
   const content = image
     ? [{ type: 'text', text: user }, { type: 'image_url', image_url: { url: `data:${image.mediaType};base64,${image.bytes.toString('base64')}` } }]
     : user;

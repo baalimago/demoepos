@@ -111,7 +111,7 @@ try {
   const judged = later.filter(c => /judge of realism/.test(c.body.messages?.[0]?.content || ''));
   assert.equal(judged.length, 1);
   assert.equal(judged[0].body.model, 'tiny/judge-mini');
-  assert.deepEqual(judged[0].body.models, ['tiny/judge-mini', 'google/gemini-4-neon', 'anthropic/claude-fable-5.2', 'openai/gpt-6.2-astra']); // the narrator's model stands behind it
+  assert.deepEqual(judged[0].body.models, ['tiny/judge-mini', 'google/gemini-4-neon', 'anthropic/claude-fable-5.2']); // the narrator's model stands behind it; OpenRouter takes at most 3
   assert.equal(later.find(c => /You plan one chapter/.test(c.body.messages?.[0]?.content || '')).body.model, 'google/gemini-4-neon');
   const repainted = later.filter(c => c.path.endsWith('/images'));
   assert.equal(repainted.length, 3);
