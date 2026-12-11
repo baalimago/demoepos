@@ -89,6 +89,22 @@ try {
   assert.equal(view.runs.length, 2);
   assert.equal(sheets(), 1);
   assert.equal(view.runs[0].sheet, view.runs[1].sheet);
+
+  // A run whose job died is picked up by the next tick where it stopped: finished pictures are kept.
+  const { benchPending } = await import('../server/engine.mjs');
+  const { writeFileSync, readFileSync } = await import('node:fs');
+  const pendingFile = join(dataDir, 'stories', 'bench', 'pending.json');
+  const paintsBefore = stub.calls.filter(item => item.path.endsWith('/images')).length;
+  const chapter4 = { run: new Date().toISOString() };
+  writeFileSync(pendingFile, JSON.stringify({ at: chapter4.run, pick: [3, 4], ai: {}, jobs: ['20260101-deadbeef'], chapters: [view.runs[0].chapters[0]], tries: 1 }));
+  assert.ok(benchPending());
+  await fetch(`${base}/api/tick`, { method: 'POST' });
+  for (let i = 0; i < 600 && (view = (await call('/api/admin/bench')).body).runs.length < 3; i += 1) await sleep(25);
+  assert.equal(view.runs.length, 3, 'the resumed run was recorded');
+  assert.deepEqual(view.runs[0].chapters.map(chapter => chapter.n), [3, 4]);
+  assert.equal(view.runs[0].jobs.length, 2);
+  assert.equal(stub.calls.filter(item => item.path.endsWith('/images')).length - paintsBefore, 3); // only chapter 4 was painted
+  assert.equal(benchPending(), null);
   console.log('ok: bench');
 } finally {
   server.close();

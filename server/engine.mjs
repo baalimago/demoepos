@@ -214,8 +214,10 @@ export function advance() {
     if (!claim(join(storyDir(SID()), 'claims', 'create'))) return [];
     story = createStory();
   }
-  if (story.status === 'paused' || story.status === 'ended') return [];
   if (leaseAlive()) return [];
+  // A benchmark run that lost its job carries on first (it is short, and the director started it).
+  if (benchPending() && costSummary().monthUsd < costSummary().budgetUsd) { const id = resumeBench(); return id ? [id] : []; }
+  if (story.status === 'paused' || story.status === 'ended') return [];
   const started = id => (id ? [id] : []);
   // The budget is checked before any job starts: once the ledger reaches it, the story pauses.
   const costs = costSummary();
@@ -2996,6 +2998,11 @@ export function benchView() {
     runs, media: `/media/${BENCH_ID}/`, models: modelNames(), running: leaseAlive(),
   };
 }
+// A run in progress is kept in pending.json beside the benchmark story: the chapters still to do
+// and those already judged. An instance can die under a long job (the first live run lost its job
+// after chapter 1), so the next tick picks the run up where it stopped, finished pictures kept.
+const benchPendingFile = () => join(storyDir(BENCH_ID), 'pending.json');
+export const benchPending = () => readJson(benchPendingFile());
 export function bench({ chapters = null, models = {}, freshSheet = false } = {}) {
   idle();
   const costs = costSummary();
@@ -3014,22 +3021,38 @@ export function bench({ chapters = null, models = {}, freshSheet = false } = {})
     status: 'bench', review: true, pipeline: 'lean', current: pick[0], pollMinutes: 60, totalChapters: null,
     sheet: keep ? old.sheet || null : null, sheetWanted: !(keep && old.sheet), ai,
   });
-  return dispatch('bench', { chapters: pick, models: ai, freshSheet: freshSheet === true, by: 'director' }, ({ owner, log }) => runBench({ owner, log }, pick, ai, freshSheet === true), BENCH_ID);
+  writeJson(benchPendingFile(), { at: iso(), pick, ai, jobs: [], chapters: [], tries: 0 });
+  return resumeBench();
 }
-async function runBench({ owner, log }, pick, ai, freshSheet) {
-  const id = jobNow;
-  const started = iso();
-  const old = loadStory(BENCH_ID), keep = Boolean(old?.sheet) && !old.sheetWanted;
-  traceNote('Consistency benchmark', `The fixed story "${BENCH_STORY.title}" (version ${BENCH_VERSION}), chapters ${pick.join(', ')}, painted by the live painting pipeline: no planner, no narrator, the panels are written by hand. Then a judge reads each chapter's pictures against fixed statements.`, { painter: modelOf('image').id, check: modelOf('vision').id, overrides: ai, sheet: keep && old.sheet ? 'kept from an earlier run' : 'painted for this run' });
-  const chapters = [];
+// Starts (or picks up) the pending run as a job. Null when no run is pending or the slot is taken.
+function resumeBench() {
+  const pending = benchPending();
+  if (!pending) return null;
+  if (pending.tries >= 4) { rmSync(benchPendingFile(), { force: true }); return null; } // a run that keeps dying is dropped
+  writeJson(benchPendingFile(), { ...pending, tries: pending.tries + 1 });
+  return dispatch('bench', { chapters: pending.pick, models: pending.ai, by: 'director', ...(pending.jobs.length ? { resumed: pending.jobs.length } : {}) }, ({ owner, log }) => runBench({ owner, log }), BENCH_ID);
+}
+async function runBench({ owner, log }) {
+  let pending = benchPending();
+  if (!pending) return { skipped: true };
+  pending = { ...pending, jobs: [...pending.jobs, jobNow] };
+  writeJson(benchPendingFile(), pending);
+  const { pick, ai } = pending;
+  const story0 = loadStory(BENCH_ID), keep = Boolean(story0?.sheet) && !story0.sheetWanted;
+  traceNote(pending.jobs.length > 1 ? 'Consistency benchmark, picked up again' : 'Consistency benchmark', `The fixed story "${BENCH_STORY.title}" (version ${BENCH_VERSION}), chapters ${pick.join(', ')}, painted by the live painting pipeline: no planner, no narrator, the panels are written by hand. Then a judge reads each chapter's pictures against fixed statements.${pending.chapters.length ? ` Chapters ${pending.chapters.map(chapter => chapter.n).join(', ')} were done by an earlier job of this run.` : ''}`, { painter: modelOf('image').id, check: modelOf('vision').id, overrides: ai, sheet: keep ? 'kept from an earlier run' : 'painted for this run' });
   for (const n of pick) {
+    if (pending.chapters.some(chapter => chapter.n === n)) continue;
     const spec = BENCH_CHAPTERS.find(chapter => chapter.n === n);
-    const level = benchLevel(spec.plan);
-    const before = BENCH_CHAPTERS.find(chapter => chapter.n === n - 1);
-    const start = before && before.plan === spec.plan ? (before.panels.at(-1).stage.who || []) : [];
-    const script = validateScript(benchRaw(spec), { last: true, strict: true, known: BENCH_STORY.title, cast: BENCH_STORY.cast.map(c => c.name), level, start, layout: spec.layout });
+    // A chapter this run already began keeps the pictures it has (runChapter paints what is missing).
+    const begun = loadChapter(BENCH_ID, n);
+    if (!(begun?.run === pending.at && begun.state === 'generating')) {
+      const level = benchLevel(spec.plan);
+      const before = BENCH_CHAPTERS.find(chapter => chapter.n === n - 1);
+      const start = before && before.plan === spec.plan ? (before.panels.at(-1).stage.who || []) : [];
+      const script = validateScript(benchRaw(spec), { last: true, strict: true, known: BENCH_STORY.title, cast: BENCH_STORY.cast.map(c => c.name), level, start, layout: spec.layout });
+      saveChapter(BENCH_ID, { n, run: pending.at, state: 'generating', attempts: 0, createdAt: iso(), script, textModel: 'written by hand', level, sceneStart: null, levelLink: null, plan: null });
+    }
     saveStory({ ...loadStory(BENCH_ID), current: n });
-    saveChapter(BENCH_ID, { n, state: 'generating', attempts: 0, createdAt: iso(), script, textModel: 'written by hand', level, sceneStart: null, levelLink: null, plan: null });
     progress = null;
     await runChapter({ owner, log });
     fence(owner);
@@ -3039,7 +3062,7 @@ async function runBench({ owner, log }, pick, ai, freshSheet) {
       return { picture: panel.picture, caption: panel.caption, lines: panel.lines, must: panel.must, size: panel.shot.size, file: image ? (image.variants?.find(variant => variant.w >= 800) || image).file : null, paints: done.visions?.[index]?.paints || (image ? 1 : 0), misses: done.visions?.[index]?.anatomy || [] };
     });
     // The judge: this chapter's three pictures (and the last panel before, for reference).
-    const prior = chapters.at(-1)?.panels.at(-1)?.file || null;
+    const prior = pending.chapters.at(-1)?.panels.at(-1)?.file || null;
     const asked = judgePrompt(spec, { previous: Boolean(prior) });
     const pictures = [...(prior ? [{ file: prior, what: 'the last panel of the chapter before' }] : []), ...panels.map((panel, index) => ({ file: panel.file, what: `panel ${index + 1}` }))]
       .flatMap(one => (one.file ? artReference({ file: one.file }, one.what) : []));
@@ -3051,13 +3074,18 @@ async function runBench({ owner, log }, pick, ai, freshSheet) {
       const missed = judged.results.filter(one => !one.shown);
       markCall(reply.span, missed.length || judged.breaks.length ? { verdict: 'flawed', why: `${judged.results.length - missed.length} of ${judged.results.length} statements hold. ${missed.map(one => `${one.panel ? `Panel ${one.panel}` : 'Chapter'}: ${one.item}`).join('; ')}`.slice(0, 600), flaws: missed.map(one => one.item).slice(0, 6) } : { verdict: 'clean', why: `All ${judged.results.length} statements hold.` });
     } catch (error) { failed = String(error.message || error).slice(0, 300); log({ step: 'bench-judge', ok: false, error: failed }); }
-    chapters.push({ n, title: spec.title, panels, ...judged, judgeModel, ...(failed ? { judgeError: failed } : {}) });
+    fence(owner);
+    pending = { ...benchPending(), chapters: [...pending.chapters, { n, title: spec.title, panels, ...judged, judgeModel, ...(failed ? { judgeError: failed } : {}) }] };
+    writeJson(benchPendingFile(), pending);
     traceNote(`Chapter ${n} judged`, `${judged.results.filter(one => one.shown).length} of ${judged.results.length} statements hold.`, { failed: judged.results.filter(one => !one.shown).map(one => `${one.panel ? `panel ${one.panel}` : 'chapter'}: ${one.item} (${one.why})`), breaks: judged.breaks });
   }
-  const costUsd = Math.round(readCosts(BENCH_ID).filter(entry => entry.job === id).reduce((sum, entry) => sum + (entry.costUsd || 0), 0) * 1e4) / 1e4;
+  const jobs = new Set(pending.jobs);
+  const costUsd = Math.round(readCosts(BENCH_ID).filter(entry => jobs.has(entry.job)).reduce((sum, entry) => sum + (entry.costUsd || 0), 0) * 1e4) / 1e4;
   const story = loadStory(BENCH_ID);
-  const record = { id, at: started, endedAt: iso(), version: BENCH_VERSION, chapters, score: benchScore(chapters), costUsd, models: { painter: modelOf('image').id, check: modelOf('vision').id }, overrides: ai, sheet: story.sheet?.file || null };
-  writeJson(join(benchRunsDir(), `${started.replace(/[^0-9]/g, '').slice(0, 14)}-${id}.json`), record);
+  const chapters = pick.map(n => pending.chapters.find(chapter => chapter.n === n)).filter(Boolean);
+  const record = { id: pending.jobs[0], jobs: pending.jobs, at: pending.at, endedAt: iso(), version: BENCH_VERSION, chapters, score: benchScore(chapters), costUsd, models: { painter: modelOf('image').id, check: modelOf('vision').id }, overrides: ai, sheet: story.sheet?.file || null };
+  writeJson(join(benchRunsDir(), `${pending.at.replace(/[^0-9]/g, '').slice(0, 14)}-${pending.jobs[0]}.json`), record);
+  rmSync(benchPendingFile(), { force: true });
   pruneBench();
   return { score: record.score, costUsd };
 }
