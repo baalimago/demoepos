@@ -324,7 +324,7 @@ const DEBUG = typeof location !== 'undefined' && /[?&]fxdebug\b/.test(location.s
 function buildSand(layer) {
   const { w, h, u } = layer, m = layer.map;
   const cols = Math.round(w / (2 * u)), rows = Math.round((h * cols) / w), size = cols * rows, cell = w / cols;
-  const sand = layer.sand = { cols, rows, cell, what: new Uint8Array(size), depth: new Uint8Array(size), floor: new Int16Array(cols).fill(-1), count: 0, dirty: true, shown: -9, sheets: [], turn: 0, fresh: 1, before: null, picture: null, clumps: [], trickle: 0 };
+  const sand = layer.sand = { cols, rows, cell, what: new Uint8Array(size), depth: new Uint8Array(size), floor: new Int16Array(cols).fill(-1), count: 0, dirty: true, sheets: [], turn: 0, picture: null, clumps: [], trickle: 0, level: new Float32Array(size), moving: new Map(), ready: false };
   // people first: nothing rests on them and no ledge is read off them
   for (const subject of layer.keep || []) {
     if (subject.kind !== 'figure' && subject.kind !== 'face') continue;
@@ -373,6 +373,7 @@ function buildSand(layer) {
   }
   // it has been snowing for a while before we looked
   for (let n = 0; n < 30 * 14 * (w / 600) * layer.lying.rate; n++) fine(layer);
+  sand.ready = true;
 }
 // Would the cell (x, y) hold up a grain at depth z (0 far to 255 near)?
 function holds(sand, x, y, z) {
@@ -418,6 +419,8 @@ function settle(layer, x, y, z) {
   // On bare floor most flakes melt; snow takes where snow already lies, so the floor gathers small heaps, not an even speckle.
   if (!onLedge && !isSnow(under) && !isSnow(what[k - 1]) && !isSnow(what[k + 1]) && !isSnow(what[k - 2]) && !isSnow(what[k + 2]) && Math.random() > 0.12) return;
   what[k] = onLedge ? ON_LEDGE : ON_FLOOR; depth[k] = d; sand.count++; sand.dirty = true;
+  // a grain does not appear whole: it builds up over a moment, so the heap rises smoothly
+  if (sand.ready) { sand.level[k] = 0; sand.moving.set(k, 1); } else sand.level[k] = 1;
 }
 // Does something moving down column x from row r0 to row r1 come to rest? Returns the row, or -1.
 function rest(sand, x, r0, r1, z) {
@@ -439,21 +442,30 @@ function stepSand(layer) {
     if (r >= 0 || r1 >= rows) { sand.clumps.splice(i, 1); if (r >= 0) settle(layer, x, r, c.z); }
   }
   // it never buries the picture: past a fair covering, the top of a heap somewhere melts away
+  // (it melts down slowly, it does not vanish)
   for (let tries = 0; sand.count > cols * rows * 0.03 && tries < 8; tries++) {
-    const x = rnd(cols) | 0; for (let y = 0; y < rows; y++) { const k = x + cols * y; if (isSnow(what[k])) { what[k] = EMPTY; sand.count--; sand.dirty = true; break; } }
+    const x = rnd(cols) | 0; for (let y = 0; y < rows; y++) { const k = x + cols * y; if (isSnow(what[k])) { if (sand.moving.get(k) !== -1) { sand.moving.set(k, -1); sand.count--; } break; } }
+  }
+  // grains building up or melting away; a grain takes about 0.8 s to build and 2 s to melt
+  for (const [k, dir] of sand.moving) {
+    if (dir > 0) { sand.level[k] = Math.min(1, sand.level[k] + dt / 0.8); if (sand.level[k] >= 1) sand.moving.delete(k); }
+    else if (k >= cols && isSnow(what[k - cols])) { sand.moving.set(k, 1); sand.count++; } // snow fell on it while it melted: it stays
+    else { sand.level[k] -= dt / 2; if (sand.level[k] <= 0) { sand.level[k] = 0; if (isSnow(what[k])) what[k] = EMPTY; sand.moving.delete(k); } }
+    sand.dirty = true;
   }
 }
 // The grid says where the snow is; what is drawn is its surface. Every run of snow cells that
 // touch becomes one smooth shape through the tops and undersides of its columns: white on top,
 // blue-grey along its underside, with a thin shadow where it meets what it lies on.
 function drawSand(layer) {
-  const sand = layer.sand, { cols, rows, what, depth, cell } = sand, strips = [], open = [];
+  const sand = layer.sand, { cols, rows, what, depth, cell, level } = sand, strips = [], open = [];
   for (let x = 0; x <= cols; x++) {
     const next = [];
     if (x < cols) for (let y = 0; y < rows; y++) {
       if (!isSnow(what[x + cols * y])) continue;
-      const top = y; let sum = 0; while (y < rows && (isSnow(what[x + cols * y]) || (y + 2 < rows && (isSnow(what[x + cols * (y + 1)]) || isSnow(what[x + cols * (y + 2)]))))) { sum += depth[x + cols * y]; y++; } // small hollows inside a heap are not drawn
+      let top = y, sum = 0, missing = 0; while (y < rows && (isSnow(what[x + cols * y]) || (y + 2 < rows && (isSnow(what[x + cols * (y + 1)]) || isSnow(what[x + cols * (y + 2)]))))) { const k = x + cols * y; sum += depth[k]; if (isSnow(what[k])) missing += 1 - level[k]; y++; } // small hollows inside a heap are not drawn
       const seg = { top, bot: y, near: sum / (y - top) / 255 };
+      top += missing; // grains still building up (or melting) count for only part of a cell: the surface rises smoothly
       const at = open.findIndex(strip => !strip.taken && top <= strip.last.bot + 1 && y >= strip.last.top - 1);
       const strip = at >= 0 ? open[at] : { x0: x, tops: [], bots: [], near: 0 };
       strip.tops.push(top); strip.bots.push(y); strip.near += seg.near; strip.last = seg; strip.taken = true; next.push(strip);
@@ -483,16 +495,14 @@ function drawSand(layer) {
   g.globalCompositeOperation = 'source-atop'; // its own shade, along the underside, only where there is snow
   for (const { foot, thick } of shapes) { g.globalAlpha = 0.6; g.strokeStyle = layer.lying.under; g.lineWidth = cell * Math.min(2.6, 0.7 + thick * 0.5); g.stroke(foot); }
   g.globalCompositeOperation = 'source-over'; g.globalAlpha = 1;
-  sand.before = sand.picture; sand.picture = canvas; sand.fresh = sand.before ? 0 : 1;
+  sand.picture = canvas;
 }
 function paintSand(layer, g) {
   const sand = layer.sand, { cols, rows, what, depth } = sand;
-  // New snow does not jump into place: the pile as it was stays, and the pile as it now is fades in over it.
-  if (sand.dirty && sand.fresh >= 1 && layer.t - sand.shown > 0.3) { sand.dirty = false; sand.shown = layer.t; drawSand(layer); }
-  sand.fresh = Math.min(1, sand.fresh + layer.dt / 0.9);
+  // Redrawn every frame the snow changes: each grain builds up in place, so the heaps grow without steps.
+  if (sand.dirty) { sand.dirty = false; drawSand(layer); }
   g.globalAlpha = 1;
-  if (sand.before && sand.fresh < 1) g.drawImage(sand.before, 0, 0, layer.w, layer.h);
-  if (sand.picture) { g.globalAlpha = sand.fresh * sand.fresh * (3 - 2 * sand.fresh); g.drawImage(sand.picture, 0, 0, layer.w, layer.h); g.globalAlpha = 1; }
+  if (sand.picture) g.drawImage(sand.picture, 0, 0, layer.w, layer.h);
   for (const c of sand.clumps) stamp(g, layer.lying.sprite, c.x, c.y, (1.2 + c.z / 255) * layer.u, 0.85);
   if (DEBUG) {
     const cell = sand.cell; g.globalAlpha = 0.8;
