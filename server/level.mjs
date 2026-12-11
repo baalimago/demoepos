@@ -251,6 +251,12 @@ export function checkStaging(level, stages, { start = [], heroes = [], pictures 
       // panel 2 had Marisol "forcing a bright smile" with her back to the camera, and the painter
       // turned her round, out of step with the plan.
       if (!tight && FACE_WORDS.test(picture)) for (const one of view.seen) if (/back to the camera/.test(one.turned) && picture.includes(lastWord(one.name)) && heroes.some(hero => same(hero, one.name))) problems.push(`panel ${index + 1}: the picture needs ${one.name}'s face, but ${one.name} faces ${DIR_WORDS[full.who.find(other => same(other.name, one.name))?.facing] || 'away'}, straight away from the camera; turn ${one.name} toward the camera or to the side, or stand the camera where it sees their face`);
+      // A medium shot frames people from the waist up, so the camera stands near them (chapter 8:
+      // a medium shot was staged with the camera 14 m from the people it showed).
+      if (sizes[index] === 'medium') {
+        const named = view.seen.filter(one => picture.includes(lastWord(one.name)));
+        if (named.length && Math.min(...named.map(one => one.metres)) > 10) problems.push(`panel ${index + 1}: a medium shot, but the nearest person it shows is ${Math.min(...named.map(one => one.metres))} m from the camera; stand the camera within a few metres of them, or make it a wide shot`);
+      }
       // The place the camera stands in is around and behind the camera, so it cannot also be
       // "behind" the people in front of it (chapter 5, panel 1: "the alley opening is behind
       // Marisol and Trundle" with the camera in the alley; the painter moved the camera to obey).

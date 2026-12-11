@@ -111,7 +111,9 @@ assert.match(designerPrompt({ world: [], heroes: [], current: joined, leaving: l
 
 // A face the picture needs is not turned away from the camera.
 assert.match(checkStaging(level, [stage({ camera: { area: 'street', spot: 'w', facing: 'e' }, who: [{ name: 'Marisol', area: 'street', spot: 'e', facing: 'e' }] })], { heroes, pictures: ['Marisol forces a bright smile and waves.'], sizes: ['medium'] }).problems.join(' '), /needs Marisol's face, but Marisol faces east, straight away from the camera/);
-assert.deepEqual(checkStaging(level, [stage({ camera: { area: 'street', spot: 'w', facing: 'e' }, who: [{ name: 'Marisol', area: 'street', spot: 'e', facing: 'e' }] })], { heroes, pictures: ['Marisol walks east toward the junction.'], sizes: ['medium'] }).problems, []);
+assert.deepEqual(checkStaging(level, [stage({ camera: { area: 'street', spot: 'w', facing: 'e' }, who: [{ name: 'Marisol', area: 'street', spot: 'e', facing: 'e' }] })], { heroes, pictures: ['Marisol walks east toward the junction.'], sizes: ['wide'] }).problems, []);
+// A medium shot stands near the people it shows (chapter 8: 14 m away).
+assert.match(checkStaging(level, [stage({ camera: { area: 'street', spot: 'w', facing: 'e' }, who: [{ name: 'Marisol', area: 'street', spot: 'e', facing: 'e' }] })], { heroes, pictures: ['Marisol walks east toward the junction.'], sizes: ['medium'] }).problems.join(' '), /a medium shot, but the nearest person it shows is 22 m from the camera/);
 
 // A close-up may stand by its subject but must face it.
 assert.match(checkStaging(level, [stage({ camera: { area: 'street', spot: 'centre', facing: 'w' }, who: [{ name: 'Marisol', area: 'street', spot: 'e' }] })], { heroes, pictures: ['Marisol drops her phone.'], sizes: ['close'] }).problems.join(' '), /the close shot shows Marisol, but the camera in "street" looks west/);
