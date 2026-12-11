@@ -84,7 +84,12 @@ export function tagsOf(level) {
 // Draws the plan, and the staging of one panel on it when given: the people and things always,
 // the camera only with `camera` (the director's choice on the Levels tab; the words of the
 // brief say where the camera is either way). Returns JPEG bytes.
-export function planPicture(level, stage = null, { camera = true } = {}) {
+// With `positions`, also where the picture put the camera, each person and each fixed thing, in
+// grid squares: the low-poly layout render (blockout.mjs) stands everything exactly there, so the
+// plan and the render can never disagree (the 3D sketch of 0.47 spread people its own way).
+export function planPicture(level, stage = null, { camera = true, positions = false } = {}) {
+  let eyeAt = null;
+  const thingsAt = [];
   const c = canvas(PLAN_SIZE.w, PLAN_SIZE.h, PAPER), tags = tagsOf(level);
   // Nothing on the plan may cover anything else: each tag and marker takes a circle, and one
   // that would overlap is moved outward on a spiral until it is clear, staying inside `box`.
@@ -164,6 +169,7 @@ export function planPicture(level, stage = null, { camera = true } = {}) {
   };
   if (camera && stage?.camera && DIRS[stage.camera.facing]) {
     const eye = spot(stage.camera.area, stage.camera.spot, 18);
+    eyeAt = eye;
     if (eye) {
       const [fx, fy] = DIRS[stage.camera.facing], angle = Math.atan2(fy, fx), reach = (level.areas.find(area => area.id === stage.camera.area)?.kind === 'outside' ? 7 : 3.4) * CELL, spread = 62 * Math.PI / 180;
       // The view is drawn inside the camera's own area only: a wall stops it.
@@ -187,6 +193,7 @@ export function planPicture(level, stage = null, { camera = true } = {}) {
   for (const { tag, thing } of tags.things) {
     const at = spot(thing.area, thing.spot, 20);
     if (!at) continue;
+    thingsAt.push({ name: thing.name, area: thing.area, x: (at[0] - LEFT) / CELL, y: (at[1] - TOP) / CELL });
     c.rect(at[0] - 19, at[1] - 13, 38, 26, THING); c.frame(at[0] - 19, at[1] - 13, 38, 26, INK, 2); c.write(at[0], at[1], tag, INK, 2);
   }
   for (const { tag, mark } of tags.marks) {
@@ -205,7 +212,10 @@ export function planPicture(level, stage = null, { camera = true } = {}) {
     }
     c.disc(at[0], at[1], 18, WHITE); c.disc(at[0], at[1], 16, colour); c.write(at[0], at[1], String(index + 1), WHITE, 3);
   });
-  return Buffer.from(encode({ data: c.data, width: c.w, height: c.h }, 92).data);
+  const bytes = Buffer.from(encode({ data: c.data, width: c.w, height: c.h }, 92).data);
+  if (!positions) return bytes;
+  const grid = at => (at ? { x: (at[0] - LEFT) / CELL, y: (at[1] - TOP) / CELL } : null);
+  return { bytes, eye: grid(eyeAt), people: placed.map(grid), things: thingsAt };
 }
 
 // What every tag in the picture stands for, in words, for the painter's brief.

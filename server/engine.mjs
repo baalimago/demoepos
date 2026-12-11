@@ -18,6 +18,7 @@ import * as trace from './trace.mjs';
 import { makeCopy, makeVariants } from './images.mjs';
 import { cleanLevel, cleanStage, cleanChanges, checkStaging, levelBrief, stageBrief, stageLine, designerPrompt, STAGING_RULES, slug, cleanSpot, viewSide, leavingOf, layoutChecks, cameraFacts } from './level.mjs';
 import { planPicture, planIndex, planKey, tagsOf } from './plan-image.mjs';
+import { blockoutPicture, blockoutKey } from './blockout.mjs';
 import { CHEAP_MODEL, LEAN_EDITS, PIPELINES, pipelineOf, coursePrompt, cleanCourse, editorPrompt, applyEdits, editPrompt } from './lean.mjs';
 import { STUDIO_EDITS, PLATES_KEPT, plateSide, plateKey, plateBase, plateStage, platePrompt, castLock, keeperPrompt, cleanKeeper, studioChecks, chiefPrompt, cleanChief } from './studio.mjs';
 import { BENCH_ID, BENCH_VERSION, BENCH_STORY, BENCH_CHAPTERS, benchLevel, benchRaw, judgePrompt, readJudge, benchScore } from './bench.mjs';
@@ -1347,6 +1348,22 @@ function planReference(chapter, index) {
     return { bytes, mediaType: 'image/jpeg', file, what: 'the floor plan of this panel' };
   } catch (error) { console.error('plan picture failed', error); return null; }
 }
+// v3: the low-poly layout render of one panel (server/blockout.mjs), from the panel's own camera,
+// with everyone exactly where the plan picture puts them. Saved beside the art like the plan.
+// On unless the story's `blockout` dial is false (the benchmark compares both).
+const blockoutOn = story => pipelineOf(story) === 'v3' && story?.blockout !== false;
+function blockoutReference(story, chapter, index, size, wide) {
+  try {
+    const stage = chapter.script.panels[index].stage;
+    const placed = planPicture(chapter.level, stage, { camera: planCamera(story), positions: true });
+    const cast = [...(story.cast || []), ...Object.entries(story.extras || {}).map(([name, look]) => ({ name, look })), ...(chapter.script.extras || [])];
+    const sketch = blockoutPicture(chapter.level, stage, { size, wide, cast, placed });
+    if (!sketch) return null;
+    const file = `blockout-c${String(chapter.n).padStart(4, '0')}-p${index + 1}-${randomBytes(3).toString('hex')}.jpg`;
+    writeBytes(join(storyDir(SID()), 'img', file), sketch.bytes);
+    return { bytes: sketch.bytes, mediaType: 'image/jpeg', file, what: 'the low-poly layout render of this shot', sketch };
+  } catch (error) { console.error('layout render failed', error); return null; }
+}
 // The painter places things from the top-down plan alone. A 3D layout sketch from the camera was
 // tried and removed (Lorentz, 2026-12-11: plan, sketch and painting disagreed; "it might just serve to confuse").
 // For the desk: a plan as the painter gets it, for one panel of a chapter or for a level alone.
@@ -1391,15 +1408,17 @@ async function paintOne(story, chapter, index, first, fail, complaint = [], step
   const plan = staging.length && !nearShot && free > 0 ? planReference(chapter, index) : null;
   // v3: the set of this place, painted once and reused, after the plan.
   const set = plan && pipelineOf(story) === 'v3' && free > 1 ? await plateFor(story, chapter.level, panel.stage) : null;
+  const render = plan && blockoutOn(story) && free > 2 ? blockoutReference(story, chapter, index, shot.size, wide) : null;
   const id = artId(chapter.n, index);
   const tag = { panel: index + 1, art: id, round: round + 1, ...(complaint.length ? { why: complaint.join(' ').slice(0, 300) } : {}), ...(options.model ? { model: options.model } : {}), ...(options.trial ? { trial: true } : {}) };
-  const guides = plan ? [plan] : [];
+  const guides = [...(plan ? [plan] : []), ...(render ? [render] : [])];
   const sets = set ? [set] : [];
   const at = sheet.length + models.length + 1;
   const guideLines = [
     ...(plan ? (planCamera(story) ? planKey(chapter.level, panel.stage, at) : planIndex(chapter.level, panel.stage, at, { camera: false })) : []),
+    ...(render ? blockoutKey(render.sketch, at + 1, { set: Boolean(set) }) : []),
   ];
-  const lean = (note = '') => paint({ step, model: options.model, tag: { ...tag, refs: sheet.length + models.length + guides.length + sets.length, lean: true, guide: sets.length ? 'plan+set' : 'plan', ...(note ? { softened: true } : {}) }, prompt: leanPrompt(story, picture, { wide, sheet: sheet.length > 0, complaint, shot, lettered, extras, wish: [wish, note].filter(Boolean).join(' '), must: panel.must || [], plan: guideLines, models: models.map((model, i) => ({ name: model.name, at: sheet.length + i + 1 })), setAt: sets.length ? at + guides.length : 0, still: panel.continuity || [] }), references: [...sheet, ...models.map(model => model.ref), ...guides, ...sets], aspectRatio: wide ? '16:9' : '4:5' });
+  const lean = (note = '') => paint({ step, model: options.model, tag: { ...tag, refs: sheet.length + models.length + guides.length + sets.length, lean: true, guide: [plan ? 'plan' : '', render ? 'render' : '', sets.length ? 'set' : ''].filter(Boolean).join('+'), ...(note ? { softened: true } : {}) }, prompt: leanPrompt(story, picture, { wide, sheet: sheet.length > 0, complaint, shot, lettered, extras, wish: [wish, note].filter(Boolean).join(' '), must: panel.must || [], plan: guideLines, models: models.map((model, i) => ({ name: model.name, at: sheet.length + i + 1 })), setAt: sets.length ? at + guides.length : 0, still: panel.continuity || [], render: Boolean(render) }), references: [...sheet, ...models.map(model => model.ref), ...guides, ...sets], aspectRatio: wide ? '16:9' : '4:5' });
   let refused = false;
   const tries = [
     // With a plan: the lean brief, and no earlier panel as a reference (its layout competed with the plan's).
@@ -1650,7 +1669,7 @@ function panelPrompt(story, picture, { wide, sheet = false, scene = false, simpl
 // from the grid, and the plan), plus rules on restraint, acting and spectacle; where they
 // disagreed the painter picked one at random. This one says only: the style, who the people
 // are, what happens, and the plan with the camera on it, which is binding.
-function leanPrompt(story, picture, { wide, sheet = false, complaint = [], shot = null, lettered = true, extras = [], models = [], wish = '', must = [], plan = [], setAt = 0, still = [] }) {
+function leanPrompt(story, picture, { wide, sheet = false, complaint = [], shot = null, lettered = true, extras = [], models = [], wish = '', must = [], plan = [], setAt = 0, still = [], render = false }) {
   const inScene = story.cast.filter(c => picture.toLowerCase().includes(c.name.split(' ')[0].toLowerCase()));
   const framing = cleanShot(shot, wide ? 0 : 1);
   const last = name => name.toLowerCase().replace(/^(the|a|an)\s+/, '').split(/\s+/).at(-1);
@@ -1672,7 +1691,9 @@ function leanPrompt(story, picture, { wide, sheet = false, complaint = [], shot 
     ...plan,
     ...(setAt ? [`Attached image number ${setAt} is the SET: this same place, empty, as it was designed, seen from this camera side. Paint the place exactly as it is there (walls, floor, doors, windows, signs, colours, materials, fixtures); only the people and what they do are new. A closer shot shows only the part of it the camera takes in.`] : []),
     ...(still.length ? ['STILL TRUE FROM EARLIER CHAPTERS (draw it this way):', ...still.map(item => `- ${item}`)] : []),
-    'The floor plan wins over anything else: where each person stands, which way the camera looks, which wall each door is in and who is inside which room all come from the plan. Someone in another room or outdoors is seen only through a door or window, or not at all.',
+    render
+      ? 'The floor plan and the layout render show the same layout, from above and from the camera; together they win over anything else: where each person stands, which way the camera looks, where each wall and door is and who is inside which room. Someone in another room or outdoors is seen only through a door or window, or not at all.'
+      : 'The floor plan wins over anything else: where each person stands, which way the camera looks, which wall each door is in and who is inside which room all come from the plan. Someone in another room or outdoors is seen only through a door or window, or not at all.',
     ...(wish ? [`The director asks for this change, which comes first: ${wish}`] : []),
     ...(complaint.length ? [`An earlier attempt was thrown away for: ${complaint.join('; ')}. Fix that.`] : []),
     lettered ? 'Leave a calm, plain area at the top for speech bubbles that are added later.' : '',
@@ -2762,16 +2783,17 @@ export function directorView() {
       totalChapters: story.totalChapters, pollMinutes: story.pollMinutes, pollStyle: styleOf(story), pipeline: pipelineOf(story), review: Boolean(story.review), direction: story.direction || '',
       nextNote: story.nextNote || '', facts: story.facts, spendUsd: costSummary().totalUsd, sheet: story.sheet ? `${media(story.sheet)}?v=${Date.parse(story.createdAt)}` : null, createdAt: story.createdAt, audio: story.audio ? { ...story.audio, src: media(story.audio) } : null, state: story.state || null, audioError: story.audioError || null, soundNote: story.soundNote || '',
     },
-    planCamera: planCamera(story), pipeline: pipelineOf(story), levels: Object.values(story.levels || {}).map(withViews), scene: story.scene || null,
+    planCamera: planCamera(story), pipeline: pipelineOf(story), blockout: story.blockout !== false, levels: Object.values(story.levels || {}).map(withViews), scene: story.scene || null,
     chapters, costs: costSummary(25), jobRunning: leaseAlive(), models: Object.fromEntries(ROLES.map(role => [role.id, modelOf(role.id).id])), modelRoles: rolesView(story), time: iso(),
   };
 }
 
-export function setDials({ review, direction, nextNote, pollMinutes, budgetUsd, chapters, look, pollStyle, planCamera, painterGuide, pipeline }) {
+export function setDials({ review, direction, nextNote, pollMinutes, budgetUsd, chapters, look, pollStyle, planCamera, painterGuide, pipeline, blockout }) {
   const story = loadStory(SID());
   if (!story) throw bad('There is no story yet.');
   if (typeof review === 'boolean') story.review = review;
   if (typeof planCamera === 'boolean') story.planCamera = planCamera; // whether the painter's plan picture marks the camera
+  if (typeof blockout === 'boolean') story.blockout = blockout; // v3: the low-poly layout render per panel (on unless false)
   if (PIPELINES.includes(pipeline)) story.pipeline = pipeline; // v3 (studio, default), lean (v2) or the full chain of checks
   if (painterGuide !== undefined) delete story.painterGuide; // the 3D sketch is gone; an old setting is cleared
   if (pollStyle === 'questions' || pollStyle === 'decision') story.pollStyle = pollStyle; // applies from the next chapter written
@@ -3142,7 +3164,7 @@ export function benchView() {
 // after chapter 1), so the next tick picks the run up where it stopped, finished pictures kept.
 const benchPendingFile = () => join(storyDir(BENCH_ID), 'pending.json');
 export const benchPending = () => readJson(benchPendingFile());
-export function bench({ chapters = null, models = {}, freshSheet = false, pipeline = 'v3' } = {}) {
+export function bench({ chapters = null, models = {}, freshSheet = false, pipeline = 'v3', blockout = true } = {}) {
   idle();
   const costs = costSummary();
   if (costs.monthUsd >= costs.budgetUsd) throw bad(`This month's budget of $${costs.budgetUsd.toFixed(2)} is used up.`, 400);
@@ -3157,7 +3179,7 @@ export function bench({ chapters = null, models = {}, freshSheet = false, pipeli
   saveStory({
     id: BENCH_ID, key: benchKey(), createdAt: keep ? old.createdAt : iso(), title: `Benchmark: ${BENCH_STORY.title}`, tagline: BENCH_STORY.tagline,
     look: BENCH_STORY.look, cast: BENCH_STORY.cast, extras: {}, facts: [], marks: [], levels: {}, scene: null, state: null,
-    status: 'bench', review: true, pipeline: pipeline === 'lean' ? 'lean' : 'v3', current: pick[0], plates: keep ? old.plates || {} : {}, pollMinutes: 60, totalChapters: null,
+    status: 'bench', review: true, pipeline: pipeline === 'lean' ? 'lean' : 'v3', blockout: blockout !== false, current: pick[0], plates: keep ? old.plates || {} : {}, pollMinutes: 60, totalChapters: null,
     sheet: keep ? old.sheet || null : null, sheetWanted: !(keep && old.sheet), ai,
   });
   writeJson(benchPendingFile(), { at: iso(), pick, ai, jobs: [], chapters: [], tries: 0 });
@@ -3222,7 +3244,7 @@ async function runBench({ owner, log }) {
   const costUsd = Math.round(readCosts(BENCH_ID).filter(entry => jobs.has(entry.job)).reduce((sum, entry) => sum + (entry.costUsd || 0), 0) * 1e4) / 1e4;
   const story = loadStory(BENCH_ID);
   const chapters = pick.map(n => pending.chapters.find(chapter => chapter.n === n)).filter(Boolean);
-  const record = { id: pending.jobs[0], jobs: pending.jobs, at: pending.at, endedAt: iso(), version: BENCH_VERSION, chapters, score: benchScore(chapters), costUsd, models: { painter: modelOf('image').id, check: modelOf('vision').id }, overrides: ai, sheet: story.sheet?.file || null };
+  const record = { id: pending.jobs[0], jobs: pending.jobs, at: pending.at, endedAt: iso(), version: BENCH_VERSION, pipeline: pipelineOf(story0), blockout: story0?.blockout !== false && pipelineOf(story0) === 'v3', chapters, score: benchScore(chapters), costUsd, models: { painter: modelOf('image').id, check: modelOf('vision').id }, overrides: ai, sheet: story.sheet?.file || null };
   writeJson(join(benchRunsDir(), `${pending.at.replace(/[^0-9]/g, '').slice(0, 14)}-${pending.jobs[0]}.json`), record);
   rmSync(benchPendingFile(), { force: true });
   pruneBench();
