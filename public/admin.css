@@ -311,3 +311,4 @@ textarea.mono { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, mono
 .tag.ground { border-style: dashed; color: var(--muted); } .tag.window { color: #5cc3f5; border-color: #5cc3f5; } .tag.thing { background: #3b4a58; } .tag.change { color: #ff7b72; border-color: #ff7b72; }
 .tag.person { min-width: 22px; border-radius: 50%; border-color: #fff; color: #fff; }
 img.plan { display: block; width: 100%; height: auto; border-radius: 6px; }
+.switch { display: flex; gap: 10px; align-items: center; margin: 6px 0 10px; font-weight: 600; } .switch input { width: 20px; height: 20px; }
