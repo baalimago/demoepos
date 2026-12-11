@@ -25,7 +25,7 @@ export function createLevels({ h, act, mark }) {
       (level.things || []).length ? [h('h3', {}, 'Fixed things'), h('ul', {}, level.things.map(thing => h('li', {}, tag(thing.tag, 'thing'), ` ${thing.name}`, thing.note ? h('span', { class: 'muted' }, ` · ${thing.note}`) : null)))] : null,
       (level.marks || []).length ? [h('h3', {}, 'Changed by the story'), h('ul', {}, level.marks.map(item => h('li', {}, tag(item.tag, 'change'), ` ${item.what}`, h('span', { class: 'muted' }, ` · chapter ${item.n}`))))] : null);
   }
-  const planImage = (query, alt) => h('img', { class: 'plan', src: `/api/admin/plan.jpg?${query}&v=${Date.now() >> 14}`, alt, loading: 'lazy' });
+  const planImage = (query, alt) => h('img', { class: 'plan', src: `/api/admin/plan.jpg?${query}&v=${Date.now() >> 14}`, alt });
 
   function chapterCard(S) {
     const staged = S.chapters.filter(chapter => chapter.level && chapter.script).reverse();

@@ -86,6 +86,20 @@ export function tagsOf(level) {
 // brief say where the camera is either way). Returns JPEG bytes.
 export function planPicture(level, stage = null, { camera = true } = {}) {
   const c = canvas(PLAN_SIZE.w, PLAN_SIZE.h, PAPER), tags = tagsOf(level);
+  // Nothing on the plan may cover anything else: each tag and marker takes a circle, and one
+  // that would overlap is moved outward on a spiral until it is clear, staying inside `box`.
+  const taken = [];
+  const free = (x, y, r, box = null) => {
+    for (let step = 0; step < 400; step += 1) {
+      const turn = step * 0.62, out = step ? 6 + step * 2.2 : 0;
+      const px = x + Math.cos(turn) * out, py = y + Math.sin(turn) * out;
+      const inside = !box || (px - r >= box[0] && px + r <= box[2] && py - r >= box[1] && py + r <= box[3]);
+      if (inside && taken.every(other => Math.hypot(other[0] - px, other[1] - py) >= other[2] + r + 3)) { taken.push([px, py, r]); return [px, py]; }
+    }
+    taken.push([x, y, r]);
+    return [x, y];
+  };
+  const boxOf = area => [X(area.x) + 8, Y(area.y) + 8, X(area.x + area.w) - 8, Y(area.y + area.h) - 8];
   for (let x = 0; x <= GRID.w; x += 1) { c.line(X(x), Y(0), X(x), Y(GRID.h), FAINT); c.line(X(x), Y(0) - 10, X(x), Y(0), INK, 2); c.write(X(x), Y(0) - 26, metres(x * level.cell), INK, 2); }
   for (let y = 0; y <= GRID.h; y += 1) { c.line(X(0), Y(y), X(GRID.w), Y(y), FAINT); c.line(X(0) - 10, Y(y), X(0), Y(y), INK, 2); c.write(X(0) - 16, Y(y), metres(y * level.cell), INK, 2, 'end'); }
   const bar = Y(GRID.h) + 38;
@@ -94,15 +108,16 @@ export function planPicture(level, stage = null, { camera = true } = {}) {
   c.write(X(4), bar, `1 SQUARE = ${metres(level.cell)} M`, INK, 2, 'start');
   c.line(X(GRID.w) - 20, bar + 20, X(GRID.w) - 20, bar - 22, INK, 3); c.triangle([X(GRID.w) - 30, bar - 12], [X(GRID.w) - 10, bar - 12], [X(GRID.w) - 20, bar - 28], INK); c.write(X(GRID.w) - 48, bar, 'N', INK, 3);
 
+  const labels = [];
   for (const { tag, area } of tags.areas.filter(item => item.area.kind === 'outside')) {
     c.rect(X(area.x) + 1, Y(area.y) + 1, area.w * CELL - 1, area.h * CELL - 1, GROUND);
     for (const [x1, y1, x2, y2] of [[0, 0, 1, 0], [0, 1, 1, 1], [0, 0, 0, 1], [1, 0, 1, 1]]) c.line(X(area.x + x1 * area.w), Y(area.y + y1 * area.h), X(area.x + x2 * area.w), Y(area.y + y2 * area.h), [123, 135, 148], 2, [10, 8]);
-    c.write(X(area.x) + 24, Y(area.y) + 26, tag, [91, 102, 115], 4);
+    labels.push({ tag, area, ink: [91, 102, 115] });
   }
   for (const { tag, area } of tags.areas.filter(item => item.area.kind !== 'outside')) {
     c.rect(X(area.x), Y(area.y), area.w * CELL, area.h * CELL, WHITE);
     c.frame(X(area.x), Y(area.y), area.w * CELL, area.h * CELL, INK, 8);
-    c.write(X(area.x) + 28, Y(area.y) + 30, tag, INK, 4);
+    labels.push({ tag, area, ink: INK });
   }
   for (const { tag, exit } of tags.exits) {
     if (!exit.at) continue;
@@ -123,22 +138,17 @@ export function planPicture(level, stage = null, { camera = true } = {}) {
     } else {
       for (const end of [a, b]) c.line(end[0] - (across ? 0 : 8), end[1] - (across ? 8 : 0), end[0] + (across ? 0 : 8), end[1] + (across ? 8 : 0), INK, 3);
     }
-    const tx = Math.min(PLAN_SIZE.w - 24, Math.max(LEFT + 22, x - inward[0] * 26)), ty = Math.min(Y(GRID.h) - 14, Math.max(TOP + 14, y - inward[1] * 22));
+    const [tx, ty] = free(Math.min(PLAN_SIZE.w - 24, Math.max(LEFT + 22, x - inward[0] * 26)), Math.min(Y(GRID.h) - 14, Math.max(TOP + 14, y - inward[1] * 22)), 21);
     const ink = exit.kind === 'window' ? WINDOW : INK;
     c.rect(tx - 20, ty - 12, 40, 24, PAPER); c.frame(tx - 20, ty - 12, 40, 24, ink, 2); c.write(tx, ty, tag, ink, 2);
   }
-  // Markers never share a point: several on one spot stand in a ring.
-  const taken = new Map();
-  const spot = (areaId, where) => {
-    const at = pointOf(level, areaId, where);
-    if (!at) return null;
-    const key = `${areaId}|${where}`, nth = taken.get(key) || 0;
-    taken.set(key, nth + 1);
-    const ring = nth ? 40 + 36 * Math.floor((nth - 1) / 6) : 0, turn = (nth - 1) * (Math.PI / 3) - Math.PI / 2;
-    return [X(at.x) + (nth ? Math.cos(turn) * ring : 0), Y(at.y) + (nth ? Math.sin(turn) * ring : 0)];
+  // Marked things go where the plan puts them, or as near as they can without covering another.
+  const spot = (areaId, where, r) => {
+    const area = level.areas.find(item => item.id === areaId), at = pointOf(level, areaId, where);
+    return area && at ? free(X(at.x), Y(at.y), r, boxOf(area)) : null;
   };
   if (camera && stage?.camera && DIRS[stage.camera.facing]) {
-    const eye = spot(stage.camera.area, stage.camera.spot);
+    const eye = spot(stage.camera.area, stage.camera.spot, 18);
     if (eye) {
       const [fx, fy] = DIRS[stage.camera.facing], angle = Math.atan2(fy, fx), reach = 3.4 * CELL, spread = 62 * Math.PI / 180;
       // The view is drawn inside the camera's own area only: a wall stops it.
@@ -153,19 +163,22 @@ export function planPicture(level, stage = null, { camera = true } = {}) {
       c.disc(eye[0], eye[1], 5, WHITE);
     }
   }
+  // People are placed first, so they sit nearest their true spot; things and changes make room.
+  const placed = (stage?.who || []).map(one => spot(one.area, one.spot, 20));
+  for (const { tag, area, ink } of labels) { const [x, y] = free(X(area.x) + 30, Y(area.y) + 30, 20, boxOf(area)); c.write(x, y, tag, ink, 4); }
   for (const { tag, thing } of tags.things) {
-    const at = spot(thing.area, thing.spot);
+    const at = spot(thing.area, thing.spot, 20);
     if (!at) continue;
     c.rect(at[0] - 19, at[1] - 13, 38, 26, THING); c.frame(at[0] - 19, at[1] - 13, 38, 26, INK, 2); c.write(at[0], at[1], tag, INK, 2);
   }
   for (const { tag, mark } of tags.marks) {
-    const at = spot(mark.area, mark.spot);
+    const at = spot(mark.area, mark.spot, 22);
     if (!at) continue;
     c.triangle([at[0] - 24, at[1]], [at[0] + 24, at[1]], [at[0], at[1] - 20], CHANGE); c.triangle([at[0] - 24, at[1]], [at[0] + 24, at[1]], [at[0], at[1] + 20], CHANGE);
     c.write(at[0], at[1], tag, WHITE, 2);
   }
   (stage?.who || []).forEach((one, index) => {
-    const at = spot(one.area, one.spot);
+    const at = placed[index];
     if (!at) return;
     const colour = PEOPLE[index % PEOPLE.length];
     if (one.facing && DIRS[one.facing]) {
