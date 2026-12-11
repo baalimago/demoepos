@@ -424,7 +424,10 @@ body.reading .pager ol button { min-width: 34px; height: 34px; }
 body.reading .chapter-head { margin: 0 0 8px; display: flex; align-items: baseline; flex-wrap: wrap; gap: 4px 12px; }
 body.reading .chapter-head h2 { font-size: clamp(22px, 3.4vw, 34px); margin: 0; }
 
-.fx-pick { position: absolute; z-index: 6; left: 6px; bottom: 6px; padding: 4px 6px; border: 2px solid var(--lamp); background: var(--ink); color: var(--paper); font: inherit; font-size: 12px; }
+.fx-pick { position: absolute; z-index: 6; left: 6px; bottom: 6px; display: flex; gap: 4px; align-items: center; }
+.fx-pick select, .fx-pick button { padding: 4px 6px; border: 2px solid var(--lamp); background: var(--ink); color: var(--paper); font: inherit; font-size: 12px; cursor: pointer; }
+.fx-pick input[type=color] { width: 30px; height: 26px; padding: 0; border: 2px solid var(--lamp); background: var(--ink); cursor: pointer; }
+.fx-pick [hidden] { display: none; }
 body:not(.arranging) .fx-pick { display: none; }
 
 /* ---- one panel at a time: the one being read moves, the rest hold still and dim ---- */

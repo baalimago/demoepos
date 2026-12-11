@@ -492,7 +492,7 @@ function drawChapter(chapter) {
   // is on the page and its size is known.
   const strip = el('div', `panels lay-${chapter.layout || 'wide-top'}`);
   const beside = chapter.layout === 'tall-left' || chapter.layout === 'tall-right'; // strips at half the page's width
-  const ambient = ambientOf(chapter.panels);
+  const ambient = ambientOf(chapter.panels) || (AIR.includes(chapter.panels.find(panel => panel.air)?.air) ? chapter.panels.find(panel => panel.air).air : null);
   chapter.panels.forEach((panel, index) => {
     const shape = panel.shape || (index === 0 ? 'wide' : 'tall');
     const figure = el('figure', `panel ${shape}${shape === 'wide' && beside ? ' half' : ''}`);
@@ -519,16 +519,38 @@ function drawChapter(chapter) {
       frame.append(art);
       if (director) {
         // The director picks the moving effect per panel while arranging; saved for all readers.
-        const pick = el('select', 'fx-pick');
+        // Sparks, embers and fireflies also take a colour, and "Aim" sets where the effect comes
+        // from (first click on the picture) and, for sparks, the way they burst (second click).
+        const tools = el('div', 'fx-pick');
+        const pick = el('select');
         pick.setAttribute('aria-label', 'Effect on this panel');
         for (const name of ['none', 'rain', 'snow', 'sand', 'fog', 'dust', 'ash', 'frost', 'wet', 'dark', 'sparks', 'embers', 'fireflies', 'glare', 'flicker', 'shake', 'flash']) { const option = el('option', '', name === 'none' ? 'no effect' : name); option.value = name; option.selected = name === (panel.fx?.kind || 'none'); pick.append(option); }
-        pick.onchange = async () => {
-          const response = await fetch('/api/admin/effect', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ chapter: chapter.n, panel: index, effect: pick.value }) });
+        const tint = el('input'); tint.type = 'color'; tint.value = panel.fx?.color || '#ffb050'; tint.title = 'Colour of the sparks, embers or fireflies';
+        const aim = el('button', '', 'Aim'); aim.type = 'button'; aim.title = 'Click where the effect comes from, then (sparks) where it flies';
+        const coloured = () => ['sparks', 'embers', 'fireflies'].includes(pick.value);
+        const show = () => { tint.hidden = !coloured(); aim.hidden = pick.value === 'none'; };
+        const save = async (extra = {}) => {
+          const body = { chapter: chapter.n, panel: index, effect: pick.value, ...(coloured() && (tint.dataset.set || panel.fx?.color) ? { color: tint.value } : {}), ...extra };
+          const response = await fetch('/api/admin/effect', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
           if (!response.ok) return;
-          panel.fx = pick.value === 'none' ? null : { kind: pick.value, at: panel.fx?.at || null, wind: panel.fx?.wind || null };
-          void figure.offsetWidth; addFx(figure, art, panel.fx, panel.keep, panel.ground, panel.ledges, ambient);
+          const fx = pick.value === 'none' ? null : { kind: pick.value, at: body.at || panel.fx?.at || null, wind: panel.fx?.wind || null, ...(body.color ? { color: body.color } : {}), ...(pick.value === 'sparks' && (body.to || panel.fx?.to) ? { to: body.to || panel.fx.to } : {}) };
+          panel.fx = fx; void figure.offsetWidth; addFx(figure, art, panel.fx, panel.keep, panel.ground, panel.ledges, ambient);
         };
-        frame.append(pick);
+        pick.onchange = () => { show(); save(); };
+        tint.onchange = () => { tint.dataset.set = '1'; save(); };
+        aim.onclick = event => {
+          event.stopPropagation(); aim.textContent = 'Click the source';
+          const spots = [], where = click => { const box = art.getBoundingClientRect(); return [(click.clientX - box.left) / box.width, (click.clientY - box.top) / box.height].map(v => Math.round(Math.min(1, Math.max(0, v)) * 1000) / 1000); };
+          const take = click => {
+            click.stopPropagation(); click.preventDefault(); spots.push(where(click));
+            if (pick.value === 'sparks' && spots.length === 1) { aim.textContent = 'Click where they fly'; return; }
+            art.removeEventListener('click', take, true); aim.textContent = 'Aim';
+            save({ at: spots[0], ...(spots[1] ? { to: spots[1] } : {}) });
+          };
+          art.addEventListener('click', take, true);
+        };
+        tools.append(pick, tint, aim); show();
+        frame.append(tools);
       }
     } else {
       frame.classList.add('blank');
