@@ -435,7 +435,7 @@ async function admin(req, res, pathname) {
     case 'trial': job = engine.trial(body.chapter, body.panel, body.setups, body.stage || null); break;
     case 'level': engine.saveLevel(body.id, body.level); break;
     case 'letters': engine.setLetters(body.chapter, body.panel, body.spots); break;
-    case 'effect': engine.setEffect(body.chapter, body.panel, body.effect, body.at, body.wind, body.sfx); break;
+    case 'effect': engine.setEffect(body.chapter, body.panel, body.effect, body.at, body.wind, body.sfx, { color: body.color, to: body.to }); break;
     case 'cast/sheets': job = engine.writeSheets(body.note); break;
     case 'comment/remove': engine.removeComment(body.chapter, body.id); break;
     case 'soundtrack': job = engine.makeSoundtrack(body.note); break;

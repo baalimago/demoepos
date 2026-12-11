@@ -28,6 +28,12 @@ function dot(rgb, core = 0.25) {
   sprites.set(key, c); return c;
 }
 const stamp = (g, sprite, x, y, r, alpha) => { g.globalAlpha = alpha; g.drawImage(sprite, x - r, y - r, r * 2, r * 2); };
+// The three colours a spark passes through as it cools, from the colour it is painted in.
+function sparkRamp(color) {
+  if (!color) return ['rgb(255,240,190)', 'rgb(255,178,80)', 'rgb(255,110,45)'];
+  const [r, g, b] = [1, 3, 5].map(i => parseInt(color.slice(i, i + 2), 16)), mix = (t, k) => [r, g, b].map(v => Math.round(v + (255 - v) * t) * k | 0);
+  const ramp = [`rgb(${mix(0.45, 1)})`, `rgb(${mix(0, 1)})`, `rgb(${mix(0, 0.7)})`]; ramp.glow = dot(mix(0.2, 1).join(','), 0.12); return ramp;
+}
 
 // ---- curl noise: the gradient of a few drifting sine waves, turned a quarter turn ----
 const WAVES = [[1.0, 0.6, 0.23, 0.0, 1.0], [-0.7, 1.3, -0.17, 1.9, 0.7], [1.9, -1.1, 0.31, 4.1, 0.45], [-2.6, -2.2, -0.41, 2.7, 0.3]];
@@ -664,36 +670,56 @@ const KINDS = {
     },
   },
   sparks: {
-    count: () => 46,
+    count: (area, u, layer) => (layer.fx.color ? 70 : 46),
     init(layer) { layer.next = 0.4; },
     birth(layer, p) { p.life = 9; p.span = 1; }, // asleep until a burst wakes it
     tick(layer) { // now and then the source spits a handful
       if (layer.t < layer.next) return;
       layer.next = layer.t + rnd(0.35, 1.9); // a steady spitting, never a long silence
       const { w, h, u, fx } = layer, ox = (fx.at ? fx.at[0] : 0.5) * w, oy = (fx.at ? fx.at[1] : 0.62) * h, lean = rnd(-0.5, 0.5);
-      let want = rnd(3, 10) | 0;
+      // Up and out, or, when the picture check saw the burst spray one way (out of a mouth), that way.
+      const aim = fx.to ? Math.atan2((fx.to[1] - fx.at[1]) * h, (fx.to[0] - fx.at[0]) * w) : -Math.PI / 2;
+      let want = rnd(3, 10) * (fx.color ? 1.6 : 1) | 0;
       for (const p of layer.parts) {
         if (p.life < p.span) continue; if (want-- <= 0) break;
-        const angle = -Math.PI / 2 + lean + rnd(-0.85, 0.85), speed = rnd(70, 250) * u;
-        p.x = p.px = ox; p.y = p.py = oy; p.vx = Math.cos(angle) * speed; p.vy = Math.sin(angle) * speed; p.life = 0; p.span = rnd(0.45, 1.25); p.wd = rnd(0.7, 1.5) * u;
+        const angle = aim + lean + rnd(-0.85, 0.85) * (fx.to ? 0.6 : 1), speed = rnd(70, 250) * (fx.color ? 2.2 : 1) * u;
+        p.x = p.px = ox; p.y = p.py = oy; p.vx = Math.cos(angle) * speed; p.vy = Math.sin(angle) * speed; p.life = 0; p.span = rnd(0.45, 1.25) * (fx.color ? 1.6 : 1); p.wd = rnd(0.7, 1.5) * (fx.color ? 1.5 : 1) * u;
+        p.ph = rnd(TAU); p.fq = rnd(18, 34);
       }
     },
     move(layer, p, dt) {
       if (p.life >= p.span) return;
       const { u } = layer; airAt(layer, p.x, p.y, tmp2);
       p.px = p.x; p.py = p.y;
-      p.vy += 300 * u * dt; p.vx *= 1 - 1.2 * dt; p.vy *= 1 - 0.6 * dt; // gravity pulls the arc over, the air slows it
+      // gravity pulls the arc over, the air slows it; a magic spark is light and fizzles more than it falls
+      const magic = !!layer.fx.color; p.vy += (magic ? 50 : 300) * u * dt; p.vx *= 1 - (magic ? 1.5 : 1.2) * dt; p.vy *= 1 - (magic ? 1.5 : 0.6) * dt;
+      if (magic) { p.vx += rnd(-1, 1) * 260 * u * dt; p.vy += rnd(-1, 1) * 260 * u * dt; } // a crackle: it jitters as it goes
       p.x += (p.vx + tmp2[0]) * dt; p.y += (p.vy + tmp2[1]) * dt; p.life += dt;
       const m = layer.map; // a spark that meets a ledge bounces once, weaker
       if (m && p.vy > 0 && !p.hit) { const k = clamp((p.x / layer.w) * m.gw | 0, 0, m.gw - 1) + m.gw * clamp((p.y / layer.h) * m.gh | 0, 0, m.gh - 1); if (m.ledge[k]) { p.vy *= -0.35; p.vx *= 0.6; p.hit = true; } }
       if (p.life >= p.span) p.hit = false;
     },
     paint(layer, g) {
-      g.globalCompositeOperation = 'lighter'; g.lineCap = 'round';
+      // Added light shows on a dark picture but vanishes on a bright, snowy one, so a coloured spark is
+      // painted in its own colour instead: it has to read against white snow.
+      g.globalCompositeOperation = layer.fx.color ? 'source-over' : 'lighter'; g.lineCap = 'round';
+      // hot white, then the spark's own colour, then that colour going dark: orange by default
+      const ramp = layer.sparkRamp || (layer.sparkRamp = sparkRamp(layer.fx.color)), magic = !!layer.fx.color;
       for (const p of layer.parts) {
         if (p.life >= p.span) continue;
-        const age = p.life / p.span; g.globalAlpha = (1 - age) ** 1.2 * 0.95; g.lineWidth = p.wd * (1.2 - age * 0.6);
-        g.strokeStyle = age < 0.3 ? 'rgb(255,240,190)' : age < 0.65 ? 'rgb(255,178,80)' : 'rgb(255,110,45)';
+        const age = p.life / p.span; g.globalAlpha = (1 - age) ** 1.2 * 0.95 * (magic ? 0.55 + 0.45 * Math.sin(layer.t * p.fq + p.ph) ** 2 : 1); g.lineWidth = p.wd * (1.2 - age * 0.6);
+        g.strokeStyle = age < 0.3 ? ramp[0] : age < 0.65 ? ramp[1] : ramp[2];
+        if (magic) { // a crackling point of light: a glow, a hard bright core, and a four-pointed glint as it flickers
+          const flick = Math.sin(layer.t * p.fq + p.ph) ** 2, alpha = (1 - age) ** 1.1;
+          stamp(g, ramp.glow, p.x, p.y, p.wd * 8, 0.8 * alpha);
+          // a thin dark rim keeps the bright core from melting into white snow or a painted burst
+          const core = p.wd * (1.1 + 0.6 * flick) * (1 - age * 0.5);
+          g.globalAlpha = alpha * 0.7; g.fillStyle = ramp[2]; g.beginPath(); g.arc(p.x, p.y, core + 0.8 * layer.u, 0, TAU); g.fill();
+          g.globalAlpha = alpha; g.fillStyle = age < 0.35 ? ramp[0] : ramp[1]; g.beginPath(); g.arc(p.x, p.y, core, 0, TAU); g.fill();
+          if (flick > 0.6) { const arm = p.wd * 5 * flick * (1 - age); g.lineWidth = p.wd * 0.6; g.strokeStyle = ramp[0]; g.beginPath(); g.moveTo(p.x - arm, p.y); g.lineTo(p.x + arm, p.y); g.moveTo(p.x, p.y - arm); g.lineTo(p.x, p.y + arm); g.stroke(); }
+          g.globalAlpha = alpha * 0.8; g.lineWidth = p.wd; g.strokeStyle = ramp[1]; g.beginPath(); g.moveTo(p.x, p.y); g.lineTo(p.x - (p.x - p.px) * 4, p.y - (p.y - p.py) * 4); g.stroke();
+          continue;
+        }
         const tail = 2.2; g.beginPath(); g.moveTo(p.x, p.y); g.lineTo(p.x - (p.x - p.px) * tail, p.y - (p.y - p.py) * tail); g.stroke();
       }
     },

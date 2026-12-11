@@ -492,7 +492,7 @@ function drawChapter(chapter) {
   // is on the page and its size is known.
   const strip = el('div', `panels lay-${chapter.layout || 'wide-top'}`);
   const beside = chapter.layout === 'tall-left' || chapter.layout === 'tall-right'; // strips at half the page's width
-  const ambient = ambientOf(chapter.panels);
+  const ambient = ambientOf(chapter.panels) || (AIR.includes(chapter.panels.find(panel => panel.air)?.air) ? chapter.panels.find(panel => panel.air).air : null);
   chapter.panels.forEach((panel, index) => {
     const shape = panel.shape || (index === 0 ? 'wide' : 'tall');
     const figure = el('figure', `panel ${shape}${shape === 'wide' && beside ? ' half' : ''}`);
