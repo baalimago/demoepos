@@ -196,7 +196,7 @@ try {
   // and keeps the long brief with its staging words.
   assert.deepEqual(painted.map(item => item.body.input_references.length), [2, 2, 1]);
   assert.match(painted[0].body.prompt, /FLOOR PLAN: attached image number 2 is a floor plan[^]*The black wedge is the camera[^]*Areas: A = the open water; B = the bell tower\.\nNumbered discs: 1 = Mara; 2 = Odo; 3 = the shape below\.[^]*The floor plan wins/);
-  assert.doesNotMatch(painted[0].body.prompt, /LAYOUT SKETCH/); // the 3D sketch is off unless the desk turns it on
+  assert.doesNotMatch(painted[0].body.prompt, /LAYOUT SKETCH/); // the 3D sketch was removed
   for (const item of painted.slice(0, 2)) assert.doesNotMatch(item.body.prompt, /STAGING\.|Ways through|cutter|m from the camera/);
   assert.match(painted[2].body.prompt, /STAGING\.[^]*The camera stands in the middle of the open water and looks west\.[^\n]*\n- the shape below: nearest the camera/);
   assert.doesNotMatch(painted[2].body.prompt, /FLOOR PLAN|On the walls|At the edge|This place:|Add no door/);
@@ -214,23 +214,20 @@ try {
   const bare = Buffer.from(await (await fetch(`${base}/api/admin/plan.jpg?chapter=1&panel=0`, { headers: { cookie } })).arrayBuffer());
   assert.notDeepEqual(bare, markedFirst); // without the camera and its field of view
   assert.equal((await call('/api/admin/dials', { planCamera: true })).status, 200);
-  // The sketch the painter got, for the desk; and the choice of guide.
-  const sketched = await fetch(`${base}/api/admin/sketch.jpg?chapter=1&panel=0`, { headers: { cookie } });
-  assert.deepEqual([sketched.status, sketched.headers.get('content-type')], [200, 'image/jpeg']);
-  assert.equal(state.painterGuide, 'plan');
-  assert.equal((await call('/api/admin/dials', { painterGuide: 'sketch' })).status, 200);
-  assert.equal((await call('/api/admin/state')).body.painterGuide, 'sketch');
-  assert.equal((await call('/api/admin/dials', { painterGuide: 'plan' })).status, 200);
+  // The 3D sketch is gone: no picture for the desk, and an old dial setting is ignored.
+  assert.equal((await fetch(`${base}/api/admin/sketch.jpg?chapter=1&panel=0`, { headers: { cookie } })).status >= 400, true);
+  assert.equal(state.painterGuide, undefined);
   // A side-by-side trial paints the panel again without touching the chapter's art.
   const artBefore = JSON.stringify((await call('/api/admin/state')).body.chapters.find(item => item.n === 1).images);
-  const tried = await call('/api/admin/trial', { chapter: 1, panel: 1, setups: [{ guide: 'plan' }, { guide: 'sketch', model: 'openai/gpt-image-2' }] });
+  const tried = await call('/api/admin/trial', { chapter: 1, panel: 1, setups: [{}, { model: 'openai/gpt-image-2' }] });
   assert.equal(tried.status, 200, JSON.stringify(tried.body));
   await sleep(50); await until(state => !state.jobRunning, 'the trial');
   const trials = (await call('/api/admin/trials')).body.trials;
   assert.equal(trials.length, 1);
-  assert.deepEqual(trials[0].results.map(item => [item.guide, item.failed || false, Boolean(item.file)]), [['plan', false, true], ['sketch', false, true]]);
+  assert.deepEqual(trials[0].results.map(item => [item.guide, item.failed || false, Boolean(item.file)]), [['plan', false, true], ['plan', false, true]]);
   const trialPaints = stub.calls.filter(item => item.path.endsWith('/images')).slice(-2);
   assert.match(trialPaints[0].body.prompt, /FLOOR PLAN: attached image number 2[^]*The floor plan wins/);
+  assert.match(trialPaints[1].body.prompt, /FLOOR PLAN/); // the other painter gets the same plan
   assert.equal(trialPaints[1].body.model, 'openai/gpt-image-2');
   assert.equal(JSON.stringify((await call('/api/admin/state')).body.chapters.find(item => item.n === 1).images), artBefore);
   assert.deepEqual([plan.areas.map(area => area.tag), plan.exits.map(exit => exit.tag), plan.things.map(thing => thing.tag)], [['A', 'B'], ['D1', 'W1', 'P1'], ['T1']]);

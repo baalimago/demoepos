@@ -368,9 +368,9 @@ async function admin(req, res, pathname) {
       return found ? send(res, 200, found) : send(res, 404, { error: 'Unknown run' });
     }
     // A floor plan as the painter gets it (chapter and panel, or a level alone), drawn on request.
-    if (action === 'plan.jpg' || action === 'sketch.jpg') {
+    if (action === 'plan.jpg') {
       const query = new URL(req.url, 'http://localhost').searchParams;
-      const bytes = action === 'sketch.jpg' ? engine.sketchImage({ chapter: query.get('chapter'), panel: query.get('panel') || 0 }) : engine.planImage({ chapter: query.get('chapter'), panel: query.get('panel') || 0, level: query.get('level') });
+      const bytes = engine.planImage({ chapter: query.get('chapter'), panel: query.get('panel') || 0, level: query.get('level') });
       if (!bytes) return send(res, 404, { error: 'No such plan' });
       res.writeHead(200, { 'content-type': 'image/jpeg', 'content-length': bytes.length, 'cache-control': 'no-store' });
       return res.end(bytes);
