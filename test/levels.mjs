@@ -109,6 +109,10 @@ assert.equal(joined.exits.find(exit => exit.id === 'road').leads, 'gas-station')
 assert.match(levelBrief(joined), /leading off the plan to the highway \(the plan "gas-station" is on the other side\)/);
 assert.match(designerPrompt({ world: [], heroes: [], current: joined, leaving: leavingOf(joined, [{ name: 'Marisol', area: 'yard', heading: 'road' }]) }).user, /which leads to the plan "gas-station": use that plan/);
 
+// A face the picture needs is not turned away from the camera.
+assert.match(checkStaging(level, [stage({ camera: { area: 'street', spot: 'w', facing: 'e' }, who: [{ name: 'Marisol', area: 'street', spot: 'e', facing: 'e' }] })], { heroes, pictures: ['Marisol forces a bright smile and waves.'], sizes: ['medium'] }).problems.join(' '), /needs Marisol's face, but Marisol faces east, straight away from the camera/);
+assert.deepEqual(checkStaging(level, [stage({ camera: { area: 'street', spot: 'w', facing: 'e' }, who: [{ name: 'Marisol', area: 'street', spot: 'e', facing: 'e' }] })], { heroes, pictures: ['Marisol walks east toward the junction.'], sizes: ['medium'] }).problems, []);
+
 // A close-up may stand by its subject but must face it.
 assert.match(checkStaging(level, [stage({ camera: { area: 'street', spot: 'centre', facing: 'w' }, who: [{ name: 'Marisol', area: 'street', spot: 'e' }] })], { heroes, pictures: ['Marisol drops her phone.'], sizes: ['close'] }).problems.join(' '), /the close shot shows Marisol, but the camera in "street" looks west/);
 assert.deepEqual(checkStaging(level, [stage({ camera: { area: 'street', spot: 'centre', facing: 'e' }, who: [{ name: 'Marisol', area: 'street', spot: 'e' }] })], { heroes, pictures: ['Marisol drops her phone.'], sizes: ['close'] }).problems, []);
@@ -189,7 +193,7 @@ try {
   assert.match(painted[0].body.prompt, /FLOOR PLAN: attached image number 2 is a floor plan[^]*The black wedge is the camera[^]*Areas: A = the open water; B = the bell tower\.\nNumbered discs: 1 = Mara; 2 = Odo; 3 = the shape below\.[^]*The floor plan wins/);
   assert.doesNotMatch(painted[0].body.prompt, /LAYOUT SKETCH/); // the 3D sketch is off unless the desk turns it on
   for (const item of painted.slice(0, 2)) assert.doesNotMatch(item.body.prompt, /STAGING\.|Ways through|cutter|m from the camera/);
-  assert.match(painted[2].body.prompt, /STAGING\.[^]*The camera stands in the middle of the open water and looks west\.\n- the shape below: nearest the camera/);
+  assert.match(painted[2].body.prompt, /STAGING\.[^]*The camera stands in the middle of the open water and looks west\.[^\n]*\n- the shape below: nearest the camera/);
   assert.doesNotMatch(painted[2].body.prompt, /FLOOR PLAN|On the walls|At the edge|This place:|Add no door/);
   assert.deepEqual(chapter.staging.map(lines => lines[0].slice(0, 8)), ['STAGING.', 'STAGING.', 'STAGING.']); // the desk shows what the painter was told
   // The desk can look at each panel's plan, and at a level's own plan, as the painter got it.

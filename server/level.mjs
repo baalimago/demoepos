@@ -104,6 +104,8 @@ export function hops(level, from, to) {
   }
   return Infinity;
 }
+const FACE_WORDS = /\b(smil|grin|wav|wink|winc|frown|scowl|laugh|cry|cries|tears|shout|yell|says|speaks|talks|whisper|glare|stares? at|eyes? wide|wide-eyed|expression)/i;
+
 // ---- the plan ------------------------------------------------------------------------------
 
 // Reads a plan a model (or the director) wrote. Returns { level, problems }: the level is
@@ -232,6 +234,10 @@ export function checkStaging(level, stages, { start = [], heroes = [], pictures 
           if ((vx * fx + vy * fy) / (len * Math.hypot(fx, fy)) < 0.45) problems.push(`panel ${index + 1}: the close shot shows ${one.name}, but the camera in "${full.camera.area}" looks ${DIR_WORDS[full.camera.facing]} and ${one.name} is not in front of it; turn the camera toward ${one.name}`);
         }
       }
+      // A face the picture needs (a smile, a wave, a wince, a word) is never turned away: chapter 5
+      // panel 2 had Marisol "forcing a bright smile" with her back to the camera, and the painter
+      // turned her round, out of step with the plan.
+      if (!tight && FACE_WORDS.test(picture)) for (const one of view.seen) if (/back to the camera/.test(one.turned) && picture.includes(lastWord(one.name)) && heroes.some(hero => same(hero, one.name))) problems.push(`panel ${index + 1}: the picture needs ${one.name}'s face, but ${one.name} faces ${DIR_WORDS[full.who.find(other => same(other.name, one.name))?.facing] || 'away'}, straight away from the camera; turn ${one.name} toward the camera or to the side, or stand the camera where it sees their face`);
       for (const hidden of view.unseen) if (picture.includes(lastWord(hidden.name)) && !tight) problems.push(`panel ${index + 1}: the picture shows ${hidden.name}, but the camera in "${full.camera.area}" looking ${DIR_WORDS[full.camera.facing]} cannot see them (${hidden.why}); move or turn the camera, or move ${hidden.name}`);
     }
     before = full.who;
@@ -356,7 +362,7 @@ export function stageBrief(level, stage, { size = 'wide', picture = '' } = {}) {
   if (!people.length && !glimpsed.length && !view.unseen.length) return [];
   return [
     'STAGING. This picture is one camera position on a floor plan that every panel of the chapter shares. Where people and things stand below is worked out from that plan and is binding; it wins over anything vaguer in the description.',
-    `The camera stands in ${where(level, stage.camera.area, stage.camera.spot)} and looks ${DIR_WORDS[stage.camera.facing]}.${room.look && !tight ? ` This place: ${room.look}` : ''}`,
+    `The camera stands in ${where(level, stage.camera.area, stage.camera.spot)} and looks ${DIR_WORDS[stage.camera.facing]}.${room.look ? (tight ? ` Behind them, softly out of focus, is this place, never a blank background: ${room.look}` : ` This place: ${room.look}`) : ''}`,
     ...people,
     ...(people.length > 1 ? ['Keep that order of depth: whoever is listed nearer is drawn larger and in front, and nobody swaps sides.'] : []),
     ...glimpsed,
