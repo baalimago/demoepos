@@ -21,7 +21,11 @@ const WALL_INK = [168, 166, 160], THING = [150, 120, 92], BACKDROP = [128, 136, 
 const mix = (a, b, t) => [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, a[2] + (b[2] - a[2]) * t];
 const shade = (c, k) => [c[0] * k, c[1] * k, c[2] * k];
 // Small creatures and machines are not drawn as grown people.
-const small = name => /\b(gnome|cat|dog|rat|mouse|bird|crow|fox|child|kid|toddler|baby|imp|sprite|ferret|rabbit|owl)s?\b/i.test(name);
+const SMALL = /\b(gnome|cat|dog|rat|mouse|bird|crow|fox|child|kid|toddler|baby|imp|sprite|ferret|rabbit|owl)s?\b/i;
+const MACHINE = /\b(automaton|robot|droid|machine|delivery box|cart|drone|plough|plow|vehicle|car|truck|sled|sledge)s?\b/i;
+// What shape a mannequin takes, from the name or, when the engine knows it, the look.
+let looks = new Map();
+const shapeOf = name => { const head = String(looks.get(String(name).toLowerCase()) || name).split(/[,.;]/)[0]; return MACHINE.test(head) || MACHINE.test(name) ? 'machine' : SMALL.test(head) || SMALL.test(name) ? 'small' : 'person'; };
 const crowd = name => /\b(patrons|crowd|people|guards|customers|diners|villagers|soldiers|men|women|children|onlookers|staff|mob|townsfolk)\b/i.test(name);
 
 export function previzSize(wide) { return wide ? { w: 1024, h: 576 } : { w: 704, h: 880 }; }
@@ -85,7 +89,8 @@ function hit(o, d, p, q) {
 
 // Draws one panel's shot. `size` is the shot size (wide, full or medium; nearer shots get none).
 // Returns { bytes, people: [{ name, colour }], doors: [{ name, colour, look }] } or null.
-export function previzPicture(level, stage, { size = 'wide', wide = true } = {}) {
+export function previzPicture(level, stage, { size = 'wide', wide = true, cast = [] } = {}) {
+  looks = new Map(cast.map(one => [String(one.name).toLowerCase(), one.look || '']));
   if (!level || !stage?.camera || !DIRS[stage.camera.facing] || !FOV[size]) return null;
   const cell = level.cell, start = pointOf(level, stage.camera.area, stage.camera.spot);
   if (!start) return null;
@@ -101,8 +106,8 @@ export function previzPicture(level, stage, { size = 'wide', wide = true } = {})
     eye = [eye[0] - f[0] * back, eye[1] - f[1] * back];
   }
   // A nearer shot moves in along the line of sight until the nearest person in front is at
-  // the distance that shot size frames them at; a wide shot never stands further than 12 m off.
-  const reach = { wide: 12, full: 6.5, medium: 3.6 }[size];
+  // the distance that shot size frames them at; a wide shot never stands further than 8 m off.
+  const reach = { wide: 8, full: 5.5, medium: 3.6 }[size];
   const ahead = (stage.who || []).filter(one => one.area !== 'gone').map(one => pointOf(level, one.area, one.spot)).filter(Boolean)
     .map(at => { const vx = at.x * cell - eye[0], vy = at.y * cell - eye[1], t = vx * f[0] + vy * f[1], s = vx * r[0] + vy * r[1]; return t > 1.2 && Math.abs(s) < t * 1.2 ? t : Infinity; });
   const nearest = Math.min(...ahead);
@@ -209,15 +214,29 @@ export function previzPicture(level, stage, { size = 'wide', wide = true } = {})
 
   // People: plain mannequins in their colour, facing where the staging says.
   const people = [];
+  // People who share a spot stand side by side across the view, not inside one another.
+  const share = new Map();
+  (stage.who || []).forEach((one, index) => { if (one.area !== 'gone') { const key = `${one.area}|${one.spot}`; share.set(key, [...(share.get(key) || []), index]); } });
   (stage.who || []).forEach((one, index) => {
     if (one.area === 'gone') return;
     const at = pointOf(level, one.area, one.spot);
     if (!at) return;
-    const colour = PEOPLE[index % PEOPLE.length], tall = small(one.name) ? 0.55 : 1.75;
+    const group = share.get(`${one.area}|${one.spot}`), slot = group.indexOf(index) - (group.length - 1) / 2;
+    const colour = PEOPLE[index % PEOPLE.length], form = shapeOf(one.name), tall = form === 'small' ? 0.55 : form === 'machine' ? 0.95 : 1.75;
     const spots = crowd(one.name) ? [[-0.55, 0], [0.5, 0.25], [0, -0.45]] : [[0, 0]];
     let shown = false;
-    for (const [ox, oy] of spots) {
+    for (const [ox0, oy0] of spots) {
+      const ox = ox0 + r[0] * slot * 0.9, oy = oy0 + r[1] * slot * 0.9;
       const px = at.x * cell + ox, py = at.y * cell + oy, foot = project(px, py, 0), top = project(px, py, tall);
+      if (form === 'machine') {
+        // A machine or a vehicle: a squat box, with a lighter front when it faces the camera.
+        if (!foot || foot[0] < -200 || foot[0] > W + 200) continue;
+        shown = true;
+        const [gx, gy] = DIRS[one.facing] || [0, 0], gl = Math.hypot(gx, gy) || 1, toward = -(gx * f[0] + gy * f[1]) / gl;
+        box(px, py, 0.9, 0.9, tall, colour);
+        if (toward > 0.3) { const mid = project(px - f[0] * 0.46, py - f[1] * 0.46, tall * 0.62); if (mid) { const k = focal / mid[2] * 0.18; for (let y = Math.round(mid[1] - k); y < mid[1] + k; y += 1) for (let x = Math.round(mid[0] - k * 1.5); x < mid[0] + k * 1.5; x += 1) put(x, y, [235, 245, 255], mid[2] - 0.5); } }
+        continue;
+      }
       if (!foot || !top) continue;
       const t = foot[2], scale = focal / t, bodyW = 0.46 * scale, head = 0.11 * tall * scale;
       const cx = foot[0], yFoot = foot[1], yTop = top[1];
@@ -274,7 +293,7 @@ export function previzKey(sketch, at) {
   return [
     `LAYOUT SKETCH: attached image number ${at} is a rough 3D blockout of THIS shot, rendered from the camera's position at eye height: grey walls, darker blue-grey walls for the neighbouring buildings or fences the plan does not show, open doorways with coloured frames, a metre grid on the floor, brown blocks for furniture, and a plain coloured mannequin for each person. Keep its composition exactly: the camera height and direction, the perspective, which walls and doorways are where in the frame, where each mannequin stands, how big it is, and which way it faces (eyes and nose = face toward us; no face = back to us).`,
     'Paint over it as finished art in the STYLE: never copy its flat grey look, the floor grid, the frame colours or the mannequins themselves.',
-    sketch.people.length ? `Mannequins: ${sketch.people.map(one => `${one.colour} = ${one.name}`).join('; ')}. Anyone else named above stands where it says in WHAT HAPPENS, but inside the layout of the sketch.` : 'Nobody stands in the sketch: place the people as WHAT HAPPENS says, inside its layout.',
+    sketch.people.length ? `Mannequins (a coloured box is a machine): ${sketch.people.map(one => `${one.colour} = ${one.name}`).join('; ')}. Anyone else named above stands where it says in WHAT HAPPENS, but inside the layout of the sketch.` : 'Nobody stands in the sketch: place the people as WHAT HAPPENS says, inside its layout.',
     sketch.doors.length ? `Doorways: ${sketch.doors.map(door => `${door.colour} frame = ${door.name}${door.look ? ` (${door.look.replace(/\.$/, '')})` : ''}`).join('; ')}.` : '',
     'Add no doorway, window or wall that the sketch does not have.',
   ].filter(Boolean);

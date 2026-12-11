@@ -15,7 +15,7 @@ import { startJob, getJob } from './jobs.mjs';
 import { chatJson, paint, setMeter, compose, setTracer, markCall } from './openrouter.mjs';
 import * as trace from './trace.mjs';
 import { makeCopy, makeVariants } from './images.mjs';
-import { cleanLevel, cleanStage, cleanChanges, checkStaging, levelBrief, stageBrief, stageLine, designerPrompt, STAGING_RULES, slug, cleanSpot, viewSide } from './level.mjs';
+import { cleanLevel, cleanStage, cleanChanges, checkStaging, levelBrief, stageBrief, stageLine, designerPrompt, STAGING_RULES, slug, cleanSpot, viewSide, leavingOf } from './level.mjs';
 import { planPicture, planIndex, planKey, tagsOf } from './plan-image.mjs';
 import { previzPicture, previzKey } from './previz.mjs';
 import { ROLES, QUALITIES, modelOf, setChooser, catalogue, checkChoices, painterAbilities } from './models.mjs';
@@ -857,6 +857,7 @@ async function runChapter({ owner, log }) {
       chapter.usedNote = written.note;
       chapter.plan = written.plan;
       chapter.level = written.level;
+      chapter.levelLink = written.levelLink;
       chapter.sceneStart = written.sceneStart;
       saveChapter(STORY_ID, chapter);
       log({ step: 'write', ok: true, cost: written.cost, model: written.model, checks: written.checks });
@@ -962,7 +963,11 @@ function sceneAfter(story, chapter) {
   const marks = [...(chapter.level.marks || []).filter(mark => mark.n !== chapter.n), ...(chapter.script.changes || []).map(change => ({ ...change, n: chapter.n }))].slice(-12);
   const level = { ...chapter.level, marks };
   const who = (chapter.script.panels.at(-1)?.stage?.who || []).map(({ name, area, spot }) => ({ name, area, spot }));
-  const levels = Object.fromEntries(Object.entries({ ...(story.levels || {}), [level.id]: level }).slice(-12));
+  const all = { ...(story.levels || {}), [level.id]: level };
+  // The plan the heroes left gets its side of the join too.
+  const link = chapter.levelLink;
+  if (link && all[link.from.level]) all[link.from.level] = { ...all[link.from.level], exits: all[link.from.level].exits.map(exit => (exit.id === link.from.exit ? { ...exit, leads: link.to.level, leadsIn: chapter.n } : exit)) };
+  const levels = Object.fromEntries(Object.entries(all).slice(-12));
   return { levels, scene: who.length ? { n: chapter.n, level: level.id, who } : story.scene || null };
 }
 // For the desk: every area with its camera side spelled out, chosen or worked out.
@@ -1145,7 +1150,8 @@ function planReference(chapter, index) {
 // Null for close-ups and details, and when the staging cannot be drawn.
 function previzReference(chapter, index, size, wide) {
   try {
-    const sketch = previzPicture(chapter.level, chapter.script.panels[index].stage, { size, wide });
+    const story = loadStory(STORY_ID);
+    const sketch = previzPicture(chapter.level, chapter.script.panels[index].stage, { size, wide, cast: [...(story?.cast || []), ...Object.entries(story?.extras || {}).map(([name, look]) => ({ name, look })), ...(chapter.script.extras || [])] });
     if (!sketch) return null;
     const file = `sketch-c${String(chapter.n).padStart(4, '0')}-p${index + 1}-${randomBytes(3).toString('hex')}.jpg`;
     writeBytes(join(storyDir(STORY_ID), 'img', file), sketch.bytes);
@@ -1153,9 +1159,9 @@ function previzReference(chapter, index, size, wide) {
   } catch (error) { console.error('layout sketch failed', error); return null; }
 }
 // What the painter is given to place things: the top-down plan, the 3D sketch from the camera, or
-// both. The director's choice on the Levels tab; the sketch unless chosen otherwise.
+// both. The director's choice on the Levels tab; the plan unless chosen otherwise (Lorentz, 2026-12-11: "Let's not do 3d render, instead focus on the level generation").
 export const GUIDES = ['sketch', 'plan', 'both'];
-const guideOf = story => (GUIDES.includes(story?.painterGuide) ? story.painterGuide : 'sketch');
+const guideOf = story => (GUIDES.includes(story?.painterGuide) ? story.painterGuide : 'plan');
 
 // For the desk: the 3D layout sketch of one panel, as the painter gets it.
 export function sketchImage({ chapter: n, panel }) {
@@ -1163,7 +1169,8 @@ export function sketchImage({ chapter: n, panel }) {
   const item = script?.panels?.[index];
   if (!chapter?.level || !item?.stage) return null;
   const size = cleanShot(item.shot, index).size;
-  return previzPicture(chapter.level, item.stage, { size: size === 'close' || size === 'detail' ? 'medium' : size, wide: shapesOf(script)[index] === 'wide' })?.bytes || null;
+  const story = loadStory(STORY_ID);
+  return previzPicture(chapter.level, item.stage, { size: size === 'close' || size === 'detail' ? 'medium' : size, wide: shapesOf(script)[index] === 'wide', cast: [...(story?.cast || []), ...(script.extras || [])] })?.bytes || null;
 }
 // For the desk: a plan as the painter gets it, for one panel of a chapter or for a level alone.
 export function planImage({ chapter: n, panel, level: id }) {
@@ -1891,8 +1898,13 @@ async function designLevel(story, chapter, course, scene) {
   const current = scene && levels[scene.level] ? snapshot(levels[scene.level]) : null;
   const previous = loadChapter(STORY_ID, chapter.n - 1);
   const heroes = story.cast.map(member => member.name);
+  // Who was on their way off the plan: the last way each person was heading for in the last
+  // chapter on this plan, while they had not turned elsewhere since.
+  const headings = new Map();
+  if (current && previous?.level?.id === current.id) for (const panel of previous.script?.panels || []) for (const one of panel.stage?.who || []) if (one.heading) headings.set(one.name, one.heading);
+  const leaving = current ? leavingOf(current, (scene?.who || []).map(one => ({ ...one, heading: one.heading || headings.get(one.name) || '' }))) : [];
   const prompt = designerPrompt({
-    world: story.world, place: story.state?.place || '', heroes, chapterN: chapter.n, current, start: scene?.who || null,
+    world: story.world, place: story.state?.place || '', heroes, chapterN: chapter.n, current, start: scene?.who || null, leaving,
     known: Object.values(levels).filter(level => level.id !== current?.id),
     earlier: previous?.script ? previous.script.panels.map((panel, index) => `${index + 1}. ${panel.picture}${panel.caption ? ` Caption: ${panel.caption}` : ''}${panel.lines.map(line => ` ${line.speaker}: ${line.text}`).join('')}`).join('\n') : '',
     note: [story.nextNote, chapter.directorNote].filter(Boolean).join(' '),
@@ -1920,11 +1932,29 @@ async function designLevel(story, chapter, course, scene) {
       level = { ...drawn.level, madeIn: chapter.n };
       made = true;
     }
+    // A move to another plan joins the two plans at the way the heroes went through, both ways,
+    // so the world grows as a map of linked places and a later chapter can walk back.
+    let link = null;
+    if (current && level.id !== current.id) {
+      const offCurrent = id => current.exits.find(exit => exit.id === id && !exit.b);
+      const from = offCurrent(slug(reply.value?.arrive?.from)) || leaving[0]?.exit || null;
+      const entrance = level.exits.find(exit => exit.id === slug(reply.value?.arrive?.entrance) && !exit.b) || (level.exits.filter(exit => !exit.b && exit.passable).length === 1 ? level.exits.find(exit => !exit.b && exit.passable) : null);
+      if (made && !entrance) {
+        complaint = `the heroes come here from the plan "${current.id}", so the new plan needs a way off it ("b": null) that they arrive by, named in "arrive.entrance"`;
+        markCall(reply.span, { verdict: 'rejected', why: `The check in code refused the plan: ${complaint}` });
+        continue;
+      }
+      if (from && entrance) {
+        level = { ...level, exits: level.exits.map(exit => (exit.id === entrance.id ? { ...exit, leads: current.id, leadsIn: chapter.n } : exit)) };
+        link = { n: chapter.n, from: { level: current.id, exit: from.id }, to: { level: level.id, exit: entrance.id } };
+      }
+    }
     // Where the chapter begins: on a plan that stays in use, where the last chapter left everyone.
     const said = (Array.isArray(reply.value?.start) ? reply.value.start : []).map(one => ({ name: text(one?.name, 50), area: slug(one?.area), spot: cleanSpot(one?.spot) })).filter(one => one.name && level.areas.some(area => area.id === one.area)).slice(0, 10);
     const start = !made && scene && level.id === scene.level ? scene.who : said;
     markCall(reply.span, { verdict: 'accepted', why: made ? `A new floor plan, "${level.name}": ${level.areas.length} areas and ${level.exits.length} ways through. The writer must move people through its doors, and the painter gets every panel's positions from it.` : `The chapter stays on the plan "${level.name}", so everyone starts where they stood.` });
-    return { level, start, made, cost };
+    if (link) traceNote('The plans are joined', `"${link.from.exit}" on "${link.from.level}" now leads to "${link.to.exit}" on "${link.to.level}", and back.`, link, 'level');
+    return { level, start, made, cost, link };
   }
   traceNote('No floor plan for this chapter', complaint ? `The level designer's plan did not pass the check twice (${complaint}), so the chapter is written and painted without one.` : 'The level designer did not answer, so the chapter is written and painted without a floor plan.', null, 'plan');
   return { level: null, start: [], made: false, cost };
@@ -1965,7 +1995,7 @@ async function writeScript(story, chapter) {
       }
       markCall(reply.span, { verdict: 'accepted', why: round < 2 ? 'The script passed every check in code, and the sceptical reader did not send it back.' : 'Third try: the script only had to be well-formed, so the story does not stall.' });
       if (level) traceNote('Staging checked against the floor plan', script.panels.every(panel => panel.stage) ? 'Every panel has a camera and a position for everyone, and nobody moves further than one doorway between panels. The painter gets each panel\'s positions worked out from the plan.' : 'A panel has no usable staging, so it is painted from its description alone.', { plan: level.id, panels: script.panels.map(panel => stageLine(level, panel.stage)), changes: script.changes || [] }, 'write');
-      return { script, cost, model: reply.model, note, checks, level, sceneStart: scene || null, plan: plan.course ? { courses: plan.courses, pick: plan.pick, why: plan.why, fixes: plan.fixes } : null };
+      return { script, cost, model: reply.model, note, checks, level, levelLink: designed.link || null, sceneStart: scene || null, plan: plan.course ? { courses: plan.courses, pick: plan.pick, why: plan.why, fixes: plan.fixes } : null };
     } catch (error) {
       complaint = error.message;
       markCall(reply.span, { verdict: 'rejected', why: checked ? `Sent back: ${complaint}` : `The check in code refused it: ${complaint}` });
@@ -2459,7 +2489,7 @@ export function saveLevel(id, raw) {
 export function rewriteDraft(note) {
   idle();
   const { chapter } = draftOf();
-  saveChapter(STORY_ID, { ...chapter, state: 'generating', script: null, level: null, images: null, visions: null, artDone: false, artLate: false, attempts: 0, errors: [], directorNote: text(note, 1000) });
+  saveChapter(STORY_ID, { ...chapter, state: 'generating', script: null, level: null, levelLink: null, images: null, visions: null, artDone: false, artLate: false, attempts: 0, errors: [], directorNote: text(note, 1000) });
   return dispatch('chapter', { chapter: chapter.n, by: 'director', rewrite: true }, runChapter);
 }
 
@@ -2479,9 +2509,9 @@ export function rewriteChapter(note, force = false) {
   const facts = new Set(chapter.script.facts || []);
   // The place goes back to how the chapter found it: its own plan and its changes are dropped,
   // and the state of the world is the one the chapter before left (not this chapter's own ending).
-  const levels = Object.fromEntries(Object.entries(story.levels || {}).filter(([, level]) => level.madeIn !== chapter.n).map(([id, level]) => [id, { ...level, marks: (level.marks || []).filter(mark => mark.n !== chapter.n) }]));
+  const levels = Object.fromEntries(Object.entries(story.levels || {}).filter(([, level]) => level.madeIn !== chapter.n).map(([id, level]) => [id, { ...level, marks: (level.marks || []).filter(mark => mark.n !== chapter.n), exits: (level.exits || []).map(({ leads, leadsIn, ...exit }) => (leadsIn === chapter.n ? exit : { ...exit, ...(leads ? { leads, leadsIn } : {}) })) }]));
   saveStory({ ...story, facts: story.facts.filter(fact => !facts.has(fact)), marks: (story.marks || []).filter(mark => mark.n !== chapter.n), state: chapter.n > 1 ? loadChapter(STORY_ID, chapter.n - 1)?.script?.state || story.state || null : null, levels, scene: chapter.sceneStart !== undefined ? chapter.sceneStart : story.scene || null });
-  saveChapter(STORY_ID, { ...chapter, state: 'generating', script: null, level: null, images: null, visions: null, artDone: false, artLate: false, attempts: 0, errors: [], closesAt: null, publishedAt: null, directorNote: text(note, 1000) });
+  saveChapter(STORY_ID, { ...chapter, state: 'generating', script: null, level: null, levelLink: null, images: null, visions: null, artDone: false, artLate: false, attempts: 0, errors: [], closesAt: null, publishedAt: null, directorNote: text(note, 1000) });
   return dispatch('chapter', { chapter: chapter.n, by: 'director', rewrite: true }, runChapter);
 }
 

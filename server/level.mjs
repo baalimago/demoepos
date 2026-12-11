@@ -144,7 +144,7 @@ export function cleanLevel(raw, id = '') {
       edge = wall(a, side);
     }
     ids.add(key);
-    level.exits.push({ id: key, name: text(item?.name, 50) || key, kind, a: a.id, b: b?.id || null, side, to: b ? '' : text(item?.to, 80), look: text(item?.look, 160), passable: kind === 'window' ? item?.passable === true : item?.passable !== false, edge });
+    level.exits.push({ id: key, name: text(item?.name, 50) || key, kind, a: a.id, b: b?.id || null, side, to: b ? '' : text(item?.to, 80), look: text(item?.look, 160), passable: kind === 'window' ? item?.passable === true : item?.passable !== false, ...(!b && slug(item?.leads) ? { leads: slug(item.leads) } : {}), edge });
   }
   // Several ways through the same wall are spread along it.
   const groups = new Map();
@@ -219,6 +219,19 @@ export function checkStaging(level, stages, { start = [], heroes = [], pictures 
       const along = viewSides(level, full.camera.area)[1];
       if (!tight && !facingsFor(side).includes(full.camera.facing) && !(along && facingsFor(along).includes(full.camera.facing))) problems.push(`panel ${index + 1}: in "${full.camera.area}" the camera always looks ${DIR_WORDS[side]} (it may turn to ${facingsFor(side).filter(dir => dir !== side).map(dir => DIR_WORDS[dir]).join(' or ')}), or the room comes out mirrored; it looks ${DIR_WORDS[full.camera.facing]} here. Stand it on the ${DIR_WORDS[OPPOSITE[side]]} side looking ${DIR_WORDS[side]}${along ? ` (or, since this place is narrow, at its ${DIR_WORDS[OPPOSITE[along]]} end looking ${DIR_WORDS[along]} along it)` : ''}, and turn the people so their faces show`);
       const view = viewOf(level, full);
+      // A close-up or a detail may stand right by its subject, but it must still face it
+      // (chapter 4, panel 3: the camera looked south-west, the patron it showed stood to its east).
+      if (tight) {
+        const eye = pointOf(level, full.camera.area, full.camera.spot), [fx, fy] = DIRS[full.camera.facing];
+        for (const one of full.who) {
+          if (!picture.includes(lastWord(one.name)) || one.area === GONE) continue;
+          const at = pointOf(level, one.area, one.spot);
+          if (!at || !eye) continue;
+          const vx = at.x - eye.x, vy = at.y - eye.y, len = Math.hypot(vx, vy);
+          if (len < 0.3) continue; // on the same spot: the shot frames them whichever way
+          if ((vx * fx + vy * fy) / (len * Math.hypot(fx, fy)) < 0.45) problems.push(`panel ${index + 1}: the close shot shows ${one.name}, but the camera in "${full.camera.area}" looks ${DIR_WORDS[full.camera.facing]} and ${one.name} is not in front of it; turn the camera toward ${one.name}`);
+        }
+      }
       for (const hidden of view.unseen) if (picture.includes(lastWord(hidden.name)) && !tight) problems.push(`panel ${index + 1}: the picture shows ${hidden.name}, but the camera in "${full.camera.area}" looking ${DIR_WORDS[full.camera.facing]} cannot see them (${hidden.why}); move or turn the camera, or move ${hidden.name}`);
     }
     before = full.who;
@@ -300,7 +313,7 @@ export function levelBrief(level, { start = null, before = Infinity } = {}) {
     'Areas:',
     ...level.areas.map((area, index) => `- ${letters[index]} = "${area.id}" (${area.name}; ${area.kind === 'outside' ? 'outdoors' : 'indoors'}; ${area.w * level.cell} m west to east, ${area.h * level.cell} m north to south; camera side: always seen from the ${DIR_WORDS[OPPOSITE[viewSide(level, area.id)]]}, looking ${DIR_WORDS[viewSide(level, area.id)]}${viewSides(level, area.id)[1] ? `; being narrow, it may also be seen along its length from the ${DIR_WORDS[OPPOSITE[viewSides(level, area.id)[1]]]} end, looking ${DIR_WORDS[viewSides(level, area.id)[1]]}` : ''})${area.look ? `: ${area.look}` : ''}`),
     'Ways through (the ONLY ones; a wall without one of these cannot be passed):',
-    ...(level.exits.length ? level.exits.map(exit => `- "${exit.id}" (${exit.name}; ${exit.kind}${exit.passable ? '' : ', cannot be walked through'}) in the ${wallWords[exit.side]} wall of "${exit.a}", ${exit.b ? `leading to "${exit.b}"` : `leading off the plan${exit.to ? ` to ${exit.to}` : ''}`}${exit.look ? `: ${exit.look}` : ''}`) : ['- none']),
+    ...(level.exits.length ? level.exits.map(exit => `- "${exit.id}" (${exit.name}; ${exit.kind}${exit.passable ? '' : ', cannot be walked through'}) in the ${wallWords[exit.side]} wall of "${exit.a}", ${exit.b ? `leading to "${exit.b}"` : `leading off the plan${exit.to ? ` to ${exit.to}` : ''}${exit.leads ? ` (the plan "${exit.leads}" is on the other side)` : ''}`}${exit.look ? `: ${exit.look}` : ''}`) : ['- none']),
     ...(level.areas.some(area => area.kind === 'outside') ? ['Outdoor areas that touch are open to each other.'] : []),
     ...(level.things.length ? ['Fixed things:', ...level.things.map(thing => `- ${thing.name}: ${where(level, thing.area, thing.spot)}${thing.note ? ` (${thing.note})` : ''}`)] : []),
     ...(marks.length ? ['Changed by earlier chapters (still so):', ...marks.map(mark => `- ${mark.what}: ${where(level, mark.area, mark.spot)}`)] : []),
@@ -356,7 +369,18 @@ export function stageBrief(level, stage, { size = 'wide', picture = '' } = {}) {
 }
 
 // The level designer's brief: draw the plan for where this chapter happens, or keep the one in use.
-export function designerPrompt({ world, place, earlier, course, current, known = [], start = null, heroes = [], chapterN = 1, note = '' }) {
+// Who was on their way out of the plan when the last chapter ended: [{ names, exit }] for every
+// way off the plan someone was heading for.
+export function leavingOf(level, who = []) {
+  const out = [];
+  for (const exit of (level?.exits || []).filter(item => !item.b && item.passable)) {
+    const names = who.filter(one => one.heading === exit.id).map(one => one.name);
+    if (names.length) out.push({ names, exit });
+  }
+  return out;
+}
+
+export function designerPrompt({ world, place, earlier, course, current, known = [], start = null, heroes = [], chapterN = 1, note = '', leaving = [] }) {
   const system = [
     'You are the level designer of a comic that is written one chapter at a time. Like a game master drawing a battle map before a session, you draw the floor plan of the place where the next chapter happens. The writer must then move the characters through your doors, and the painter draws every panel from your plan, so that readers always know where everyone is and how they got there. Readers never see the plan itself.',
     `The plan is a top-down grid ${GRID.w} squares wide (x from 0 in the west) and ${GRID.h} deep (y from 0 in the north). North is up. You choose how many metres one square is ("cell", 1 to 100) so that the whole place fits: a diner is about 2, a village street about 5, a stretch of valley about 50.`,
@@ -369,9 +393,12 @@ export function designerPrompt({ world, place, earlier, course, current, known =
     '- Every area has a camera side, "view": the one direction (n, e, s or w) in which the camera looks in every picture of that area, like the open side of a stage set. Readers then always see the room the same way round, with each door on the same side of the picture. Choose it so that the ways through that matter are on the far wall or the side walls, never behind the camera: a kitchen entered from the south and left by a back door in the north is best seen looking west or east, with one door on each side.',
     '- "things" are the few fixed things that matter for moving and hiding: counter, rows of booths, a parked truck, a frozen fountain. At most 10, each in an area and a part of it ("spot": centre, n, ne, e, se, s, sw, w or nw).',
     '- "start" says where each hero, and anyone else present, is as the chapter begins.',
-    'If a plan is in use and the chapter stays in that place, do not redraw it: answer { "use": "<its id>", "start": [...] }. If the chapter returns to a place with an earlier plan, use that one the same way. Draw a new plan only when the chapter happens somewhere no plan covers; then include the way the heroes arrive as a way through.',
+    'If a plan is in use and the chapter stays in that place, do not redraw it: answer { "use": "<its id>", "start": [...] }. If the chapter returns to a place with an earlier plan, use that one the same way. Draw a new plan when the chapter happens somewhere no plan covers; then include the way the heroes arrive as a way through.',
+    '- The heroes move on, and the plans move with them, like the next map of a dungeon. When the course takes them out through a way that leads off the plan (a road, an alley to the town, a trail), or anywhere the plan does not show, draw the plan of where they are going, with the way they came in as its entrance, and start them there. Do not stretch the old plan or pretend the new place is a corner of it. If the chapter moves between two places, draw the one where most of it happens and put the other at its edge as an area. The old plan is kept and can be used again by id if they come back.',
+    '- Draw a place deep enough to stand back in: a room or yard at least 4 m in the direction the camera looks. A long, narrow place (an alley, a corridor, a street) is seen along its length, so its "view" runs along it.',
+    '- "arrive": whenever the chapter is on a different plan from the one in use (a new plan, or an earlier one used again), say how the heroes got there: "from" is the id of the way off the plan in use that they left by, "entrance" the id of the way off the new plan ("b": null) that they come in by. The two plans are then joined there, like two maps of a dungeon, so a later chapter that goes back through it returns to the same place. Leave it empty when the chapter stays on the plan in use.',
     'Reply with one JSON object only:',
-    '{ "use": "id of an existing plan, or empty", "level": null or { "name": "short name of the place", "summary": "one sentence", "cell": 2, "areas": [ { "id": "short-id", "name": "...", "kind": "room | outside", "x": 0, "y": 0, "w": 6, "h": 5, "view": "n | e | s | w", "look": "..." } ], "exits": [ { "id": "short-id", "name": "...", "kind": "door | opening | window | stairs | gate | hatch | path", "a": "area id", "b": "area id or null", "side": "", "to": "", "look": "..." } ], "things": [ { "name": "...", "area": "area id", "spot": "centre", "note": "" } ] }, "start": [ { "name": "...", "area": "area id", "spot": "centre" } ] }',
+    '{ "use": "id of an existing plan, or empty", "arrive": { "from": "way-off id on the plan in use, or empty", "entrance": "way-off id on the plan of this chapter, or empty" }, "level": null or { "name": "short name of the place", "summary": "one sentence", "cell": 2, "areas": [ { "id": "short-id", "name": "...", "kind": "room | outside", "x": 0, "y": 0, "w": 6, "h": 5, "view": "n | e | s | w", "look": "..." } ], "exits": [ { "id": "short-id", "name": "...", "kind": "door | opening | window | stairs | gate | hatch | path", "a": "area id", "b": "area id or null", "side": "", "to": "", "look": "..." } ], "things": [ { "name": "...", "area": "area id", "spot": "centre", "note": "" } ] }, "start": [ { "name": "...", "area": "area id", "spot": "centre" } ] }',
   ].join('\n');
   const user = [
     `WORLD:\n${world.map(line => `- ${line}`).join('\n')}`,
@@ -379,7 +406,8 @@ export function designerPrompt({ world, place, earlier, course, current, known =
     place ? `WHERE THEY ARE NOW (from the story's notes): ${place}` : '',
     earlier ? `WHAT THE LAST CHAPTER SHOWED OF THE PLACE (pictures and words, in order):\n${earlier}` : '',
     current ? `THE PLAN IN USE:\n${levelBrief(current, { start, before: chapterN })}` : 'There is no plan in use yet.',
-    known.length ? `EARLIER PLANS (reusable by id): ${known.map(level => `"${level.id}" (${level.name})`).join(', ')}` : '',
+    known.length ? `EARLIER PLANS (reusable by id):\n${known.map(level => `- "${level.id}" (${level.name}${level.summary ? `: ${level.summary}` : ''})${level.exits.filter(exit => !exit.b).length ? `; ways off it: ${level.exits.filter(exit => !exit.b).map(exit => `"${exit.id}" (${exit.name}${exit.to ? `, to ${exit.to}` : ''}${exit.leads ? `, joins plan "${exit.leads}"` : ''})`).join(', ')}` : ''}`).join('\n')}` : '',
+    leaving.length ? `ON THEIR WAY OUT: when the last chapter ended, ${leaving.map(item => `${item.names.join(' and ')} ${item.names.length > 1 ? 'were' : 'was'} heading out through "${item.exit.id}" (${item.exit.name}${item.exit.to ? `, toward ${item.exit.to}` : ''})${item.exit.leads ? `, which leads to the plan "${item.exit.leads}": use that plan` : ''}`).join('; ')}. Unless the course keeps them here, this chapter happens on the far side of that way: ${leaving.some(item => item.exit.leads) ? 'use the plan it leads to' : 'draw that place'}, and set "arrive".` : '',
     course ? `WHAT HAPPENS IN THE NEXT CHAPTER:\n${course}` : '',
     note ? `THE DIRECTOR'S NOTE FOR THIS CHAPTER (follow what it says about the place):\n${note}` : '',
   ].filter(Boolean).join('\n\n');

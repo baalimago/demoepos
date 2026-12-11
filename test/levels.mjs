@@ -9,7 +9,7 @@ import { join } from 'node:path';
 import bcrypt from '../server/vendor/bcryptjs.mjs';
 import { startStub } from './stub-openrouter.mjs';
 import { startDatabase } from './pg.mjs';
-import { cleanLevel, cleanStage, checkStaging, levelBrief, stageBrief, hops, viewOf, viewSide, viewSides, facingsFor } from '../server/level.mjs';
+import { cleanLevel, cleanStage, checkStaging, levelBrief, stageBrief, hops, viewOf, viewSide, viewSides, facingsFor, leavingOf, designerPrompt } from '../server/level.mjs';
 
 // ---- the checks in code: a diner like the one in "Gnome Alone on Ice", chapter 2 ----------------
 const diner = {
@@ -97,6 +97,21 @@ assert.deepEqual(view.unseen.map(one => one.name), ['the diner patrons']);
 assert.deepEqual(viewSides(level, 'street'), ['n', 'e']);
 const onCamera = checkStaging(level, [stage({ camera: { area: 'street', spot: 'ne', facing: 'n' }, who: [{ name: 'Marisol', area: 'street', spot: 'e', facing: 'e' }] })], { heroes, pictures: ['Marisol limps east.'], sizes: ['wide'] });
 assert.match(onCamera.problems.join(' '), /cannot see them \(they stand on the camera's own spot/);
+// Leaving the plan: who was heading off it, and the designer is told to draw (or reuse) the far side.
+const leaving = leavingOf(level, [{ name: 'Marisol', area: 'yard', spot: 'n', heading: 'road' }, { name: 'Trundle', area: 'yard', spot: 'n', heading: 'road' }, { name: 'the cook', area: 'kitchen', heading: 'back-door' }]);
+assert.deepEqual(leaving.map(item => [item.exit.id, item.names]), [['road', ['Marisol', 'Trundle']]]);
+const toldOut = designerPrompt({ world: ['A frozen world'], heroes: ['Marisol'], current: level, known: [{ ...level, id: 'gas-station', name: 'Gas station', exits: [{ id: 'forecourt-road', name: 'the forecourt road', b: null, to: 'the highway', leads: 'pancake-diner' }] }], leaving });
+assert.match(toldOut.user, /ON THEIR WAY OUT: when the last chapter ended, Marisol and Trundle were heading out through "road" \(the road north, toward the highway\)[^]*draw that place, and set "arrive"/);
+assert.match(toldOut.user, /"gas-station" \(Gas station[^]*ways off it: "forecourt-road" \(the forecourt road, to the highway, joins plan "pancake-diner"\)/);
+assert.match(toldOut.system, /"arrive": \{ "from"/);
+const joined = cleanLevel({ ...diner, exits: diner.exits.map(exit => (exit.id === 'road' ? { ...exit, leads: 'gas-station' } : exit)) }).level;
+assert.equal(joined.exits.find(exit => exit.id === 'road').leads, 'gas-station');
+assert.match(levelBrief(joined), /leading off the plan to the highway \(the plan "gas-station" is on the other side\)/);
+assert.match(designerPrompt({ world: [], heroes: [], current: joined, leaving: leavingOf(joined, [{ name: 'Marisol', area: 'yard', heading: 'road' }]) }).user, /which leads to the plan "gas-station": use that plan/);
+
+// A close-up may stand by its subject but must face it.
+assert.match(checkStaging(level, [stage({ camera: { area: 'street', spot: 'centre', facing: 'w' }, who: [{ name: 'Marisol', area: 'street', spot: 'e' }] })], { heroes, pictures: ['Marisol drops her phone.'], sizes: ['close'] }).problems.join(' '), /the close shot shows Marisol, but the camera in "street" looks west/);
+assert.deepEqual(checkStaging(level, [stage({ camera: { area: 'street', spot: 'centre', facing: 'e' }, who: [{ name: 'Marisol', area: 'street', spot: 'e' }] })], { heroes, pictures: ['Marisol drops her phone.'], sizes: ['close'] }).problems, []);
 assert.deepEqual(checkStaging(level, [stage({ camera: { area: 'street', spot: 'w', facing: 'e' }, who: [{ name: 'Marisol', area: 'street', spot: 'e', facing: 'w' }] })], { heroes, pictures: ['Marisol limps east.'], sizes: ['wide'] }).problems, []);
 const told = stageBrief(level, good.stages[0]).join('\n');
 assert.match(told, /The camera stands in the south part of the dining room and looks north/);
@@ -171,9 +186,8 @@ try {
   // the camera marked, read from the picture; no positions in words. The detail shot has no plan
   // and keeps the long brief with its staging words.
   assert.deepEqual(painted.map(item => item.body.input_references.length), [2, 2, 1]);
-  // By default the layout comes as a 3D sketch from the camera, not as the top-down plan.
-  assert.match(painted[0].body.prompt, /LAYOUT SKETCH: attached image number 2 is a rough 3D blockout of THIS shot[^]*Mannequins: orange = Mara; teal = Odo[^]*The layout sketch wins/);
-  assert.doesNotMatch(painted[0].body.prompt, /FLOOR PLAN/);
+  assert.match(painted[0].body.prompt, /FLOOR PLAN: attached image number 2 is a floor plan[^]*The black wedge is the camera[^]*Areas: A = the open water; B = the bell tower\.\nNumbered discs: 1 = Mara; 2 = Odo; 3 = the shape below\.[^]*The floor plan wins/);
+  assert.doesNotMatch(painted[0].body.prompt, /LAYOUT SKETCH/); // the 3D sketch is off unless the desk turns it on
   for (const item of painted.slice(0, 2)) assert.doesNotMatch(item.body.prompt, /STAGING\.|Ways through|cutter|m from the camera/);
   assert.match(painted[2].body.prompt, /STAGING\.[^]*The camera stands in the middle of the open water and looks west\.\n- the shape below: nearest the camera/);
   assert.doesNotMatch(painted[2].body.prompt, /FLOOR PLAN|On the walls|At the edge|This place:|Add no door/);
@@ -194,10 +208,10 @@ try {
   // The sketch the painter got, for the desk; and the choice of guide.
   const sketched = await fetch(`${base}/api/admin/sketch.jpg?chapter=1&panel=0`, { headers: { cookie } });
   assert.deepEqual([sketched.status, sketched.headers.get('content-type')], [200, 'image/jpeg']);
-  assert.equal(state.painterGuide, 'sketch');
-  assert.equal((await call('/api/admin/dials', { painterGuide: 'plan' })).status, 200);
-  assert.equal((await call('/api/admin/state')).body.painterGuide, 'plan');
+  assert.equal(state.painterGuide, 'plan');
   assert.equal((await call('/api/admin/dials', { painterGuide: 'sketch' })).status, 200);
+  assert.equal((await call('/api/admin/state')).body.painterGuide, 'sketch');
+  assert.equal((await call('/api/admin/dials', { painterGuide: 'plan' })).status, 200);
   // A side-by-side trial paints the panel again without touching the chapter's art.
   const artBefore = JSON.stringify((await call('/api/admin/state')).body.chapters.find(item => item.n === 1).images);
   const tried = await call('/api/admin/trial', { chapter: 1, panel: 1, setups: [{ guide: 'plan' }, { guide: 'sketch', model: 'openai/gpt-image-2' }] });
