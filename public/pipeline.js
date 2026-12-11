@@ -22,6 +22,8 @@ const STATUS = { running: 'Live', done: 'Finished', error: 'Failed', lost: 'Cut 
 
 const span = ms => (ms == null ? '' : ms < 1000 ? `${Math.round(ms)} ms` : ms < 60_000 ? `${(ms / 1000).toFixed(ms < 10_000 ? 1 : 0)} s` : `${Math.floor(ms / 60_000)} min ${String(Math.round((ms % 60_000) / 1000)).padStart(2, '0')} s`);
 const count = (n, one, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
+// The jobs that have their own model under Pipeline, Models (server/models.mjs).
+const ROLES = ['text', 'plan', 'level', 'judge', 'check', 'vision', 'image', 'music'];
 const short = model => String(model || '').split('/').pop();
 
 // Models sometimes wrap JSON in a code fence or add a sentence around it (as the server allows).
@@ -58,7 +60,7 @@ function fold(events, steps = [], bySeq = new Map(), meta = { phases: [], ended:
   return { steps, bySeq, meta };
 }
 
-export function createPipeline({ h, api, act, toast, usd, when, isOpen }) {
+export function createPipeline({ h, api, act, toast, usd, when, isOpen, openModels }) {
   const R = {
     list: null, error: '', story: 'all', page: 0, sel: null, follow: false, step: null,
     runs: new Map(), // id -> { run, steps, bySeq, meta, next, loading }
@@ -383,7 +385,8 @@ export function createPipeline({ h, api, act, toast, usd, when, isOpen }) {
     const picture = step.src || (step.file ? art(data.run, step.file) : null);
     const settings = request?.settings ? Object.entries(request.settings).map(([key, value]) => `${key.replace(/_/g, ' ')}: ${Array.isArray(value) ? value.join(', ') : value}`).join(' · ') : '';
     const facts = h('dl', { class: 'cost-top four' },
-      h('div', {}, h('span', {}, 'Model'), h('strong', {}, short(done?.model || step.model)), done?.model && step.model && done.model !== step.model ? h('small', {}, `asked for ${short(step.model)}`) : null),
+      h('div', {}, h('span', {}, 'Model'), h('strong', {}, short(done?.model || step.model)), done?.model && step.model && done.model !== step.model ? h('small', {}, `asked for ${short(step.model)}`) : null,
+        openModels && ROLES.includes(step.role) ? h('button', { class: 'link small', type: 'button', onclick: () => openModels(step.role) }, 'Change this model') : null),
       h('div', {}, h('span', {}, 'Time'), h('strong', state === 'running' ? { 'data-since': step.at } : {}, state === 'running' ? '' : done ? span(done.ms) : 'no answer')),
       h('div', {}, h('span', {}, 'Cost'), h('strong', {}, done ? usd(done.costUsd, 4) : ''), done?.promptTokens != null ? h('small', {}, `${done.promptTokens.toLocaleString()} tokens in, ${(done.completionTokens ?? 0).toLocaleString()} out`) : null),
       h('div', {}, h('span', {}, 'Job'), h('strong', {}, { text: 'Writing', plan: 'Planning', judge: 'Judging', check: 'Checking text', vision: 'Checking a picture', image: 'Painting', music: 'Composing' }[step.role] || step.role || 'Model call')));

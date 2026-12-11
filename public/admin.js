@@ -59,10 +59,13 @@ async function act(path, body, done) {
     dirty = false;
     if (next.story !== undefined) apply(next, true);
     if (done) toast(done);
+    document.body.classList.remove('busy');
+    return true;
   } catch (error) {
     if (error.message !== 'signed out') toast(error.message, true);
   }
   document.body.classList.remove('busy');
+  return false;
 }
 
 function showLogin() {
@@ -111,12 +114,81 @@ const left = closesAt => {
 const when = iso => (iso ? new Date(iso).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' }) : '');
 const field = (label, control, hint) => h('label', { class: 'field' }, h('span', {}, label), control, hint && h('small', {}, hint));
 const mark = () => { dirty = true; };
+// Typing in the Direction card and the poll's own-storyline fields is kept here, so it survives
+// redraws, tab changes and actions on the poll beside it until it is saved or used.
+const drafts = {};
+function keep(key, node, prop = 'value') {
+  if (key in drafts) node[prop] = drafts[key];
+  node.addEventListener(prop === 'checked' ? 'change' : 'input', () => { drafts[key] = node[prop]; if (key.startsWith('dir-')) $('dir-unsaved')?.removeAttribute('hidden'); });
+  return node;
+}
+const forget = prefix => { for (const key of Object.keys(drafts)) if (key.startsWith(prefix)) delete drafts[key]; };
 
-const pipeline = createPipeline({ h, api, act, toast, usd: (value, digits) => usd(value, digits), when: iso => when(iso), isOpen: () => tab === 'pipeline' && !$('desk').hidden && pipeline.root.isConnected });
+const pipeline = createPipeline({ h, api, act, toast, usd: (value, digits) => usd(value, digits), when: iso => when(iso), isOpen: () => view() === 'pipeline/runs' && !$('desk').hidden && pipeline.root.isConnected, openModels: role => go('pipeline', 'models', `model-${role}`) });
 const levels = createLevels({ h, act, mark });
 window.addEventListener('desk-redraw', () => draw());
-const TABS = [['now', 'Now'], ['story', 'Story'], ['direction', 'Direction'], ['chapters', 'Chapters'], ['pipeline', 'Pipeline'], ['levels', 'Levels'], ['costs', 'Costs'], ['models', 'Models'], ['people', 'People'], ['engine', 'Engine room']];
-let tab = location.hash.slice(1) || 'now';
+
+// Five tabs. Three of them hold a few views each, picked with the row of pills under the tabs.
+// The address keeps the place (#story/levels), and the old one-word addresses still land right.
+const TABS = [
+  { id: 'now', label: 'Now' },
+  { id: 'story', label: 'Story', subs: [['bible', 'Story bible'], ['chapters', 'Chapters'], ['levels', 'Levels']] },
+  { id: 'pipeline', label: 'Pipeline', subs: [['runs', 'Runs'], ['models', 'Models']] },
+  { id: 'costs', label: 'Costs' },
+  { id: 'admin', label: 'Admin', subs: [['people', 'People'], ['engine', 'Engine room']] },
+];
+const OLD_PLACES = { direction: 'now', chapters: 'story/chapters', levels: 'story/levels', models: 'pipeline/models', people: 'admin/people', engine: 'admin/engine' };
+let tab = 'now';
+const sub = Object.fromEntries(TABS.filter(item => item.subs).map(item => [item.id, item.subs[0][0]]));
+function readPlace() {
+  const raw = location.hash.slice(1);
+  const [first, second] = (OLD_PLACES[raw] || raw).split('/');
+  const found = TABS.find(item => item.id === first);
+  tab = found ? found.id : 'now';
+  if (found?.subs) sub[tab] = found.subs.some(([id]) => id === second) ? second : found.subs[0][0];
+  // An old or unknown address is rewritten to the place it opened, so bookmarks heal.
+  if (raw && raw !== view()) history.replaceState(null, '', `#${view()}`);
+}
+const view = () => (sub[tab] ? `${tab}/${sub[tab]}` : tab);
+// Moves to a tab (and one of its views), asking first if there is unsaved typing. `focus` is the
+// id of a field to bring into view once it is drawn.
+readPlace();
+let pendingFocus = { id: '', until: 0 };
+function go(id, subId, focus) {
+  if (dirty && !window.confirm('You have unsaved edits here. Leave them?')) return;
+  dirty = false;
+  tab = id;
+  sub[id] = subId || sub[id];
+  if (location.hash !== `#${view()}`) history.pushState(null, '', `#${view()}`);
+  pendingFocus = { id: focus || '', until: Date.now() + 5000 };
+  draw();
+  window.scrollTo({ top: 0 });
+}
+// A field asked for by a jump (e.g. "Change this model") is brought into view once it exists:
+// its view may still be loading, so every redraw in the next few seconds (as its data lands)
+// brings the field back; the first one that finds the data loaded is the last.
+function focusPending() {
+  const field = Date.now() < pendingFocus.until && pendingFocus.id && $(pendingFocus.id);
+  if (!field) return;
+  if (!M.loading && !C.loading) pendingFocus = { id: '', until: 0 };
+  requestAnimationFrame(() => {
+    field.scrollIntoView({ block: 'center' });
+    field.focus({ preventScroll: true });
+    const row = field.closest('.model-row');
+    if (row) { row.classList.remove('flash'); void row.offsetWidth; row.classList.add('flash'); }
+  });
+}
+// Back, Forward, a typed address or a bookmark: the same unsaved-edits check as a click.
+let shown = location.hash;
+function followAddress() {
+  if (location.hash === shown) return;
+  if (dirty && !window.confirm('You have unsaved edits here. Leave them?')) { history.pushState(null, '', shown); return; }
+  dirty = false;
+  readPlace();
+  if (S) { draw(); window.scrollTo({ top: 0 }); }
+}
+window.addEventListener('popstate', followAddress);
+window.addEventListener('hashchange', followAddress);
 
 function draw() {
   $('login').hidden = true;
@@ -132,40 +204,49 @@ function draw() {
   const current = S.chapters.find(chapter => chapter.n === story.current) || null;
   // One thing at a time: the status stays on top, and tabs choose what is below it.
   const waiting = (S.genesis?.suggestions || []).filter(item => item.state === 'pending').length;
-  const badge = { now: current?.state === 'review' ? 'draft' : waiting ? String(waiting) : '', people: S.boxNew ? String(S.boxNew) : '', engine: story.error ? '!' : '' };
-  if (!TABS.some(([id]) => id === tab)) tab = 'now';
-  // The Pipeline tab draws itself and keeps its place (an open prompt, a scroll position), so
-  // while it is on screen a change of state only renews the status on top.
-  if (tab === 'pipeline' && pipeline.root.isConnected && desk.firstElementChild?.classList.contains('summary')) { desk.firstElementChild.replaceWith(summary(story, current)); return; }
+  const badges = { now: current?.state === 'review' ? 'draft' : waiting ? String(waiting) : '', 'admin/people': S.boxNew ? String(S.boxNew) : '', 'admin/engine': story.error ? '!' : '' };
+  // A tab shows the badge of its views, an engine error before anything else.
+  const badgeOf = id => badges[id] || (TABS.find(item => item.id === id)?.subs || []).map(([subId]) => badges[`${id}/${subId}`]).sort((a, b) => (b === '!') - (a === '!')).find(Boolean) || '';
+  // The Pipeline runs draw themselves and keep their place (an open prompt, a scroll position), so
+  // while they are on screen a change of state only renews the status on top.
+  if (view() === 'pipeline/runs' && pipeline.root.isConnected && desk.firstElementChild?.classList.contains('summary')) { desk.firstElementChild.replaceWith(summary(story, current)); return; }
   const body = {
-    now: () => [stage(story, current)],
-    story: () => [bible(story) || h('section', { class: 'card' }, h('h2', {}, 'The story'), h('p', { class: 'muted' }, 'This story was not founded by a vote, so it has no written premise here.'), artStyle(story)), h('section', { class: 'card' }, h('h2', {}, 'Sound'), soundtrack(story))],
-    direction: () => [direction(story)],
-    chapters: () => [chapterList() || h('section', { class: 'card' }, h('h2', {}, 'Chapters and votes'), h('p', { class: 'muted' }, 'Finished chapters and how their votes went will be listed here.'))],
-    pipeline: () => [pipeline.show()],
-    levels: () => levels.show(S),
+    now: () => [h('div', { class: 'columns' }, h('div', {}, stage(story, current)), h('div', {}, direction(story)))],
+    'story/bible': () => [h('div', { class: 'duo' }, bible(story) || h('section', { class: 'card' }, h('h2', {}, 'The story'), h('p', { class: 'muted' }, 'This story was not founded by a vote, so it has no written premise here.'), artStyle(story)), h('section', { class: 'card' }, h('h2', {}, 'Sound'), soundtrack(story)))],
+    'story/chapters': () => [chapterList() || h('section', { class: 'card' }, h('h2', {}, 'Chapters and votes'), h('p', { class: 'muted' }, 'Finished chapters and how their votes went will be listed here.'))],
+    'story/levels': () => levels.show(S),
+    'pipeline/runs': () => [pipeline.show()],
+    'pipeline/models': () => [modelsCard()],
     costs: () => [costs(story), ...costPage()],
-    models: () => [modelsCard()],
-    people: () => people(),
-    engine: () => [engineRoom(story), adminsCard()],
-  }[tab]();
+    'admin/people': () => people(),
+    'admin/engine': () => { const [engine, reset] = engineRoom(story); return [h('div', { class: 'duo' }, engine, h('div', {}, adminsCard(), reset))]; },
+  }[view()]();
+  const here = TABS.find(item => item.id === tab);
   desk.replaceChildren(
     summary(story, current),
-    h('nav', { class: 'tabs', role: 'tablist', 'aria-label': 'Sections of the desk' }, TABS.map(([id, label]) => h('button', {
-      class: id === tab ? 'tab on' : 'tab', type: 'button', role: 'tab', 'aria-selected': String(id === tab),
-      onclick: () => { if (dirty && !window.confirm('You have unsaved edits on this tab. Leave them?')) return; dirty = false; tab = id; history.replaceState(null, '', `#${id}`); draw(); },
-    }, label, badge[id] ? h('span', { class: 'badge' }, badge[id]) : null))),
-    h('div', { class: tab === 'costs' || tab === 'pipeline' || tab === 'levels' ? 'tab-body wide' : 'tab-body', role: 'tabpanel' }, body),
+    // Plain links: each place has its own address, so open-in-new-tab and Back work as on any page.
+    h('nav', { class: 'tabs', 'aria-label': 'Sections of the desk' },
+      h('div', { class: 'tab-row' }, TABS.map(item => h('a', {
+        class: item.id === tab ? 'tab on' : 'tab', href: `#${item.subs ? `${item.id}/${sub[item.id]}` : item.id}`, 'aria-current': item.id === tab ? 'page' : null,
+        onclick: event => { if (event.metaKey || event.ctrlKey || event.shiftKey || event.button) return; event.preventDefault(); go(item.id); $('desk').querySelector('.tab.on')?.focus(); },
+      }, item.label, badgeOf(item.id) ? h('span', { class: `badge${badgeOf(item.id) === '!' ? ' alarm' : ''}`, 'aria-label': badgeOf(item.id) === '!' ? 'engine error' : `${badgeOf(item.id)} waiting` }, badgeOf(item.id)) : null))),
+      here.subs ? h('nav', { class: 'sub-row', 'aria-label': `${here.label} views` }, here.subs.map(([subId, label]) => h('a', {
+        class: subId === sub[tab] ? 'sub on' : 'sub', href: `#${tab}/${subId}`, 'aria-current': subId === sub[tab] ? 'page' : null,
+        onclick: event => { if (event.metaKey || event.ctrlKey || event.shiftKey || event.button) return; event.preventDefault(); go(tab, subId); $('desk').querySelector('.sub.on')?.focus(); },
+      }, label, badges[`${tab}/${subId}`] ? h('span', { class: `badge${badges[`${tab}/${subId}`] === '!' ? ' alarm' : ''}` }, badges[`${tab}/${subId}`]) : null))) : null),
+    h('section', { class: 'tab-body', id: 'desk-panel', 'aria-label': here.subs ? `${here.label}: ${Object.fromEntries(here.subs)[sub[tab]]}` : here.label }, body),
   );
+  shown = location.hash;
+  document.documentElement.style.setProperty('--tabs-h', `${desk.querySelector('.tabs').offsetHeight}px`);
+  focusPending();
 }
 
-// The founding vote: every question with its counts, and the button that ends it.
 function genesisCard(story, genesis) {
   const left = Math.max(0, Math.round((Date.parse(genesis.closesAt) - (Date.now() + skew)) / 60000));
   return h('section', { class: 'card' },
     h('h2', {}, genesis.closed ? 'The founding vote is closed' : 'Founding vote'),
     h('p', { class: 'muted' }, genesis.closed
-      ? (S.jobRunning ? 'The world is being built from the winners; chapter 1 follows.' : story.status === 'paused' ? 'Building the world failed and the story is paused. Resume it in the engine room to try again.' : 'Waiting for the next tick to build the world.')
+      ? (S.jobRunning ? 'The world is being built from the winners; chapter 1 follows.' : story.status === 'paused' ? 'Building the world failed and the story is paused. Resume it under Admin, Engine room to try again.' : 'Waiting for the next tick to build the world.')
       : `${genesis.voters} reader${genesis.voters === 1 ? ' has' : 's have'} voted. ${genesis.voters ? `It closes in about ${left} min` : 'With no votes it stays open'}${genesis.extended ? ` (extended ${genesis.extended} time${genesis.extended === 1 ? '' : 's'})` : ''}. Ties and unanswered questions are settled by chance.`),
     story.error && h('p', { class: 'alert' }, story.error),
     h('div', { class: 'founding-grid' }, genesis.questions.map(question => {
@@ -291,11 +372,11 @@ function stage(story, current) {
     return h('section', { class: 'card' },
       h('h2', {}, `Chapter ${current.n} is being made`),
       current.chosen && h('p', {}, `From: “${current.chosen.label}” (${decided(current.chosen)}, d20 = ${current.chosen.d20}).`),
-      h('p', { class: 'muted' }, S.jobRunning ? 'A job is writing and painting it now.' : story.status === 'paused' ? 'The story is paused. Resume it in the engine room to try again.' : 'Waiting for the next tick to pick it up.'),
+      h('p', { class: 'muted' }, S.jobRunning ? 'A job is writing and painting it now.' : story.status === 'paused' ? 'The story is paused. Resume it under Admin, Engine room to try again.' : 'Waiting for the next tick to pick it up.'),
       errorList(current),
     );
   }
-  return h('section', { class: 'card' }, h('h2', {}, 'The story has ended'), h('p', {}, 'Restart it from the engine room to run it again.'));
+  return h('section', { class: 'card' }, h('h2', {}, 'The story has ended'), h('p', {}, 'Restart it under Admin, Engine room to run it again.'));
 }
 
 const decided = chosen => ({ readers: `readers, ${chosen.votes} of ${chosen.total}`, director: 'director\'s call', narrator: 'no votes, narrator\'s pick' }[chosen.by || 'readers']);
@@ -324,12 +405,12 @@ function pollCard(story, chapter) {
   });
 
   const custom = h('div', { class: 'custom', hidden: pick !== 'custom' },
-    field('What the heroes do', h('input', { id: 'c-label', maxLength: 90, placeholder: 'Sink the skiff and swim for the bell tower', oninput: mark })),
-    field('What it risks or could win (optional)', h('input', { id: 'c-detail', maxLength: 240, oninput: mark })),
+    field('What the heroes do', keep('poll-label', h('input', { id: 'c-label', maxLength: 90, placeholder: 'Sink the skiff and swim for the bell tower' }))),
+    field('What it risks or could win (optional)', keep('poll-detail', h('input', { id: 'c-detail', maxLength: 240 }))),
   );
   const choice = (value, label) => h('label', { class: 'radio' },
     h('input', { type: 'radio', name: 'pick', value, checked: pick === value, onchange: () => { pick = value; custom.hidden = value !== 'custom'; } }), h('span', {}, label));
-  const note = h('textarea', { id: 'g-note', rows: 2, maxLength: 1000, placeholder: 'Optional note to the narrator for this chapter only', oninput: mark });
+  const note = keep('poll-note', h('textarea', { id: 'g-note', rows: 2, maxLength: 1000, placeholder: 'Optional note to the narrator for this chapter only' }));
 
   return h('section', { class: 'card' },
     h('div', { class: 'card-head' }, h('h2', {}, `Live poll · chapter ${chapter.n}`),
@@ -344,14 +425,13 @@ function pollCard(story, chapter) {
       options.map((option, index) => choice(String(index), `${'ABCD'[index]}: ${option.label}`)),
       choice('custom', 'My own storyline'),
     ),
-    custom, note,
-    h('button', { class: 'primary', type: 'button', onclick: () => {
+    custom, field('Note for the narrator', note),
+    h('div', { class: 'row-actions' }, h('button', { class: 'primary', type: 'button', onclick: () => {
       const body = { note: note.value };
       if (pick === 'custom') body.custom = { label: $('c-label').value, detail: $('c-detail').value };
       else if (pick !== 'leading') body.option = Number(pick);
-      act('generate', body, `Chapter ${chapter.n + 1} is being generated.`).then(() => { pick = 'leading'; });
+      act('generate', body, `Chapter ${chapter.n + 1} is being generated.`).then(ok => { if (ok) { pick = 'leading'; forget('poll-'); } });
     } }, `Close the poll and generate chapter ${chapter.n + 1}`),
-    h('div', { class: 'row-actions' },
       h('button', { type: 'button', onclick: () => act('repaint', {}, 'Repainting all three panels.') }, 'Repaint this chapter\'s art'),
       !chapter.total && h('button', { type: 'button', onclick: () => act('chapter/rewrite', {}, 'Writing and painting it again.') }, 'Rewrite this chapter (no votes yet)')),
   );
@@ -361,8 +441,8 @@ function pollCard(story, chapter) {
 function asksCard(story, chapter) {
   const asks = chapter.script.questions;
   const picks = asks.map(() => null); // null: go with the readers (or chance)
-  const custom = h('div', { class: 'custom' }, field('Or your own storyline instead of all three', h('input', { id: 'c-label', maxLength: 90, placeholder: 'What happens next, in a sentence' })), field('Detail', h('input', { id: 'c-detail', maxLength: 240 })));
-  const note = h('textarea', { rows: 2, maxLength: 1000, placeholder: 'Optional note for the narrator of the next chapter.' });
+  const custom = h('div', { class: 'custom' }, field('Or your own storyline instead of all three', keep('poll-label', h('input', { id: 'c-label', maxLength: 90, placeholder: 'What happens next, in a sentence' }))), field('Detail (optional)', keep('poll-detail', h('input', { id: 'c-detail', maxLength: 240 }))));
+  const note = keep('poll-note', h('textarea', { rows: 2, maxLength: 1000, placeholder: 'Optional note for the narrator of the next chapter.' }));
   return h('section', { class: 'card' },
     h('div', { class: 'card-head' }, h('h2', {}, `Open poll · chapter ${chapter.n}`), h('p', { class: 'chip' }, `${chapter.total} reader${chapter.total === 1 ? '' : 's'} voted · closes ${when(chapter.closesAt)}`)),
     asks.map((ask, at) => {
@@ -376,14 +456,13 @@ function asksCard(story, chapter) {
         select);
     }),
     commentList(chapter),
-    custom, note,
-    h('button', { class: 'primary', type: 'button', onclick: () => {
+    custom, field('Note for the narrator', note),
+    h('div', { class: 'row-actions' }, h('button', { class: 'primary', type: 'button', onclick: () => {
       const body = { note: note.value };
       if ($('c-label').value.trim()) body.custom = { label: $('c-label').value, detail: $('c-detail').value };
       else body.picks = picks;
-      act('generate', body, `Chapter ${chapter.n + 1} is being generated.`);
+      act('generate', body, `Chapter ${chapter.n + 1} is being generated.`).then(ok => ok && forget('poll-'));
     } }, `Close the poll and generate chapter ${chapter.n + 1}`),
-    h('div', { class: 'row-actions' },
       h('button', { type: 'button', onclick: () => act('repaint', {}, 'Repainting all three panels.') }, 'Repaint this chapter\'s art'),
       !chapter.total && h('button', { type: 'button', onclick: () => act('chapter/rewrite', {}, 'Writing and painting it again.') }, 'Rewrite this chapter (no votes yet)')),
   );
@@ -484,24 +563,28 @@ function draftCard(story, chapter) {
 // ---- right column -------------------------------------------------------------------------
 
 function direction(story) {
-  const review = h('input', { type: 'checkbox', checked: story.review, onchange: mark });
-  const minutes = h('input', { type: 'number', min: 1, max: 10080, step: 1, value: story.pollMinutes, oninput: mark });
-  const style = h('select', { onchange: mark }, h('option', { value: 'questions', selected: story.pollStyle === 'questions' }, 'Three short questions about what happens next'), h('option', { value: 'decision', selected: story.pollStyle === 'decision' }, 'One decision for the heroes, with a few plans'));
-  const pipeline = h('select', { onchange: mark }, h('option', { value: 'lean', selected: story.pipeline !== 'full' }, 'Lean (v2): one editor, cheap picture check, at most one edit per panel'), h('option', { value: 'full', selected: story.pipeline === 'full' }, 'Full chain of checks (v1)'));
-  const length = h('input', { type: 'number', min: 1, max: 10000, step: 1, value: story.totalChapters || '', placeholder: 'open-ended', oninput: mark });
-  const standing = h('textarea', { rows: 5, maxLength: 2000, placeholder: 'Where the story should head over the coming chapters. For example: build toward the lantern being a beacon for a drowned fleet; Odo betrays the Tidewardens by chapter 8.', oninput: mark }, story.direction);
-  const next = h('textarea', { rows: 3, maxLength: 1000, placeholder: 'A one-off beat for the next chapter. For example: a storm hits mid-scene.', oninput: mark }, story.nextNote);
+  const review = h('input', { type: 'checkbox', checked: story.review });
+  const minutes = h('input', { type: 'number', min: 1, max: 10080, step: 1, value: story.pollMinutes });
+  const style = h('select', { onchange: mark }, h('option', { value: 'questions', selected: story.pollStyle === 'questions' }, 'Three short questions'), h('option', { value: 'decision', selected: story.pollStyle === 'decision' }, 'One decision for the heroes'));
+  const pipeline = h('select', { onchange: mark }, h('option', { value: 'lean', selected: story.pipeline !== 'full' }, 'Lean (v2)'), h('option', { value: 'full', selected: story.pipeline === 'full' }, 'Full chain of checks (v1)'));
+  const length = h('input', { type: 'number', min: 1, max: 10000, step: 1, value: story.totalChapters || '', placeholder: 'open-ended' });
+  const standing = h('textarea', { rows: 5, maxLength: 2000, placeholder: 'Where the story should head over the coming chapters. For example: build toward the lantern being a beacon for a drowned fleet; Odo betrays the Tidewardens by chapter 8.' }, story.direction);
+  const next = h('textarea', { rows: 3, maxLength: 1000, placeholder: 'A one-off beat for the next chapter. For example: a storm hits mid-scene.' }, story.nextNote);
+  [[review, 'checked'], [minutes], [style], [pipeline], [length], [standing], [next]].forEach(([node, prop], at) => keep(`dir-${at}`, node, prop));
+  const unsaved = Object.keys(drafts).some(key => key.startsWith('dir-'));
   return h('section', { class: 'card' },
     h('h2', {}, 'Direction'),
     h('label', { class: 'switch' }, review, h('span', {}, h('strong', {}, 'Hold each new chapter for my approval'), h('small', {}, 'You review, edit and publish the draft. Readers wait meanwhile.'))),
     field('Upcoming storyline', standing, 'The narrator follows this in every chapter from now on. Readers never see it.'),
     field('Note for the next chapter only', next, 'Cleared once that chapter is published.'),
-    field('What readers vote on', style, 'Applies from the next chapter that is written.'),
-    field('Pipeline', pipeline, 'How chapters are made. Applies from the next chapter that is written.'),
+    h('h3', {}, 'How the next chapters are made'),
+    field('What readers vote on', style, 'Three short questions about what happens next, or one decision for the heroes with a few plans. Applies from the next chapter that is written.'),
+    field('Pipeline version', pipeline, 'Lean: one editor, a cheap picture check, at most one edit per panel. Full: every check of v1. Applies from the next chapter that is written.'),
     field('Poll length in minutes', minutes, 'Applies from the next poll. 1440 is one chapter a day.'),
     field('Story length in chapters', length, 'Leave empty for an open-ended story. With a number, the narrator steers toward a finale in that chapter.'),
     h('div', { class: 'row-actions' }, h('button', { class: 'primary', type: 'button',
-      onclick: () => act('dials', { review: review.checked, direction: standing.value, nextNote: next.value, pollMinutes: Number(minutes.value), pollStyle: style.value, pipeline: pipeline.value, chapters: length.value.trim() ? Number(length.value) : null }, 'Direction saved.') }, 'Save direction')),
+      onclick: () => act('dials', { review: review.checked, direction: standing.value, nextNote: next.value, pollMinutes: Number(minutes.value), pollStyle: style.value, pipeline: pipeline.value, chapters: length.value.trim() ? Number(length.value) : null }, 'Direction saved.').then(ok => { if (ok) { forget('dir-'); draw(); } }) }, 'Save direction'),
+      h('span', { class: 'chip warn', id: 'dir-unsaved', hidden: !unsaved }, 'Unsaved changes')),
     story.facts.length ? h('details', {}, h('summary', {}, `Canon so far (${story.facts.length} facts)`), h('ul', { class: 'user-facts' }, story.facts.map(fact => h('li', {}, fact)))) : null,
   );
 }
@@ -541,7 +624,7 @@ async function loadPeople() {
     Object.assign(P, { users: list.users, counts: list.counts, comments: feed.comments, box: box.suggestions, boxCounts: box.counts, error: '' });
   } catch (error) { P.error = error.message; }
   P.loading = false;
-  if (tab === 'people') draw();
+  if (view() === 'admin/people') draw();
 }
 async function openUser(id) {
   try { P.open = (await api(`user?id=${encodeURIComponent(id)}`)).user; P.confirm = ''; } catch (error) { toast(error.message, true); }
@@ -568,7 +651,9 @@ const statusChip = user => (user.status === 'disabled' ? h('span', { class: 'chi
 function people() {
   if (!can('iam.view')) return [h('section', { class: 'card' }, h('h2', {}, 'People'), h('p', { class: 'muted' }, 'Your role does not include seeing users.'))];
   if (!P.users && !P.loading && !P.error) loadPeople();
-  return [P.open ? userCard(P.open) : null, boxCard(), supportCard(), usersCard(), can('comment.moderate') ? commentsCard() : null];
+  // The account list and an open account take the full width; the smaller cards pair up.
+  const wide = node => { node?.classList.add('span'); return node; };
+  return [h('div', { class: 'duo' }, P.open ? wide(userCard(P.open)) : null, boxCard(), supportCard(), wide(usersCard()), can('comment.moderate') ? wide(commentsCard()) : null)];
 }
 
 function usersCard() {
@@ -730,13 +815,14 @@ function engineRoom(story) {
     confirmRestart = false;
     act('restart', chosen, chosen.mode === 'seed' ? 'Story archived. The Salt Lantern starts again.' : 'Story archived. The founding vote is open.');
   } }, confirmRestart ? 'Click again to archive this story and start the new one' : 'Reset: archive this story and start a new one');
-  const reset = h('div', { class: 'reset' },
-    h('h3', {}, 'Start a new story'),
+  const reset = h('section', { class: 'card' },
+    h('h2', {}, 'Start a new story'),
     field('It starts with', mode),
     field('Founding vote length in minutes', minutes, 'With no votes the vote stays open. You can close it from here at any time.'),
     restart,
     S.archive?.length ? h('p', { class: 'muted' }, 'Archive: ', S.archive.flatMap((old, index) => [index ? ', ' : '', h('a', { href: `/archive/${old.id}`, target: '_blank' }, `${old.title} (${old.chapters})`)])) : null);
-  return h('section', { class: 'card' },
+  // The engine card and the reset card: placed side by side by the Admin tab.
+  return [h('section', { class: 'card' },
     h('h2', {}, 'Engine room'),
     h('div', { class: 'row-actions' },
       story.status !== 'ended' && h('button', { type: 'button', onclick: () => act(paused ? 'resume' : 'pause', {}, paused ? 'Resumed.' : 'Paused. Polls stay open but nothing is generated.') }, paused ? 'Resume the story' : 'Pause the story'),
@@ -745,9 +831,8 @@ function engineRoom(story) {
       const newest = S.chapters.at(-1);
       return newest?.looks?.length ? h('ul', { class: 'looks' }, newest.looks.map((look, index) => h('li', {}, h('b', {}, `Panel ${index + 1}: `), lookNote(look)))) : null;
     })(),
-    reset,
     h('dl', { class: 'facts-list' },
-      h('div', {}, h('dt', {}, 'Models'), h('dd', {}, h('button', { class: 'link', type: 'button', onclick: () => { tab = 'models'; history.replaceState(null, '', '#models'); draw(); } }, 'See and change them on the Models tab'))),
+      h('div', {}, h('dt', {}, 'Models'), h('dd', {}, h('button', { class: 'link', type: 'button', onclick: () => go('pipeline', 'models') }, 'See and change them under Pipeline, Models'))),
       h('div', {}, h('dt', {}, 'Last cron tick'), h('dd', {}, S.lastTick ? `${when(S.lastTick.at)} (#${S.lastTick.count})` : 'none yet')),
       h('div', {}, h('dt', {}, 'Started'), h('dd', {}, when(story.createdAt))),
     ),
@@ -757,7 +842,7 @@ function engineRoom(story) {
       h('span', { class: `chip ${job.status === 'done' ? 'ok' : job.status === 'running' ? 'warn' : 'bad'}` }, job.status),
       ` ${job.kind}${job.input?.chapter ? ` ${job.input.chapter}` : ''} · ${when(job.startedAt)}`,
       job.error && h('small', {}, job.error)))) : h('p', { class: 'muted' }, 'None yet.'),
-  );
+  ), reset];
 }
 
 function chapterList() {
@@ -823,14 +908,14 @@ async function loadCosts(force = false) {
   C.loading = true;
   try { C.report = await api('costs'); C.error = ''; C.at = Date.now(); } catch (error) { C.error = error.message; }
   C.loading = false;
-  if (tab === 'costs' || tab === 'models') draw();
+  if (tab === 'costs' || view() === 'pipeline/models') draw();
 }
 async function loadModels(fresh = false) {
   if (M.loading) return;
   M.loading = true;
   try { M.view = await api(fresh ? 'models?fresh=1' : 'models'); M.error = ''; } catch (error) { M.error = error.message; }
   M.loading = false;
-  if (tab === 'models') draw();
+  if (view() === 'pipeline/models') draw();
 }
 function bars(rows, total, head = ['', 'Calls', 'Each', 'Total', 'Share', '']) {
   const top = Math.max(...rows.map(row => row.usd), 0.000001);
@@ -972,11 +1057,11 @@ function modelsCard() {
       h('div', {}, h('strong', {}, role.label), h('span', { class: 'muted' }, role.does)),
       h('div', {}, h('label', { class: 'field' }, h('span', {}, role.chosen ? 'Chosen for this story' : role.from === 'default' ? 'Using the default' : 'Follows the narrator'), input, hint),
         role.id === 'image' ? h('label', { class: 'field' }, h('span', {}, 'Picture quality, for painters that have the setting'), qualitySelect) : null),
-      h('div', { class: 'model-cost' }, role.id === 'music' ? h('span', { class: 'muted' }, 'about $0.04 a loop') : chaptersDone && calls.length ? [h('strong', {}, usd(spent / chaptersDone, 3)), h('span', { class: 'muted' }, `a chapter so far, ${(calls.length / chaptersDone).toFixed(1)} calls`)] : h('span', { class: 'muted' }, 'no calls yet')));
+      h('div', { class: 'model-cost' }, role.id === 'music' ? h('span', { class: 'muted' }, 'about $0.04 a loop') : chaptersDone && calls.length ? [h('strong', {}, usd(spent / chaptersDone, 3)), h('span', { class: 'muted' }, `a chapter so far, ${+(calls.length / chaptersDone).toFixed(1)} call${calls.length === chaptersDone ? '' : 's'}`)] : h('span', { class: 'muted' }, 'no calls yet')));
   });
   const save = () => act('models', { models: { ...Object.fromEntries(Object.entries(inputs).map(([id, input]) => [id, input.value.trim()])), imageQuality: qualitySelect.value } }, 'Models saved. They are used from the next call.').then(() => loadModels());
   return h('section', { class: 'card' },
-    h('div', { class: 'card-head' }, h('h2', {}, 'Models'), h('button', { class: 'link', type: 'button', onclick: () => loadModels(true) }, M.loading ? 'Loading' : 'Refresh the list from OpenRouter')),
+    h('div', { class: 'card-head' }, h('h2', {}, 'Models'), h('button', { class: 'link', type: 'button', onclick: () => loadModels(true) }, M.loading ? 'Loading' : 'Refresh from OpenRouter')),
     h('p', { class: 'muted' }, 'Each job in the pipeline has its own model. Type or pick an OpenRouter model id; leave a field empty to go back to what it shows in grey. A change applies from the very next call, also in the middle of a chapter, and stays when a new story starts.'),
     M.error ? h('p', { class: 'alert' }, M.error) : null,
     M.view && !known ? h('p', { class: 'alert' }, 'OpenRouter\'s model list could not be read just now, so ids are not checked: a mistyped id will only show up as a failed call.') : null,
