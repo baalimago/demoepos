@@ -32,7 +32,7 @@
       <li>Votes you do not use keep. There is no need to use them, ever.</li>
     </ul>
     <p class="support-note" id="mine" hidden></p>
-    <p class="support-small" id="where">You add votes, and get more, from the line under a poll on the story page.</p>
+    <p class="support-small" id="where">You add votes with the small counter beside each option of an open poll. Your balance shows beside your name at the top of the story page.</p>
   </section>
 
   <section class="support-card" aria-labelledby="books-title">
@@ -42,6 +42,18 @@
       <div><dt>Paid in by readers</dt><dd id="received">&ndash;</dd></div>
     </dl>
     <p class="support-small">Each chapter is written and painted by AI models that bill by use. The bill is what they charged this month, straight from the cost ledger. Money from votes goes to that bill.</p>
+  </section>
+
+  <section class="support-card" id="buy-card" aria-labelledby="buy-title" hidden>
+    <h2 id="buy-title">Buy votes</h2>
+    <p id="buy-lead"></p>
+    <form id="buy" class="pass">
+      <fieldset class="amounts" id="amounts"><legend>Amount</legend></fieldset>
+      <p class="sheet-error" id="error" role="alert"></p>
+      <button class="pass-go" type="submit" id="go">Continue to Stripe</button>
+      <p class="support-small">You pay on Stripe's page. The votes land in your balance at once and keep until you use them. The price includes VAT.</p>
+    </form>
+    <p id="buy-signin" hidden>Sign in on the story page first: votes belong to an account.</p>
   </section>
 
   <section class="support-card terms" id="terms" aria-labelledby="terms-title" hidden>

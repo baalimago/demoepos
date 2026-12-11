@@ -255,6 +255,11 @@ number, as often as it likes (`server/support.mjs`, `db/migrations/004_support.s
 added, never by whom. `/support` ("How votes work", one link in the footer) states the rules and
 shows the month's AI bill beside what readers paid in.
 
+On the reader page this is deliberately plain (Lorentz: "the story is the whole thing"): a
+counter beside each option for a signed-in reader who has votes, the balance beside the account
+button, and a small pop there when it has grown. Nothing on the poll sells or asks; buying is on
+`/support` only.
+
 - **Earned:** 2 votes when an option you voted for wins (per question, given by the tick after
   the poll closes), 5 when an option you wrote is approved by a moderator. Accounts only.
 - **Bought:** 10 votes for $1 (`SUPER_VOTES_PER_UNIT`, `SUPPORT_CURRENCY`), any whole amount up to

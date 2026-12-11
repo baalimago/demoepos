@@ -94,6 +94,7 @@ function setMe(next) {
   me = next;
   $('account').textContent = me.user ? me.user.name : 'Sign in';
   document.querySelectorAll('.star').forEach(paintStar); // the chapter on screen is drawn once, so its star is updated in place
+  if (!me.user) $('votes-badge').hidden = true;
   loadShop(); // the balance belongs to whoever is signed in
   if (view) render();
 }
@@ -813,6 +814,8 @@ function drawBallot(box, ballot) {
     }
     button.onclick = () => castVote(ballot.chapter, index, option.label);
     list.append(button);
+    const extra = extraControl(ballot.chapter, null, index, option);
+    if (extra) list.append(extra);
   });
 
   const hint = el('p', 'hint', voted
@@ -820,7 +823,7 @@ function drawBallot(box, ballot) {
     : ballot.extended
       ? 'No votes yet, so the poll stays open. The story moves as soon as someone votes and the timer runs out.'
       : 'Pick one. The winning plan is rolled against a d20, and the next chapter is written from the result.');
-  box.replaceChildren(head, list, hint, ...superLine(ballot.chapter, null, ballot.options));
+  box.replaceChildren(head, list, hint);
 }
 
 const askOpen = { chapter: 0, at: 0 }; // which topic of the open poll is showing
@@ -850,6 +853,7 @@ function drawAsks(box, ballot) {
   });
   const cards = el('div', 'questions one');
   cards.append(tabs, ...questionCards([ballot.questions[at]], false, false, (question, index, option) => {
+    if (index == null) return extraControl(ballot.chapter, question.id, option.index, option.option); // the counter beside an option
     // After a first answer, move on to the next topic that still has none.
     const next = ballot.questions.findIndex((item, i) => i !== at && item.myVote == null);
     if (question.myVote == null && next >= 0) askOpen.at = next;
@@ -860,137 +864,90 @@ function drawAsks(box, ballot) {
     : ballot.extended
       ? 'No votes yet, so the poll stays open. The story moves as soon as someone votes and the timer runs out.'
       : 'Pick a topic and choose. Answer one, two or all three. The winner of each question happens in the next chapter, and a d20 decides how kindly.');
-  box.replaceChildren(head, cards, hint, ...superLine(ballot.chapter, ballot.questions[at].id, ballot.questions[at].options, ballot.questions[at].title));
+  box.replaceChildren(head, cards, hint);
 }
 
-// ---- votes as a currency --------------------------------------------------------------------
-// Every account has a balance of votes: earned by taking part (your option wins, an idea of
-// yours is approved) or bought in packs. A reader can add any number of them to an option of the
-// open poll. Added votes count like any others, and every option says how many of its votes
-// were added this way, never by whom. `shop` is what GET /api/support says about all this.
-function loadShop() { return fetch('/api/support', { cache: 'no-store' }).then(response => (response.ok ? response.json() : null)).then(next => { if (next) { shop = next; if (view) render(); } }).catch(() => {}); }
-const cash = amount => { try { return new Intl.NumberFormat('en', { style: 'currency', currency: shop.currency.toUpperCase(), maximumFractionDigits: 0 }).format(amount); } catch { return `${amount} ${shop?.currency || ''}`; } };
+// ---- extra votes ----------------------------------------------------------------------------
+// Every account has a balance of extra votes, earned by taking part. The balance sits beside the
+// account button; an option of the open poll gets a plain counter to add some. Added votes count
+// like any others, and an option says how many of its votes were added, never by whom. Nothing
+// here sells or asks for anything: how it works (and buying) is on /support. `shop` is what
+// GET /api/support says.
 const votesText = count => `${count} vote${count === 1 ? '' : 's'}`;
+function loadShop() {
+  return fetch('/api/support', { cache: 'no-store' }).then(response => (response.ok ? response.json() : null)).then(next => {
+    if (!next) return;
+    shop = next;
+    drawBalance();
+    if (view) render();
+  }).catch(() => {});
+}
+// The balance in the masthead. When it has grown since this browser last saw it, the gain pops up beside it.
+function drawBalance() {
+  const badge = $('votes-badge'), balance = shop?.mine?.balance;
+  badge.hidden = !(me.user && shop?.votes && balance != null);
+  if (badge.hidden) return;
+  badge.textContent = `+${balance}`;
+  badge.title = `${votesText(balance)} you can add to any option. How it works`;
+  badge.setAttribute('aria-label', `${votesText(balance)} to add. How extra votes work`);
+  const key = `votes:${me.user.id}`;
+  let before = null;
+  try { before = localStorage.getItem(key); localStorage.setItem(key, String(balance)); } catch {}
+  if (before != null && balance > Number(before)) bling(balance - Number(before));
+}
+function bling(gained) {
+  const badge = $('votes-badge');
+  const pop = el('span', 'bling', `+${gained}`);
+  pop.setAttribute('role', 'status');
+  pop.setAttribute('aria-label', `You got ${votesText(gained)} more`);
+  badge.append(pop);
+  badge.classList.remove('gained'); void badge.offsetWidth; badge.classList.add('gained');
+  setTimeout(() => { pop.remove(); badge.classList.remove('gained'); }, 2600);
+}
 const superNote = option => (option.superVotes ? ` (${option.superVotes} added)` : '');
 function superTag(label, option) {
   if (!option.superVotes) return;
   const tag = el('em', 'tag super', `+${option.superVotes} added`);
-  tag.title = `${votesText(option.superVotes)} here were added by readers from their vote balance${option.supers ? `, in ${option.supers} go${option.supers === 1 ? '' : 'es'}` : ''}. Nobody sees by whom.`;
+  tag.title = `${votesText(option.superVotes)} here were added by readers from their extra votes${option.supers ? `, in ${option.supers} go${option.supers === 1 ? '' : 'es'}` : ''}. Nobody sees by whom.`;
   label.append(tag);
 }
-function superLine(chapter, question, options, title = '') {
-  if (!shop?.votes) return [];
-  const added = options.reduce((sum, option) => sum + (option.superVotes || 0), 0);
-  const balance = shop.mine?.balance ?? 0;
-  const line = el('p', 'super-line', `${added ? `${votesText(added)} here were added by readers from their balance; each option shows its share. ` : ''}${me.user ? `You have ${votesText(balance)} to add. ` : 'Readers with an account earn votes and can add them to an option. '}`);
-  const go = el('button', 'link', me.user ? (balance ? 'Add votes to an option' : shop.buying ? 'Get votes' : 'How to earn them') : 'Sign in');
-  go.type = 'button';
-  go.onclick = () => (!me.user ? openSignin('With an account you earn votes when your option wins, and you can add them to any option. Nobody sees who added what.')
-    : balance || shop.buying ? openVotes(chapter, question, options, title) : location.assign('/support'));
-  const how = el('a', '', 'How votes work');
-  how.href = '/support';
-  line.append(go, ' · ', how);
-  return [line];
-}
-function openVotes(chapter, question, options, title) {
-  document.getElementById('votes')?.remove();
-  const balance = shop.mine?.balance ?? 0;
-  const dialog = el('dialog', 'sheet');
-  dialog.id = 'votes';
-  dialog.setAttribute('aria-labelledby', 'votes-title');
-  const close = el('form', 'sheet-close'); close.method = 'dialog';
-  const x = el('button', '', '×'); x.setAttribute('aria-label', 'Close'); close.append(x);
-  const heading = el('h2', '', 'Your votes'); heading.id = 'votes-title';
-  dialog.append(close, heading, el('p', 'sheet-lead', `You have ${votesText(balance)}. Add as many as you like to an option, on top of your own free vote. They show on the option, without your name.`));
-
-  if (balance) {
-    const form = el('form', 'sheet-form votes-form');
-    const picks = el('fieldset', 'votes-options');
-    picks.append(el('legend', '', title || 'Which option?'));
-    options.forEach((option, index) => {
-      if (option.gone) return;
-      const input = el('input'); Object.assign(input, { type: 'radio', name: 'option', value: String(index), required: true });
-      const row = el('label'); row.append(input, ` ${option.label}`);
-      picks.append(row);
-    });
-    const count = el('input'); Object.assign(count, { type: 'number', name: 'votes', min: '1', max: String(balance), step: '1', value: String(Math.min(balance, 10)), required: true, inputMode: 'numeric' });
-    const many = el('label', '', 'How many votes '); many.append(count);
-    const error = el('p', 'sheet-error'), go = el('button', 'sheet-go', 'Add them');
-    error.setAttribute('role', 'alert'); go.type = 'submit';
-    form.append(picks, many, error, go);
-    form.onsubmit = async event => {
-      event.preventDefault();
-      error.textContent = ''; go.disabled = true;
+// The counter beside an option: minus, how many, plus, and "Add" once it is above zero. Shown
+// only to a signed-in reader who has extra votes. Shift with plus or minus moves ten at a time.
+const extraPick = new Map();
+function extraControl(chapter, question, index, option) {
+  const balance = shop?.mine?.balance ?? 0;
+  if (!me.user || !shop?.votes || !balance || option.gone) return null;
+  const key = `${chapter}:${question ?? ''}:${index}`;
+  const picked = Math.min(extraPick.get(key) || 0, balance);
+  const row = el('div', 'extra');
+  const step = (words, by, off) => {
+    const button = el('button', '', by > 0 ? '+' : '−');
+    button.type = 'button'; button.disabled = off || busy;
+    button.setAttribute('aria-label', `${words} for “${option.label}”`);
+    button.onclick = event => { extraPick.set(key, Math.max(0, Math.min(balance, picked + by * (event.shiftKey ? 10 : 1)))); render(); };
+    return button;
+  };
+  const count = el('output', '', String(picked));
+  count.setAttribute('aria-label', `${votesText(picked)} to add`);
+  row.append(el('span', 'extra-label', 'Extra votes'), step('One extra vote fewer', -1, picked <= 0), count, step('One extra vote more', 1, picked >= balance));
+  if (picked > 0) {
+    const add = el('button', 'extra-add', 'Add');
+    add.type = 'button'; add.disabled = busy;
+    add.onclick = async () => {
+      if (busy) return;
+      busy = true;
       try {
-        const option = Number(new FormData(form).get('option'));
-        const response = await fetch('/api/votes/spend', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ chapter, option, label: options[option].label, votes: Number(count.value), ...(question == null ? {} : { question }) }) });
+        const response = await fetch('/api/votes/spend', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ chapter, option: index, label: option.label, votes: picked, ...(question == null ? {} : { question }) }) });
         const answer = await response.json().catch(() => ({}));
-        if (!response.ok) throw new Error(answer.error || 'That did not work. Try again in a moment.');
-        shop.mine = { balance: answer.balance };
-        apply(answer.story);
-        dialog.close();
-        votesNote(`${votesText(answer.added)} added to “${options[option].label}”. You have ${votesText(answer.balance)} left.`);
-        render();
-      } catch (problem) { error.textContent = problem.message; go.disabled = false; loadShop(); }
+        extraPick.delete(key);
+        if (response.ok) { shop.mine = { balance: answer.balance }; drawBalance(); apply(answer.story); } else { await loadShop(); await load(); }
+      } catch { /* the next refresh shows the truth */ }
+      busy = false;
+      render();
     };
-    dialog.append(form);
+    row.append(add);
   }
-
-  dialog.append(el('p', 'votes-small', `You earn ${shop.earn.won} votes each time an option you voted for wins, and ${shop.earn.idea} when an option you wrote is approved.`));
-  if (shop.buying) {
-    const buy = el('form', 'sheet-form votes-buy');
-    const amounts = el('fieldset', 'votes-amounts');
-    amounts.append(el('legend', '', `Or get more: ${shop.votesPerUnit} votes for ${cash(1)}. It pays for the chapters.`));
-    const custom = el('input'); Object.assign(custom, { type: 'number', name: 'custom', min: '1', max: String(shop.max), step: '1', placeholder: 'Other', inputMode: 'numeric' });
-    custom.setAttribute('aria-label', `Another whole amount, up to ${shop.max}`);
-    [1, 5, 20].forEach((amount, index) => {
-      const input = el('input'); Object.assign(input, { type: 'radio', name: 'amount', value: String(amount), checked: index === 0 });
-      input.onchange = () => { custom.value = ''; };
-      const row = el('label'); row.append(input, ` ${cash(amount)} · ${amount * shop.votesPerUnit}`);
-      amounts.append(row);
-    });
-    custom.oninput = () => { if (custom.value) buy.querySelectorAll('[name=amount]').forEach(input => { input.checked = false; }); };
-    amounts.append(custom);
-    const error = el('p', 'sheet-error'), go = el('button', 'sheet-go quiet', 'Continue to Stripe');
-    error.setAttribute('role', 'alert'); go.type = 'submit';
-    buy.append(amounts, error, go, el('p', 'votes-small', 'You pay on Stripe\'s page; the votes land in your balance at once and keep until you use them. The price includes VAT.'));
-    buy.onsubmit = async event => {
-      event.preventDefault();
-      error.textContent = ''; go.disabled = true;
-      try {
-        const amount = Number(custom.value || new FormData(buy).get('amount'));
-        const response = await fetch('/api/votes/buy', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ amount, back: location.pathname }) });
-        const answer = await response.json().catch(() => ({}));
-        if (!response.ok) throw new Error(answer.error || 'That did not work. Try again in a moment.');
-        location.assign(answer.url);
-      } catch (problem) { error.textContent = problem.message; go.disabled = false; }
-    };
-    dialog.append(buy);
-  }
-  dialog.addEventListener('close', () => dialog.remove());
-  document.body.append(dialog);
-  dialog.showModal();
-}
-function votesNote(words) {
-  document.querySelector('.votes-note')?.remove();
-  const note = el('p', 'votes-note', words);
-  note.setAttribute('role', 'status');
-  $('ballot').before(note);
-}
-// Back from Stripe: the address carries the payment, and the server asks Stripe what became of it.
-{
-  const paid = new URLSearchParams(location.search).get('paid');
-  if (paid) {
-    history.replaceState(null, '', location.pathname);
-    fetch('/api/support/confirm', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ session: paid }) })
-      .then(response => response.json()).then(answer => {
-        if (answer.payment) shop = answer;
-        votesNote(!answer.payment ? 'We could not check that payment just now. If you paid, your votes will show shortly.'
-          : answer.payment.status === 'paid' ? `Thank you. ${votesText(answer.payment.votes)} are in your balance, to add to any option whenever you like.`
-          : 'Stripe has not confirmed the payment yet. If you paid, your votes will show within a few minutes.');
-        render();
-      }).catch(() => {});
-  }
+  return row;
 }
 
 async function castVote(chapter, option, label, genesis, pitch, question) {
@@ -1066,6 +1023,8 @@ function questionCards(questions, closed, live = false, cast = null) {
       }
       button.onclick = () => (cast ? cast(question, index, option) : castVote(null, index, option.label, question.id));
       list.append(button);
+      const extra = cast && !closed ? cast(question, null, { index, option }) : null;
+      if (extra) list.append(extra);
     });
     card.append(list);
     if (live && !closed) card.append(suggestBox(question));
