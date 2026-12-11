@@ -104,6 +104,8 @@ export function hops(level, from, to) {
   }
   return Infinity;
 }
+// "Beyond the alley opening" names the way out of the camera's area, which it may well look through (chapter 6, panel 2).
+const WAY_OUT = '(?!\\s+(opening|mouth|entrance|exit|gap|door|doorway|gate|end)\\b)';
 const GENERIC = new Set(['north', 'south', 'east', 'west', 'side', 'front', 'back', 'rear', 'area', 'outside', 'ground', 'place', 'part', 'corner', 'main', 'snowy', 'street', 'road']);
 const FACE_WORDS = /\b(smil|grin|wav|wink|winc|frown|scowl|laugh|cry|cries|tears|shout|yell|says|speaks|talks|whisper|glare|stares? at|eyes? wide|wide-eyed|expression)/i;
 
@@ -256,7 +258,7 @@ export function checkStaging(level, stages, { start = [], heroes = [], pictures 
       if (!tight && own?.kind === 'outside') {
         const words = own.name.toLowerCase().replace(article, '').split(/[^a-z]+/).filter(word => word.length > 3 && !GENERIC.has(word));
         for (const line of [picture, ...(musts[index] || []).map(item => String(item).toLowerCase())]) {
-          const said = words.find(word => new RegExp(`(behind|beyond|in the background|at the back)[^.;]*\\b${word}\\b|\\b${word}\\b[^.;]{0,30}\\b(is|are|lies|stands|shows|stays|looms|opens)\\s+(right\\s+)?(behind|in the background)`).test(line));
+          const said = words.find(word => new RegExp(`(behind|beyond|in the background|at the back)[^.;]*\\b${word}\\b${WAY_OUT}|\\b${word}\\b[^.;]{0,30}\\b(is|are|lies|stands|shows|stays|looms|opens)\\s+(right\\s+)?(behind|in the background)`).test(line));
           if (said) { problems.push(`panel ${index + 1}: it puts the ${said} behind the people, but the camera itself stands in ${own.name}, so that is behind the camera, not in the picture; say what the camera really sees behind them, or move the camera`); break; }
         }
       }

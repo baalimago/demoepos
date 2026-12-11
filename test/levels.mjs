@@ -291,3 +291,11 @@ try {
   rmSync(dataDir, { recursive: true, force: true });
 }
 process.exit(0);
+
+// The camera's own outdoor area cannot be "behind" the people it looks at, but the way out of it can lie beyond them (chapter 6, panel 2).
+{
+  const yardShot = picture => checkStaging(level, [stage({ camera: { area: 'yard', spot: 'w', facing: 'e' }, who: [{ name: 'Marisol', area: 'yard', spot: 'e', facing: 'w' }] })], { heroes, pictures: [picture] }).problems.join(' ');
+  assert.match(yardShot('Marisol waves; beyond her lies the snowy yard.'), /puts the yard behind the people/);
+  assert.match(yardShot('Marisol waves. The yard gate is behind her.'), /puts the yard behind the people/);
+  assert.doesNotMatch(yardShot('Marisol waves; beyond her is the yard gate.'), /behind the people/);
+}
