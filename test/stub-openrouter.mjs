@@ -160,6 +160,11 @@ export function startStub({ fail = () => false, anatomy = () => false, creature 
         const verdict = { pick: 2, why: 'Sitting still is what frightened people in a small boat do.', fixes: ['Odo keeps his burned hand out of the water.'] };
         return reply(200, { id: 'gen-judge', model: body.model, choices: [{ message: { content: JSON.stringify(verdict) } }], usage: { prompt_tokens: 800, completion_tokens: 40, total_tokens: 840, cost: 0.001 } });
       }
+      if (/You are the shot checker/.test(body.messages[0].content)) {
+        // Finds one line the camera cannot show (panel 2 asks for Odo behind Mara) and rewrites it.
+        const verdict = { panels: [{ n: 1, problems: [] }, { n: 2, problems: ['Odo is said to be behind Mara, but both sit on one spot facing the camera.'], picture: '', must: ['Mara holds the lantern at arm\'s length, startled.', 'Odo sits beside her, staring at it.'] }] };
+        return reply(200, { id: 'gen-shot', model: body.model, choices: [{ message: { content: JSON.stringify(verdict) } }], usage: { prompt_tokens: 700, completion_tokens: 90, total_tokens: 790, cost: 0.002 } });
+      }
       if (/sceptical, practical reader/.test(body.messages[0].content)) {
         const checks = calls.filter(c => /sceptical, practical reader/.test(c.body.messages?.[0]?.content || '')).length;
         const verdict = checks === 1 ? { verdict: 'redo', problems: ['Odo could simply put the lantern down, which costs nothing.'], better: 'Whether to trust the cutter.' } : { verdict: 'ok', problems: [] };

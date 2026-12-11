@@ -116,7 +116,7 @@ try {
 
   // What the code decided without a model is on the record too.
   const notes = all.filter(item => item.t === 'note').map(note => note.title);
-  assert.deepEqual(notes, ['A first chapter', 'Set by code before writing', 'Staging checked against the floor plan', 'Published, the poll is open']);
+  assert.deepEqual(notes, ['A first chapter', 'Set by code before writing', 'Staging checked against the floor plan', 'Shot check: lines the camera could not show were rewritten', 'Published, the poll is open']);
   assert.ok(all.find(item => item.title === 'Set by code before writing').data.tempo);
   assert.deepEqual(run.events.filter(event => event.t === 'phase').map(event => event.id), ['cast', 'write', 'paint', 'publish']);
 

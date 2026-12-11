@@ -10,7 +10,7 @@ import { GRID, pointOf, viewSide } from './level.mjs';
 const CELL = 96, LEFT = 64, TOP = 56, RIGHT = 24, BOTTOM = 72;
 export const PLAN_SIZE = { w: LEFT + GRID.w * CELL + RIGHT, h: TOP + GRID.h * CELL + BOTTOM };
 const DIRS = { n: [0, -1], ne: [1, -1], e: [1, 0], se: [1, 1], s: [0, 1], sw: [-1, 1], w: [-1, 0], nw: [-1, -1] };
-const INK = [23, 32, 43], PAPER = [251, 248, 239], FAINT = [221, 214, 195], WHITE = [255, 255, 255], GROUND = [228, 234, 214], WINDOW = [18, 115, 168], CHANGE = [180, 35, 24], THING = [214, 208, 190], SHADE = [232, 230, 222];
+const EDGE = [196, 188, 172], INK = [23, 32, 43], PAPER = [251, 248, 239], FAINT = [221, 214, 195], WHITE = [255, 255, 255], GROUND = [228, 234, 214], WINDOW = [18, 115, 168], CHANGE = [180, 35, 24], THING = [214, 208, 190], SHADE = [232, 230, 222];
 export const PEOPLE = [[194, 65, 12], [14, 116, 144], [124, 58, 237], [21, 128, 61], [190, 24, 93], [29, 78, 216], [161, 98, 7], [71, 85, 105], [15, 118, 110], [157, 23, 77]];
 export const PEOPLE_WORDS = ['orange', 'teal', 'violet', 'green', 'pink', 'blue', 'ochre', 'grey', 'sea-green', 'crimson'];
 
@@ -114,6 +114,21 @@ export function planPicture(level, stage = null, { camera = true } = {}) {
     for (const [x1, y1, x2, y2] of [[0, 0, 1, 0], [0, 1, 1, 1], [0, 0, 0, 1], [1, 0, 1, 1]]) c.line(X(area.x + x1 * area.w), Y(area.y + y1 * area.h), X(area.x + x2 * area.w), Y(area.y + y2 * area.h), [123, 135, 148], 2, [10, 8]);
     labels.push({ tag, area, ink: [91, 102, 115] });
   }
+  // The edges of outdoor ground: a hatched band, outside the ground, where something solid bounds it.
+  const owner = (x, y) => level.areas.find(area => x >= area.x && x < area.x + area.w && y >= area.y && y < area.y + area.h);
+  for (const { area } of tags.areas.filter(item => item.area.kind === 'outside' && item.area.edges)) {
+    for (const [side, what] of Object.entries(area.edges)) {
+      if (/^\s*(open|nothing|none|open ground)\b/i.test(what)) continue;
+      const cells = side === 'n' || side === 's' ? Array.from({ length: area.w }, (_, i) => [area.x + i, side === 'n' ? area.y - 1 : area.y + area.h]) : Array.from({ length: area.h }, (_, i) => [side === 'w' ? area.x - 1 : area.x + area.w, area.y + i]);
+      for (const [cx, cy] of cells) {
+        if (owner(cx, cy)) continue;
+        const band = 0.28 * CELL, x0 = side === 'e' ? X(cx) : side === 'w' ? X(cx + 1) - band : X(cx), y0 = side === 's' ? Y(cy) : side === 'n' ? Y(cy + 1) - band : Y(cy);
+        const w = side === 'n' || side === 's' ? CELL : band, h = side === 'n' || side === 's' ? band : CELL;
+        c.rect(x0, y0, w, h, EDGE);
+        for (let j = 0; j < h; j += 1) for (let i = 0; i < w; i += 1) if ((Math.round(x0 + i) + Math.round(y0 + j)) % 12 < 2) c.dot(x0 + i, y0 + j, INK);
+      }
+    }
+  }
   for (const { tag, area } of tags.areas.filter(item => item.area.kind !== 'outside')) {
     c.rect(X(area.x), Y(area.y), area.w * CELL, area.h * CELL, WHITE);
     c.frame(X(area.x), Y(area.y), area.w * CELL, area.h * CELL, INK, 8);
@@ -150,10 +165,13 @@ export function planPicture(level, stage = null, { camera = true } = {}) {
   if (camera && stage?.camera && DIRS[stage.camera.facing]) {
     const eye = spot(stage.camera.area, stage.camera.spot, 18);
     if (eye) {
-      const [fx, fy] = DIRS[stage.camera.facing], angle = Math.atan2(fy, fx), reach = 3.4 * CELL, spread = 62 * Math.PI / 180;
+      const [fx, fy] = DIRS[stage.camera.facing], angle = Math.atan2(fy, fx), reach = (level.areas.find(area => area.id === stage.camera.area)?.kind === 'outside' ? 7 : 3.4) * CELL, spread = 62 * Math.PI / 180;
       // The view is drawn inside the camera's own area only: a wall stops it.
+      // Outdoors it runs on across open ground, into every outdoor area it reaches.
       const room = level.areas.find(area => area.id === stage.camera.area);
-      const inside = (x, y) => x >= X(room.x) && x <= X(room.x + room.w) && y >= Y(room.y) && y <= Y(room.y + room.h);
+      const within = area => (x, y) => x >= X(area.x) && x <= X(area.x + area.w) && y >= Y(area.y) && y <= Y(area.y + area.h);
+      const open = room.kind === 'outside' ? level.areas.filter(area => area.kind === 'outside') : [room];
+      const inside = (x, y) => open.some(area => within(area)(x, y));
       const ray = t => { let d = 0; while (d < reach && inside(eye[0] + Math.cos(t) * (d + 2), eye[1] + Math.sin(t) * (d + 2))) d += 2; return d; };
       for (const offset of [-spread, spread]) { const d = ray(angle + offset); c.line(eye[0], eye[1], eye[0] + Math.cos(angle + offset) * d, eye[1] + Math.sin(angle + offset) * d, INK, 2, [14, 8]); }
       for (let s = 0; s <= 60; s += 1) if (s % 3 === 0) { const t = angle - spread + 2 * spread * s / 60; if (ray(t) >= reach) c.rect(eye[0] + Math.cos(t) * reach - 1, eye[1] + Math.sin(t) * reach - 1, 3, 3, INK); }
@@ -198,6 +216,7 @@ export function planKey(level, stage, at) {
   return [
     `FLOOR PLAN: attached image number ${at} is a floor plan seen from above (north up, ruler in metres). Read it, never copy it. The black wedge is the camera: paint the scene as seen from there at eye level, looking along the wedge, inside its dashed lines. Doors, windows, walls and people appear in the picture where the plan puts them.`,
     `Areas: ${tags.areas.map(({ tag, area }) => `${tag} = ${area.name}`).join('; ')}.`,
+    tags.areas.some(({ area }) => area.edges) ? `Hatched bands are what bounds outdoor ground; draw exactly that there and nothing else: ${tags.areas.filter(({ area }) => area.edges).map(({ tag, area }) => `${tag}: ${Object.entries(area.edges).map(([side, what]) => `${{ n: 'north', e: 'east', s: 'south', w: 'west' }[side]} ${what}`).join(', ')}`).join('; ')}. Where the plan shows no band and no area, keep it plain: snow, sky or distance.` : '',
     stage?.who?.length ? `Numbered discs: ${stage.who.map((one, index) => `${index + 1} = ${one.name}`).join('; ')}. The arrowhead on a disc is the way it faces.` : '',
     'Nothing of the plan itself goes into the picture: no top-down view, grid, tags, numbers or discs.',
   ].filter(Boolean);

@@ -180,6 +180,11 @@ try {
   assert.deepEqual(chapter.script.panels[1].stage.who.map(one => one.name), ['Mara', 'Odo', 'the shape below']); // carried from panel 1
   assert.deepEqual(chapter.script.panels[2].stage.who.map(one => one.name), ['Mara', 'Odo', 'the shape below']);
   // The sceptical reader reads the plan and each panel's staging too.
+  // The shot checker gets each panel's camera facts from the plan, and its rewrite is what gets painted.
+  const shot = system(/You are the shot checker/);
+  assert.equal(shot.length, 1);
+  assert.match(shot[0].body.messages[1].content, /PANEL 1\nCAMERA FACTS:\n- Shot size: wide\. The camera stands in the south-west part of the open water \(outdoors\) and looks north-east[^]*In view: Mara/);
+  assert.deepEqual(currentOf(state).script.panels[1].must, ['Mara holds the lantern at arm\'s length, startled.', 'Odo sits beside her, staring at it.']);
   const check = system(/sceptical, practical reader/)[0].body.messages;
   assert.match(check[0].content, /Also check the space, using the floor plan/);
   assert.match(check[1].content, /THE PLACE, AS A FLOOR PLAN[^]*Staging: Camera in the south-west part of the open water, looking north-east\. Mara: the middle of the open water, facing east, heading for "tower-door"/);

@@ -15,7 +15,7 @@ import { startJob, getJob } from './jobs.mjs';
 import { chatJson, paint, setMeter, compose, setTracer, markCall } from './openrouter.mjs';
 import * as trace from './trace.mjs';
 import { makeCopy, makeVariants } from './images.mjs';
-import { cleanLevel, cleanStage, cleanChanges, checkStaging, levelBrief, stageBrief, stageLine, designerPrompt, STAGING_RULES, slug, cleanSpot, viewSide, leavingOf } from './level.mjs';
+import { cleanLevel, cleanStage, cleanChanges, checkStaging, levelBrief, stageBrief, stageLine, designerPrompt, STAGING_RULES, slug, cleanSpot, viewSide, leavingOf, layoutChecks, cameraFacts } from './level.mjs';
 import { planPicture, planIndex, planKey, tagsOf } from './plan-image.mjs';
 import { previzPicture, previzKey } from './previz.mjs';
 import { ROLES, QUALITIES, modelOf, setChooser, catalogue, checkChoices, painterAbilities } from './models.mjs';
@@ -175,7 +175,7 @@ export function costSummary(recent = 0) {
     const cost = entry.costUsd || 0;
     sum.totalUsd += cost;
     if (String(entry.at).startsWith(month)) sum.monthUsd += cost;
-    const kind = { write: 'text', check: 'text', plan: 'text', judge: 'text', level: 'text', genesis: 'text', cast: 'text', music: 'music', sheet: 'art', model: 'art', paint: 'art', repaint: 'art', look: 'vision' }[entry.step] || 'other';
+    const kind = { write: 'text', check: 'text', shot: 'text', plan: 'text', judge: 'text', level: 'text', genesis: 'text', cast: 'text', music: 'music', sheet: 'art', model: 'art', paint: 'art', repaint: 'art', look: 'vision' }[entry.step] || 'other';
     sum.byStep[kind] = round((sum.byStep[kind] || 0) + cost);
     sum.byModel[entry.model || 'unknown'] = round((sum.byModel[entry.model || 'unknown'] || 0) + cost);
     // The per-chapter table covers the story that is running now, not archived ones.
@@ -1245,6 +1245,13 @@ async function paintOne(story, chapter, index, first, fail, complaint = [], step
 
 const lookAll = (story, chapter, log) => Promise.all(chapter.script.panels.map((_, index) => look(story, chapter, index, log)));
 
+// What the picture check verifies: the writer's must-show list, plus the layout worked out from
+// the plan (who is nearer, who is on which side), so a picture with the camera moved is repainted.
+function checksOf(chapter, index) {
+  const panel = chapter.script.panels[index];
+  return [...(panel.must || []), ...(chapter.level && panel.stage ? layoutChecks(chapter.level, panel.stage, { size: cleanShot(panel.shot, index).size, picture: panel.picture }) : [])].slice(0, 7);
+}
+
 // One vision call per picture, for two things: where the faces and subjects are (so the page
 // can put bubbles and captions beside them and aim each tail at its speaker), and whether the
 // painter got the bodies right (so a three-armed hero is painted again).
@@ -1277,7 +1284,7 @@ async function look(story, chapter, index, log, art = null) {
         '"energy": how the moment in this picture feels, judged from faces, bodies and what is happening, so the page can move the picture to match: calm (rest, talk, routine work), tense (worry, waiting, threat nearby, pain) or frantic (people in immediate danger, fleeing, fighting, things breaking right now).',
         '"effect": the page can lay ONE subtle moving effect over this picture. There are two sorts. Atmosphere (rain, snow, sand, fog, dust, ash, frost, wet, dark, embers, fireflies, glare, flicker) is gentle and welcome: pick it whenever the picture shows that kind of air, even faintly or in the background, such as falling or blown snow and frost in a freezing place, drifting mist or cold breath, motes in a lamp beam, a lamp that lights the scene. Impact (sparks, shake, flash) is reserved for the rare picture that shows that very thing happening. Answer "none" only when the air in the picture is clear and still. The kinds: rain or snow that is falling in the picture; sand for a sand storm or dust storm, sand driven sideways by the wind (it heaps up against things); fog for mist, steam, smoke or visible cold breath; dust for motes or drifting grit in a beam of light; ash for flakes of ash falling after a fire; frost for a freezing place with no snow in the air (ice creeps in from the edges of the picture); wet for heat, thaw, steam or sweat (beads of water gather and run down the picture); dark for a figure or thing that lurks half hidden in darkness (shadow gathers over it and shifts; "at" is that figure), or for a pitch-dark place with nothing lit; fireflies for fireflies or small drifting lights in the dark; sparks for welding, grinding or a short circuit; embers for a fire; glare for the sun or one strong lamp shining toward the viewer; flicker for a failing or swinging lamp, a screen or firelight that lights the scene unevenly; shake for one hard impact, blast or collapse in progress; flash for lightning or an explosion. "at" is the point the effect comes from (the weld, the sun, the lamp, the fire, the impact, the thing the dark hides) and is left out for weather that fills the picture. "ground": up to 3 boxes, as fractions of the picture like the subject boxes, over the floor or ground that can be seen in the picture and the flat tops of big things (a deck, a street, a table, a roof), where falling snow, ash or rain would come to rest; each box starts where that surface begins and runs down to where it ends; an empty list when no such surface shows. "ledges": up to 8 straight lines along the upper edges of solid, still things in the picture on which falling snow would pile up: the top of a crate, a sill, a railing, a pipe, a beam, a step, a rock, the top of a wall, a table. Each "line" runs from its left end [x0, y0] to its right end [x1, y1] as fractions of the picture, exactly along that upper edge as drawn, and may slope a little; a long or bent edge is given as two lines. "depth" says how far that thing is from the viewer. Never a line on a person, an animal, clothing, anything held or moving, a light, the lettering or the frame of the picture, and none on the floor itself (that is "ground"). An empty list when nothing in the picture would hold snow. "wind" is the way rain, snow, fog or dust is blown across the picture, "still" when it falls straight.',
       ].join('\n'),
-      user: `The characters who may appear: ${story.cast.map(c => `${c.name} (${c.look})`).join('; ')}. Use their names where you recognise them.${(() => { const others = [...new Map([...Object.entries(story.extras || {}).map(([name, look]) => ({ name, look })), ...(chapter.script.extras || [])].map(extra => [extra.name, extra])).values()].filter(extra => chapter.script.panels[index].picture.toLowerCase().includes(modelKey(extra.name).split(/\s+/).at(-1))); return others.length ? `\nOthers who appear: ${others.map(extra => `${extra.name} (${extra.look})`).join('; ')}.` : ''; })()}\nThe picture was described as: ${chapter.script.panels[index].picture}${chapter.script.panels[index].must?.length ? `\nIt MUST plainly show (check each): ${chapter.script.panels[index].must.map((item, at) => `\n${at + 1}. ${item}`).join('')}` : ''}`,
+      user: `The characters who may appear: ${story.cast.map(c => `${c.name} (${c.look})`).join('; ')}. Use their names where you recognise them.${(() => { const others = [...new Map([...Object.entries(story.extras || {}).map(([name, look]) => ({ name, look })), ...(chapter.script.extras || [])].map(extra => [extra.name, extra])).values()].filter(extra => chapter.script.panels[index].picture.toLowerCase().includes(modelKey(extra.name).split(/\s+/).at(-1))); return others.length ? `\nOthers who appear: ${others.map(extra => `${extra.name} (${extra.look})`).join('; ')}.` : ''; })()}\nThe picture was described as: ${chapter.script.panels[index].picture}${checksOf(chapter, index).length ? `\nIt MUST plainly show (check each): ${checksOf(chapter, index).map((item, at) => `\n${at + 1}. ${item}`).join('')}` : ''}`,
     });
     const subjects = cleanSubjects(reply.value?.subjects);
     const anatomy = [...cleanAnatomy(reply.value), ...cleanChecks(reply.value?.checks)].slice(0, 8);
@@ -1716,7 +1723,7 @@ export function validateScript(raw, { last = false, strict = false, known = '', 
   if (level) {
     const staging = [];
     const stages = script.panels.map((panel, index) => cleanStage(panel.stage, level, staging, `panel ${index + 1}: `));
-    const checked = checkStaging(level, stages, { start, heroes: cast, pictures: script.panels.map(panel => panel.picture), sizes: script.panels.map(panel => panel.shot.size) });
+    const checked = checkStaging(level, stages, { start, heroes: cast, pictures: script.panels.map(panel => panel.picture), sizes: script.panels.map(panel => panel.shot.size), musts: script.panels.map(panel => panel.must) });
     script.panels.forEach((panel, index) => { panel.stage = checked.stages[index]?.camera ? checked.stages[index] : null; });
     script.changes = cleanChanges(raw?.changes, level);
     if (strict) problems.push(...[...staging, ...checked.problems].slice(0, 6));
@@ -1960,6 +1967,53 @@ async function designLevel(story, chapter, course, scene) {
   return { level: null, start: [], made: false, cost };
 }
 
+// The shot checker (Lorentz, 2026-12-11: "an adversarial agent which questions the director's idea
+// if it's not possible to do"). Before anything is painted, it holds each panel's picture text and
+// must-show list against what that panel's camera really sees on the plan (worked out in code),
+// and rewrites only the lines the camera cannot deliver. The plan and the camera win; the story
+// beat stays. Chapter 5, panel 1 asked for "the alley opening behind them" from a camera standing
+// in the alley, and the painter moved the camera to obey. Fixes the script in place; returns the cost.
+async function checkShots(script, level) {
+  const panels = script.panels.map((panel, index) => ({ n: index + 1, size: panel.shot.size, picture: panel.picture, must: panel.must || [], facts: cameraFacts(level, panel.stage, panel.shot.size) }));
+  let reply;
+  try {
+    reply = await chatJson({
+      step: 'shot', temperature: 0, maxTokens: 5000, reasoning: 'low',
+      system: [
+        'You are the shot checker of a comic. A painter will paint each panel from its "picture" text and its "must" list, with the camera exactly where the floor plan puts it. Your job is adversarial: find every statement the camera cannot deliver, and fix it before anything is painted.',
+        'For each panel you get CAMERA FACTS, worked out from the floor plan in code. They are true and cannot change. A statement contradicts them when it:',
+        '- shows someone or something listed as NOT in view, or behind the camera;',
+        '- puts the camera\'s own place "behind" or "in the background of" the people (the camera stands in it, so it is behind the camera);',
+        '- swaps left and right, or near and far, against the facts, or puts people much closer together or further apart than the metres say;',
+        '- needs a face (a smile, a wave, a wince, a word) from someone who has their back to the camera;',
+        '- says the camera is somewhere else or looks another way;',
+        '- names a door, window, building or landmark the facts do not have in view.',
+        'For a panel with contradictions, rewrite its "picture" and/or "must" so they agree with the facts while keeping the same moment, the same people and the same actions; say how it really looks from this camera instead (for example, "they step out of the alley mouth into the street ahead of the camera"). Keep the picture under 500 characters and each must item under 160, with 2 to 5 items. Leave a panel without contradictions alone.',
+        'Reply with one JSON object only: { "panels": [ { "n": 1, "problems": [ "short description" ], "picture": "rewritten text, or empty when unchanged", "must": [ "rewritten list" ] or null when unchanged } ] }',
+      ].join('\n'),
+      user: panels.map(panel => `PANEL ${panel.n}\nCAMERA FACTS:\n${panel.facts.map(line => `- ${line}`).join('\n')}\npicture: ${panel.picture}\nmust:\n${panel.must.map(item => `- ${item}`).join('\n') || '- (none)'}`).join('\n\n'),
+    });
+  } catch (error) {
+    traceNote('Shot check skipped', `The shot checker did not answer (${String(error.message || error).slice(0, 200)}), so the panels are painted as written.`, null, 'write');
+    return 0;
+  }
+  const fixes = [];
+  for (const item of Array.isArray(reply.value?.panels) ? reply.value.panels : []) {
+    const panel = script.panels[Number(item?.n) - 1];
+    if (!panel) continue;
+    const problems = (Array.isArray(item.problems) ? item.problems : []).map(line => text(line, 200)).filter(Boolean).slice(0, 6);
+    if (!problems.length) continue;
+    const picture = text(item.picture, 500), must = Array.isArray(item.must) ? item.must.map(line => text(line, 160)).filter(Boolean).slice(0, 5) : null;
+    const before = { picture: panel.picture, must: panel.must };
+    if (picture.length >= 15) panel.picture = picture;
+    if (must?.length >= 2) panel.must = must;
+    fixes.push({ panel: Number(item.n), problems, ...(panel.picture !== before.picture ? { picture: { before: before.picture, after: panel.picture } } : {}), ...(panel.must !== before.must ? { must: { before: before.must, after: panel.must } } : {}) });
+  }
+  markCall(reply.span, fixes.length ? { verdict: 'fixed', why: `The shot checker found what the camera cannot show in ${fixes.length} panel(s) and rewrote those lines: ${fixes.flatMap(fix => fix.problems.map(problem => `panel ${fix.panel}: ${problem}`)).join(' ').slice(0, 600)}` } : { verdict: 'clean', why: 'Every panel\'s text agrees with what its camera sees on the plan.' });
+  if (fixes.length) traceNote('Shot check: lines the camera could not show were rewritten', 'Each panel\'s picture and must-show list were held against what its camera sees on the floor plan; these lines did not agree and were rewritten to match the plan.', { fixes }, 'write');
+  return reply.cost;
+}
+
 async function writeScript(story, chapter) {
   const prompt = narratorPrompt(story, chapter);
   const { last, note, tempo, asking, layout } = prompt;
@@ -1995,6 +2049,7 @@ async function writeScript(story, chapter) {
       }
       markCall(reply.span, { verdict: 'accepted', why: round < 2 ? 'The script passed every check in code, and the sceptical reader did not send it back.' : 'Third try: the script only had to be well-formed, so the story does not stall.' });
       if (level) traceNote('Staging checked against the floor plan', script.panels.every(panel => panel.stage) ? 'Every panel has a camera and a position for everyone, and nobody moves further than one doorway between panels. The painter gets each panel\'s positions worked out from the plan.' : 'A panel has no usable staging, so it is painted from its description alone.', { plan: level.id, panels: script.panels.map(panel => stageLine(level, panel.stage)), changes: script.changes || [] }, 'write');
+      if (level) cost += await checkShots(script, level);
       return { script, cost, model: reply.model, note, checks, level, levelLink: designed.link || null, sceneStart: scene || null, plan: plan.course ? { courses: plan.courses, pick: plan.pick, why: plan.why, fixes: plan.fixes } : null };
     } catch (error) {
       complaint = error.message;
@@ -2950,7 +3005,7 @@ const viewsOf = n => { const row = loadViews()[n]; return { views: row?.views ||
 // Every paid or failed call of the running story, with what it was for and what became of it.
 const STAGES = [
   ['genesis', 'World-builder', 'text'], ['cast', 'Casting', 'text'], ['sheet', 'Cast sheet', 'art'], ['plan', 'Planner', 'text'], ['judge', 'Judge of realism', 'text'], ['level', 'Level designer', 'text'],
-  ['write', 'Narrator', 'text'], ['check', 'Sceptical reader', 'text'], ['model', 'Figure sheet', 'art'], ['paint', 'Painter', 'art'], ['repaint', 'Painter, again after a mistake', 'art'],
+  ['write', 'Narrator', 'text'], ['check', 'Sceptical reader', 'text'], ['shot', 'Shot checker', 'text'], ['model', 'Figure sheet', 'art'], ['paint', 'Painter', 'art'], ['repaint', 'Painter, again after a mistake', 'art'],
   ['look', 'Picture check', 'vision'], ['music', 'Composer', 'music'],
 ];
 export function costReport() {

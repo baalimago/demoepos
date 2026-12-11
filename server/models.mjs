@@ -18,7 +18,7 @@ export const ROLES = [
 ];
 const ROLE = Object.fromEntries(ROLES.map(role => [role.id, role]));
 // The ledger step of a chat call decides its role; everything else is the narrator's model.
-const STEP_ROLE = { plan: 'plan', level: 'level', judge: 'judge', check: 'check', look: 'vision' };
+const STEP_ROLE = { plan: 'plan', level: 'level', judge: 'judge', check: 'check', shot: 'check', look: 'vision' };
 export const roleOfStep = step => STEP_ROLE[step] || 'text';
 
 const fromEnv = role => ({ text: config.textModel, judge: config.judgeModelOwn, vision: config.visionModelOwn, image: config.imageModel, music: config.musicModel }[role] || '');
