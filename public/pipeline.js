@@ -10,8 +10,8 @@ const GROUPS = [
   ['world', 'World', ['genesis']],
   ['cast', 'Cast', ['cast', 'sheet']],
   ['plan', 'Plan', ['plan', 'judge', 'level']],
-  ['write', 'Write', ['write', 'check']],
-  ['paint', 'Paint and check', ['model', 'paint', 'repaint', 'look']],
+  ['write', 'Write', ['write', 'check', 'keep']],
+  ['paint', 'Paint and check', ['model', 'plate', 'paint', 'repaint', 'look']],
   ['publish', 'Publish', ['publish']],
   ['music', 'Music', ['music']],
 ];

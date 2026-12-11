@@ -18,7 +18,8 @@ import * as trace from './trace.mjs';
 import { makeCopy, makeVariants } from './images.mjs';
 import { cleanLevel, cleanStage, cleanChanges, checkStaging, levelBrief, stageBrief, stageLine, designerPrompt, STAGING_RULES, slug, cleanSpot, viewSide, leavingOf, layoutChecks, cameraFacts } from './level.mjs';
 import { planPicture, planIndex, planKey, tagsOf } from './plan-image.mjs';
-import { CHEAP_MODEL, LEAN_EDITS, pipelineOf, coursePrompt, cleanCourse, editorPrompt, applyEdits, editPrompt } from './lean.mjs';
+import { CHEAP_MODEL, LEAN_EDITS, PIPELINES, pipelineOf, coursePrompt, cleanCourse, editorPrompt, applyEdits, editPrompt } from './lean.mjs';
+import { STUDIO_EDITS, PLATES_KEPT, plateSide, plateKey, plateBase, plateStage, platePrompt, castLock, keeperPrompt, cleanKeeper, studioChecks, chiefPrompt, cleanChief } from './studio.mjs';
 import { BENCH_ID, BENCH_VERSION, BENCH_STORY, BENCH_CHAPTERS, benchLevel, benchRaw, judgePrompt, readJudge, benchScore } from './bench.mjs';
 import { ROLES, QUALITIES, modelOf, setChooser, catalogue, checkChoices, painterAbilities } from './models.mjs';
 import {
@@ -183,7 +184,7 @@ export function costSummary(recent = 0) {
     const cost = entry.costUsd || 0;
     sum.totalUsd += cost;
     if (String(entry.at).startsWith(month)) sum.monthUsd += cost;
-    const kind = { write: 'text', check: 'text', shot: 'text', logic: 'text', plan: 'text', judge: 'text', level: 'text', genesis: 'text', cast: 'text', music: 'music', sheet: 'art', model: 'art', paint: 'art', repaint: 'art', look: 'vision' }[entry.step] || 'other';
+    const kind = { write: 'text', check: 'text', shot: 'text', logic: 'text', plan: 'text', judge: 'text', level: 'text', genesis: 'text', cast: 'text', music: 'music', sheet: 'art', model: 'art', plate: 'art', paint: 'art', repaint: 'art', look: 'vision', keep: 'text' }[entry.step] || 'other';
     sum.byStep[kind] = round((sum.byStep[kind] || 0) + cost);
     sum.byModel[entry.model || 'unknown'] = round((sum.byModel[entry.model || 'unknown'] || 0) + cost);
     // The per-chapter table covers the story that is running now, not archived ones.
@@ -862,7 +863,7 @@ async function runChapter({ owner, log }) {
     try {
       phase('write');
       mark(chapter.n, 'write');
-      const written = pipelineOf(story) === 'lean' ? await writeLean(story, chapter) : await writeScript(story, chapter);
+      const written = pipelineOf(story) !== 'full' ? await writeLean(story, chapter) : await writeScript(story, chapter);
       fence(owner);
       chapter.script = written.script;
       chapter.textModel = written.model;
@@ -892,8 +893,9 @@ async function runChapter({ owner, log }) {
     story = await ensureSheet(owner, log);
     const images = chapter.images || chapter.script.panels.map(() => null);
     const visions = chapter.visions || chapter.script.panels.map(() => null);
-    const lean = pipelineOf(story) === 'lean';
-    const budget = { edits: LEAN_EDITS };
+    const lean = pipelineOf(story) !== 'full';
+    const studio = pipelineOf(story) === 'v3';
+    const budget = { edits: studio ? STUDIO_EDITS : LEAN_EDITS };
     const paintPanel = async index => {
       if (images[index] || chapter.attempts > MAX_ATTEMPTS) return;
       const done = lean ? await paintLean(story, chapter, index, images[0], fail, log, budget) : await paintChecked(story, chapter, index, images[0], fail, log);
@@ -911,6 +913,16 @@ async function runChapter({ owner, log }) {
     await paintPanel(0);
     await Promise.all(images.slice(1).map((_, offset) => paintPanel(offset + 1)));
     fence(owner);
+    // v3: the chief check looks at the whole chapter at once, with the sets, for breaks between pictures.
+    if (studio && !chapter.chiefDone && images.every(Boolean)) {
+      phase('paint', { panels: images.map(() => 'checking') });
+      await chiefCheck(story, chapter, images, visions, budget, log, fail);
+      fence(owner);
+      chapter.chiefDone = true;
+      chapter.images = images;
+      chapter.visions = visions;
+      saveChapter(SID(), chapter);
+    }
     // Fallbacks: a panel without its own picture borrows panel 1's; a chapter with no picture
     // at all runs over the previous chapter's art and says so. A chapter is never skipped.
     chapter.images = images;
@@ -967,6 +979,7 @@ function publish(story, chapter) {
     state: chapter.script.state || story.state || null,
     extras: Object.fromEntries(Object.entries({ ...(story.extras || {}), ...Object.fromEntries((chapter.script.extras || []).map(extra => [extra.name, extra.look])) }).slice(-20)),
     marks: [...(story.marks || []), ...(chapter.script.consequences || []).map(text => ({ n: chapter.n, text }))].slice(-30),
+    ...(chapter.script.ledger ? { ledger: chapter.script.ledger } : {}),
   });
 }
 
@@ -1132,15 +1145,17 @@ async function paintLean(story, chapter, index, first, fail, log, budget) {
   appendCostNote({ at: iso(), story: SID(), chapter: chapter.n, panel: index + 1, art: art.id, thumb: thumbOf(image), ...(flaws ? { flaws: vision.anatomy.slice(0, 6) } : {}) });
   markCall(art.span, { file: thumbOf(image), ...(flaws ? { flaws: vision.anatomy.slice(0, 6) } : {}) });
   let keptSpan = art.span;
+  chapter.plates = { ...(chapter.plates || {}), ...(art.plate ? { [index]: art.plate.file } : {}) };
   if (flaws && budget.edits > 0) {
     budget.edits -= 1;
     panelStage(index, 'repainting');
     const sheet = sheetReference(story);
     const failed = artReference(image, 'the panel to edit');
+    const set = art.plate ? [art.plate] : [];
     let edit = null;
     try {
       const id = artId(chapter.n, index);
-      const made = await paint({ step: 'repaint', prompt: editPrompt(story, chapter.script.panels[index].picture, vision.anatomy, { sheet: sheet.length > 0 }), references: [...failed, ...sheet], aspectRatio: wide ? '16:9' : '4:5', tag: { panel: index + 1, art: id, round: 2, edit: true, why: vision.anatomy.join(' ').slice(0, 300) } });
+      const made = await paint({ step: 'repaint', prompt: editPrompt(story, chapter.script.panels[index].picture, vision.anatomy, { sheet: sheet.length > 0, set: set.length > 0 }), references: [...failed, ...set, ...sheet], aspectRatio: wide ? '16:9' : '4:5', tag: { panel: index + 1, art: id, round: 2, edit: true, why: vision.anatomy.join(' ').slice(0, 300) } });
       edit = { ...made, id };
     } catch (error) { fail('paint', error); }
     if (edit) {
@@ -1166,6 +1181,124 @@ async function paintLean(story, chapter, index, first, fail, log, budget) {
   markCall(keptSpan, { verdict: 'kept', why: flaws ? `Kept with ${flaws} miss(es) left: ${vision.anatomy.join(' ').slice(0, 300)}` : paints > 1 ? 'Kept: the edit fixed what the check found.' : 'Kept: the check found nothing wrong.' });
   panelStage(index, 'done');
   return { image, vision: { ...vision, paints }, paints };
+}
+
+// ---- v3, the studio pieces (server/studio.mjs) -----------------------------------------------
+
+// The set of one area seen from one camera side: painted once, empty, from the floor plan, and kept
+// on the story. A lasting change to the area (a spill, a wall of slush) makes a new plate, made by
+// EDITING the old one so the place keeps its look. Null when it cannot be painted.
+const plateJobs = new Map();
+const plateRef = item => { try { return { bytes: readFileSync(join(storyDir(SID()), 'img', item.file)), mediaType: item.mediaType, file: item.file, what: `the set: ${item.name}` }; } catch { return null; } };
+async function plateFor(story, level, stage) {
+  const side = plateSide(level, stage);
+  if (!side) return null;
+  const area = stage.camera.area, key = plateKey(level, area, side), base = plateBase(level, area, side);
+  const plates = loadStory(SID())?.plates || {};
+  if (plates[key]) return plateRef(plates[key]);
+  const job = `${SID()}|${key}`;
+  if (!plateJobs.has(job)) {
+    plateJobs.set(job, (async () => {
+      try {
+        const areaName = level.areas.find(one => one.id === area)?.name || area;
+        const name = `${areaName} (${level.name}), looking ${{ n: 'north', s: 'south', e: 'east', w: 'west' }[side]}`;
+        const older = Object.entries(plates).filter(([k]) => k.startsWith(`${base}:`)).map(([, item]) => item).sort((a, b) => String(b.at).localeCompare(String(a.at)))[0];
+        const old = older ? plateRef(older) : null;
+        let art;
+        if (old) art = await paint({ step: 'plate', prompt: platePrompt(story, level, area, side, { edit: true }), references: [old], aspectRatio: '16:9', tag: { plate: key, edit: true } });
+        else {
+          let plan = null;
+          try { plan = { bytes: planPicture(level, plateStage(area, side), { camera: true }), mediaType: 'image/jpeg', file: null, what: 'the floor plan of this place' }; } catch {}
+          art = await paint({ step: 'plate', prompt: platePrompt(story, level, area, side, { planAt: plan ? 1 : 0 }), references: plan ? [plan] : [], aspectRatio: '16:9', tag: { plate: key } });
+        }
+        const file = `plate-${slug(level.id).slice(0, 20)}-${slug(area).slice(0, 20)}-${side}-${randomBytes(3).toString('hex')}.${art.ext}`;
+        writeBytes(join(storyDir(SID()), 'img', file), art.bytes);
+        markCall(art.span, { file, verdict: 'kept', why: `The set of ${name}${old ? ', updated with the lasting changes to it' : ''}: every later panel there is painted against this picture.` });
+        const fresh = loadStory(SID());
+        const all = { ...(fresh.plates || {}), [key]: { file, mediaType: art.mediaType, name, level: level.id, area, side, at: iso() } };
+        saveStory({ ...fresh, plates: Object.fromEntries(Object.entries(all).slice(-PLATES_KEPT)) });
+        return { bytes: art.bytes, mediaType: art.mediaType, file, what: `the set: ${name}` };
+      } catch (error) {
+        traceNote('No set picture', `The set of this place could not be painted (${String(error.message || error).slice(0, 200)}), so the panel is painted from the plan alone.`, null, 'paint');
+        return null;
+      } finally { plateJobs.delete(job); }
+    })());
+  }
+  return plateJobs.get(job);
+}
+
+// After the editor: the lead sheet (who the caption names is in the picture) in code, then the
+// script supervisor (one cheap call) keeps the continuity ledger and says per panel what is still true.
+async function studioWrite(story, chapter, script, level) {
+  const notes = castLock(script, story.cast, level);
+  if (notes.length) traceNote('Lead sheet: who the caption names is in the picture', 'Whoever a caption names and the camera can see must be in the picture; each becomes a check item.', { notes }, 'write');
+  const ledgerBefore = chapter.ledgerBefore !== undefined ? chapter.ledgerBefore : story.ledger || [];
+  chapter.ledgerBefore = ledgerBefore;
+  const state = story.state ? [story.state.place, story.state.supplies, story.state.forces, ...(story.state.people || []).map(one => `${one.name}: ${one.condition}`)].filter(Boolean).join(' / ') : '';
+  const asked = keeperPrompt({ ledger: ledgerBefore, state, marks: (story.marks || []).slice(-12).map(mark => mark.text), facts: (story.facts || []).slice(-12), script, n: chapter.n });
+  try {
+    const reply = await chatJson({ step: 'keep', ...asked, temperature: 0, maxTokens: 3000, model: modelOf('plan').from === 'story' ? modelOf('plan').id : CHEAP_MODEL });
+    const kept = cleanKeeper(reply.value, script.panels, chapter.n);
+    script.panels.forEach((panel, index) => { panel.continuity = kept.perPanel[index]; });
+    script.ledger = kept.ledger.length ? kept.ledger : ledgerBefore;
+    markCall(reply.span, { verdict: 'accepted', why: `The ledger holds ${script.ledger.length} lasting fact(s); ${kept.perPanel.flat().length} go to the painter and the check as "still true".` });
+    traceNote('Continuity ledger', 'Lasting, visible facts the pictures must keep, and which of them each panel shows.', { panels: kept.perPanel.map((items, index) => ({ panel: index + 1, stillTrue: items })), ledger: script.ledger }, 'write');
+    return reply.cost;
+  } catch (error) {
+    script.ledger = ledgerBefore;
+    traceNote('Continuity ledger skipped', `The script supervisor did not answer (${String(error.message || error).slice(0, 200)}); the ledger stays as it was.`, null, 'write');
+    return 0;
+  }
+}
+
+// The chief check: every panel of the chapter at once, with the sets, for breaks between pictures.
+// A break is fixed by an edit of that panel (the chapter's edit budget), kept unless its own check
+// got worse.
+async function chiefCheck(story, chapter, images, visions, budget, log, fail) {
+  const plateFiles = [...new Set(Object.values(chapter.plates || {}))].slice(0, 3);
+  const known = Object.values(loadStory(SID())?.plates || {});
+  const plates = plateFiles.map(file => known.find(item => item.file === file)).filter(Boolean);
+  const placeOf = index => known.find(item => item.file === chapter.plates?.[index])?.name || '';
+  const pictures = [...plates.flatMap(item => artReference({ file: item.file }, `the set of ${item.name}`)), ...images.flatMap((image, index) => artReference(image.variants?.find(variant => variant.w >= 800) || image, `panel ${index + 1}`))];
+  if (pictures.length !== plates.length + images.length) return;
+  const script = { ...chapter.script, panels: chapter.script.panels.map((panel, index) => ({ ...panel, place: placeOf(index) })) };
+  let breaks;
+  try {
+    const asked = chiefPrompt({ script, plates: plates.map(item => ({ what: item.name })), ledger: chapter.script.ledger || [] });
+    const reply = await chatJson({ step: 'look', ...asked, images: pictures, temperature: 0, maxTokens: 4000, reasoning: 'low', tag: { chief: true } });
+    breaks = cleanChief(reply.value, images.length);
+    const found = breaks.flatMap((items, index) => items.map(item => `panel ${index + 1}: ${item}`));
+    markCall(reply.span, found.length ? { verdict: 'flawed', why: `Breaks between pictures: ${found.join('; ').slice(0, 600)}`, flaws: found.slice(0, 6) } : { verdict: 'clean', why: 'No break between the pictures of this chapter.' });
+  } catch (error) { fail('look', error); return; }
+  for (const [index, items] of breaks.entries()) {
+    if (!items.length) continue;
+    if (budget.edits <= 0) { traceNote('No edit left', `The chief check found a break in panel ${index + 1}, but the chapter's edits are used up.`, { breaks: items }, 'paint'); continue; }
+    budget.edits -= 1;
+    const wide = shapesOf(chapter.script)[index] === 'wide';
+    const set = plates.find(item => item.file === chapter.plates?.[index]);
+    const setRef = set ? artReference({ file: set.file }, 'the set of this place') : [];
+    const sheet = sheetReference(story);
+    let edit = null;
+    const id = artId(chapter.n, index);
+    try {
+      const made = await paint({ step: 'repaint', prompt: editPrompt(story, chapter.script.panels[index].picture, items, { sheet: sheet.length > 0, set: setRef.length > 0 }), references: [...artReference(images[index], 'the panel to edit'), ...setRef, ...sheet], aspectRatio: wide ? '16:9' : '4:5', tag: { panel: index + 1, art: id, edit: true, chief: true, why: items.join(' ').slice(0, 300) } });
+      edit = { ...made, id };
+    } catch (error) { fail('paint', error); continue; }
+    const image2 = saveArt(chapter.n, index, edit, wide);
+    const vision2 = await look(story, { ...chapter, images: chapter.script.panels.map((_, i) => (i === index ? image2 : null)) }, index, log, id, { lean: true });
+    const before = visions[index]?.failed ? 0 : visions[index]?.anatomy?.length || 0;
+    const after = vision2.failed ? before : vision2.anatomy.length;
+    const thumb = image2.variants?.[0]?.file || image2.file;
+    if (after <= before) {
+      dropArt(images[index]);
+      images[index] = image2;
+      visions[index] = { ...vision2, paints: (visions[index]?.paints || 1) + 1 };
+      markCall(edit.span, { file: thumb, verdict: 'kept', why: `Kept: the edit for the chief check (${items.join('; ').slice(0, 300)}) and its own check is no worse.` });
+    } else {
+      dropArt(image2);
+      markCall(edit.span, { file: thumb, verdict: 'discarded', why: `Thrown away: the edit broke ${after - before} more item(s) of the panel's own check.`, flaws: vision2.anatomy.slice(0, 6) });
+    }
+  }
 }
 
 // A creature, machine or person who keeps coming back gets a model sheet of its own, painted
@@ -1256,14 +1389,17 @@ async function paintOne(story, chapter, index, first, fail, complaint = [], step
   const nearShot = shot.size === 'close' || shot.size === 'detail';
   const free = room - sheet.length - models.length;
   const plan = staging.length && !nearShot && free > 0 ? planReference(chapter, index) : null;
+  // v3: the set of this place, painted once and reused, after the plan.
+  const set = plan && pipelineOf(story) === 'v3' && free > 1 ? await plateFor(story, chapter.level, panel.stage) : null;
   const id = artId(chapter.n, index);
   const tag = { panel: index + 1, art: id, round: round + 1, ...(complaint.length ? { why: complaint.join(' ').slice(0, 300) } : {}), ...(options.model ? { model: options.model } : {}), ...(options.trial ? { trial: true } : {}) };
   const guides = plan ? [plan] : [];
+  const sets = set ? [set] : [];
   const at = sheet.length + models.length + 1;
   const guideLines = [
     ...(plan ? (planCamera(story) ? planKey(chapter.level, panel.stage, at) : planIndex(chapter.level, panel.stage, at, { camera: false })) : []),
   ];
-  const lean = (note = '') => paint({ step, model: options.model, tag: { ...tag, refs: sheet.length + models.length + guides.length, lean: true, guide: 'plan', ...(note ? { softened: true } : {}) }, prompt: leanPrompt(story, picture, { wide, sheet: sheet.length > 0, complaint, shot, lettered, extras, wish: [wish, note].filter(Boolean).join(' '), must: panel.must || [], plan: guideLines, models: models.map((model, i) => ({ name: model.name, at: sheet.length + i + 1 })) }), references: [...sheet, ...models.map(model => model.ref), ...guides], aspectRatio: wide ? '16:9' : '4:5' });
+  const lean = (note = '') => paint({ step, model: options.model, tag: { ...tag, refs: sheet.length + models.length + guides.length + sets.length, lean: true, guide: sets.length ? 'plan+set' : 'plan', ...(note ? { softened: true } : {}) }, prompt: leanPrompt(story, picture, { wide, sheet: sheet.length > 0, complaint, shot, lettered, extras, wish: [wish, note].filter(Boolean).join(' '), must: panel.must || [], plan: guideLines, models: models.map((model, i) => ({ name: model.name, at: sheet.length + i + 1 })), setAt: sets.length ? at + guides.length : 0, still: panel.continuity || [] }), references: [...sheet, ...models.map(model => model.ref), ...guides, ...sets], aspectRatio: wide ? '16:9' : '4:5' });
   let refused = false;
   const tries = [
     // With a plan: the lean brief, and no earlier panel as a reference (its layout competed with the plan's).
@@ -1277,7 +1413,7 @@ async function paintOne(story, chapter, index, first, fail, complaint = [], step
     () => paint({ step, model: options.model, tag: { ...tag, refs: 0, plain: true }, prompt: panelPrompt(story, picture, { wide, simple: true, complaint, shot, lettered, extras, wish, staging, must: panel.must || [] }), aspectRatio: wide ? '16:9' : '4:5' }),
   ];
   for (const attempt of tries) {
-    try { return { ...(await attempt()), id, guides: guides.map(ref => ref.file) }; } catch (error) { if (!/^skipped:/.test(String(error?.message))) fail('paint', error); }
+    try { return { ...(await attempt()), id, guides: guides.map(ref => ref.file), plate: set }; } catch (error) { if (!/^skipped:/.test(String(error?.message))) fail('paint', error); }
   }
   return null;
 }
@@ -1292,7 +1428,7 @@ function checksOf(chapter, index, lean = false) {
   const panel = chapter.script.panels[index];
   // Lean: the short must list only. The layout lines read from the plan failed panels on which
   // corner someone leaned on; placement is the plan's job, not the repaint's.
-  if (lean) return (panel.must || []).slice(0, 3);
+  if (lean) return panel.cast || panel.continuity ? studioChecks(panel) : (panel.must || []).slice(0, 3);
   return [...(panel.must || []), ...(chapter.level && panel.stage ? layoutChecks(chapter.level, panel.stage, { size: cleanShot(panel.shot, index).size, picture: panel.picture }) : [])].slice(0, 7);
 }
 
@@ -1514,7 +1650,7 @@ function panelPrompt(story, picture, { wide, sheet = false, scene = false, simpl
 // from the grid, and the plan), plus rules on restraint, acting and spectacle; where they
 // disagreed the painter picked one at random. This one says only: the style, who the people
 // are, what happens, and the plan with the camera on it, which is binding.
-function leanPrompt(story, picture, { wide, sheet = false, complaint = [], shot = null, lettered = true, extras = [], models = [], wish = '', must = [], plan = [] }) {
+function leanPrompt(story, picture, { wide, sheet = false, complaint = [], shot = null, lettered = true, extras = [], models = [], wish = '', must = [], plan = [], setAt = 0, still = [] }) {
   const inScene = story.cast.filter(c => picture.toLowerCase().includes(c.name.split(' ')[0].toLowerCase()));
   const framing = cleanShot(shot, wide ? 0 : 1);
   const last = name => name.toLowerCase().replace(/^(the|a|an)\s+/, '').split(/\s+/).at(-1);
@@ -1534,6 +1670,8 @@ function leanPrompt(story, picture, { wide, sheet = false, complaint = [], shot 
     ...(framing.mood ? [`MOOD: ${framing.mood}; faces and bodies show it plainly.`] : []),
     `FRAMING: ${SHOT_SIZES[framing.size].split(':')[0]}, from the camera on the plan.`,
     ...plan,
+    ...(setAt ? [`Attached image number ${setAt} is the SET: this same place, empty, as it was designed, seen from this camera side. Paint the place exactly as it is there (walls, floor, doors, windows, signs, colours, materials, fixtures); only the people and what they do are new. A closer shot shows only the part of it the camera takes in.`] : []),
+    ...(still.length ? ['STILL TRUE FROM EARLIER CHAPTERS (draw it this way):', ...still.map(item => `- ${item}`)] : []),
     'The floor plan wins over anything else: where each person stands, which way the camera looks, which wall each door is in and who is inside which room all come from the plan. Someone in another room or outdoors is seen only through a door or window, or not at all.',
     ...(wish ? [`The director asks for this change, which comes first: ${wish}`] : []),
     ...(complaint.length ? [`An earlier attempt was thrown away for: ${complaint.join('; ')}. Fix that.`] : []),
@@ -2215,6 +2353,7 @@ async function writeLean(story, chapter) {
     markCall(reply.span, { verdict: 'accepted', why: round === 0 ? 'The script passed every check in code.' : 'Second try: the script only had to be well-formed; the editor fixes the rest.' });
     if (level) traceNote('Staging checked against the floor plan', script.panels.every(panel => panel.stage) ? 'Every panel has a camera and a position for everyone.' : 'A panel has no usable staging, so it is painted from its description alone.', { plan: level.id, panels: script.panels.map(panel => stageLine(level, panel.stage)), changes: script.changes || [] }, 'write');
     cost += await editLean(story, chapter, script, level);
+    if (pipelineOf(story) === 'v3') cost += await studioWrite(story, chapter, script, level);
     return { script, cost, model: reply.model, note, checks: [], level, levelLink: designed.link || null, sceneStart: scene || null, plan: plan?.course ? { courses: plan.courses, pick: plan.pick, why: plan.why, fixes: plan.fixes } : null };
   }
   throw new Error(complaint);
@@ -2633,7 +2772,7 @@ export function setDials({ review, direction, nextNote, pollMinutes, budgetUsd, 
   if (!story) throw bad('There is no story yet.');
   if (typeof review === 'boolean') story.review = review;
   if (typeof planCamera === 'boolean') story.planCamera = planCamera; // whether the painter's plan picture marks the camera
-  if (pipeline === 'lean' || pipeline === 'full') story.pipeline = pipeline; // lean (v2, default) or the full chain of checks
+  if (PIPELINES.includes(pipeline)) story.pipeline = pipeline; // v3 (studio, default), lean (v2) or the full chain of checks
   if (painterGuide !== undefined) delete story.painterGuide; // the 3D sketch is gone; an old setting is cleared
   if (pollStyle === 'questions' || pollStyle === 'decision') story.pollStyle = pollStyle; // applies from the next chapter written
   if (typeof direction === 'string') story.direction = text(direction, 2000);
@@ -3003,7 +3142,7 @@ export function benchView() {
 // after chapter 1), so the next tick picks the run up where it stopped, finished pictures kept.
 const benchPendingFile = () => join(storyDir(BENCH_ID), 'pending.json');
 export const benchPending = () => readJson(benchPendingFile());
-export function bench({ chapters = null, models = {}, freshSheet = false } = {}) {
+export function bench({ chapters = null, models = {}, freshSheet = false, pipeline = 'v3' } = {}) {
   idle();
   const costs = costSummary();
   if (costs.monthUsd >= costs.budgetUsd) throw bad(`This month's budget of $${costs.budgetUsd.toFixed(2)} is used up.`, 400);
@@ -3018,7 +3157,7 @@ export function bench({ chapters = null, models = {}, freshSheet = false } = {})
   saveStory({
     id: BENCH_ID, key: benchKey(), createdAt: keep ? old.createdAt : iso(), title: `Benchmark: ${BENCH_STORY.title}`, tagline: BENCH_STORY.tagline,
     look: BENCH_STORY.look, cast: BENCH_STORY.cast, extras: {}, facts: [], marks: [], levels: {}, scene: null, state: null,
-    status: 'bench', review: true, pipeline: 'lean', current: pick[0], pollMinutes: 60, totalChapters: null,
+    status: 'bench', review: true, pipeline: pipeline === 'lean' ? 'lean' : 'v3', current: pick[0], plates: keep ? old.plates || {} : {}, pollMinutes: 60, totalChapters: null,
     sheet: keep ? old.sheet || null : null, sheetWanted: !(keep && old.sheet), ai,
   });
   writeJson(benchPendingFile(), { at: iso(), pick, ai, jobs: [], chapters: [], tries: 0 });
@@ -3311,7 +3450,7 @@ const viewsOf = n => { const row = loadViews()[n]; return { views: row?.views ||
 // Every paid or failed call of the running story, with what it was for and what became of it.
 const STAGES = [
   ['genesis', 'World-builder', 'text'], ['cast', 'Casting', 'text'], ['sheet', 'Cast sheet', 'art'], ['plan', 'Planner', 'text'], ['judge', 'Judge of realism', 'text'], ['level', 'Level designer', 'text'],
-  ['write', 'Narrator', 'text'], ['check', 'Sceptical reader', 'text'], ['shot', 'Shot checker', 'text'], ['logic', 'Logic editor', 'text'], ['model', 'Figure sheet', 'art'], ['paint', 'Painter', 'art'], ['repaint', 'Painter, again after a mistake', 'art'],
+  ['write', 'Narrator', 'text'], ['check', 'Sceptical reader', 'text'], ['shot', 'Shot checker', 'text'], ['logic', 'Logic editor', 'text'], ['keep', 'Script supervisor (continuity)', 'text'], ['model', 'Figure sheet', 'art'], ['plate', 'Set painter', 'art'], ['paint', 'Painter', 'art'], ['repaint', 'Painter, again after a mistake', 'art'],
   ['look', 'Picture check', 'vision'], ['music', 'Composer', 'music'],
 ];
 export function costReport() {

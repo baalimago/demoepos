@@ -21,7 +21,9 @@ export const CHEAP_MODEL = 'google/gemini-3.5-flash-lite';
 export const LEAN_EDITS = 2;
 
 // A story's own choice on the desk wins; otherwise PIPELINE from the environment, lean by default.
-export const pipelineOf = story => (story?.pipeline === 'full' || story?.pipeline === 'lean' ? story.pipeline : config.pipeline);
+// 'v3' is the lean chain plus the studio pieces (server/studio.mjs); 'full' the old chain of checks.
+export const PIPELINES = ['v3', 'lean', 'full'];
+export const pipelineOf = story => (PIPELINES.includes(story?.pipeline) ? story.pipeline : config.pipeline);
 
 // One call instead of planner + judge: sketch three courses, pick the most plausible.
 export function coursePrompt(situation) {
@@ -131,12 +133,13 @@ export function applyEdits(script, raw) {
 
 // A failed check is fixed by editing the picture, not painting a new one: everything that was
 // right stays right (a fresh repaint reshuffled the whole picture, Lorentz 2026-12-11 09:58).
-export function editPrompt(story, picture, misses, { sheet = false } = {}) {
+export function editPrompt(story, picture, misses, { sheet = false, set = false } = {}) {
   return [
     `Edit the FIRST attached image, a finished comic panel. Art style: ${story.look}`,
     'Change ONLY what is needed to fix these points; keep the composition, the camera, the place, every person\'s position, pose and clothes, the light and the style exactly as they are:',
     ...misses.map(miss => `- ${miss}`),
-    sheet ? 'The SECOND attached image is the cast sheet: use it only to keep the characters recognisable.' : '',
+    set ? 'The SECOND attached image is the set: this same place, empty, as it was designed. Where a point is about the place, make the place match the set.' : '',
+    sheet ? `The ${set ? 'THIRD' : 'SECOND'} attached image is the cast sheet: use it only to keep the characters recognisable.` : '',
     `For reference, the panel shows: ${picture}`,
     'No text, letters, captions or speech bubbles in the picture.',
   ].filter(Boolean).join('\n');

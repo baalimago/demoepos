@@ -60,7 +60,7 @@ export const config = {
   // New stories: founding options written fresh for each vote, and readers pick each hero at the pitch.
   freshFounding: env.FOUNDING_OPTIONS !== 'fixed',
   heroPicks: env.HERO_PICKS !== 'off',
-  pipeline: env.PIPELINE === 'full' ? 'full' : 'lean', // how chapters are made (server/lean.mjs); a story's own dial wins
+  pipeline: ['full', 'lean'].includes(env.PIPELINE) ? env.PIPELINE : 'v3', // how chapters are made (server/lean.mjs); a story's own dial wins
   pollStyle: env.POLL_STYLE === 'decision' ? 'decision' : 'questions', // how readers steer; a story's own dial wins
   // Voting abuse: how many different readers (cookies) one network address may vote as in one
   // poll, and how many vote requests it may send a minute. One address is often a household,

@@ -569,7 +569,7 @@ function direction(story) {
   const review = h('input', { type: 'checkbox', checked: story.review });
   const minutes = h('input', { type: 'number', min: 1, max: 10080, step: 1, value: story.pollMinutes });
   const style = h('select', { onchange: mark }, h('option', { value: 'questions', selected: story.pollStyle === 'questions' }, 'Three short questions'), h('option', { value: 'decision', selected: story.pollStyle === 'decision' }, 'One decision for the heroes'));
-  const pipeline = h('select', { onchange: mark }, h('option', { value: 'lean', selected: story.pipeline !== 'full' }, 'Lean (v2)'), h('option', { value: 'full', selected: story.pipeline === 'full' }, 'Full chain of checks (v1)'));
+  const pipeline = h('select', { onchange: mark }, h('option', { value: 'v3', selected: story.pipeline !== 'full' && story.pipeline !== 'lean' }, 'Studio (v3): sets, continuity ledger, chief check'), h('option', { value: 'lean', selected: story.pipeline === 'lean' }, 'Lean (v2)'), h('option', { value: 'full', selected: story.pipeline === 'full' }, 'Full chain of checks (v1)'));
   const length = h('input', { type: 'number', min: 1, max: 10000, step: 1, value: story.totalChapters || '', placeholder: 'open-ended' });
   const standing = h('textarea', { rows: 5, maxLength: 2000, placeholder: 'Where the story should head over the coming chapters. For example: build toward the lantern being a beacon for a drowned fleet; Odo betrays the Tidewardens by chapter 8.' }, story.direction);
   const next = h('textarea', { rows: 3, maxLength: 1000, placeholder: 'A one-off beat for the next chapter. For example: a storm hits mid-scene.' }, story.nextNote);
@@ -1041,7 +1041,7 @@ function modelsCard() {
   const quality = (M.view?.modelRoles || S.modelRoles)?.imageQuality || '';
   const entries = C.report?.entries || [];
   const chaptersDone = new Set(entries.filter(entry => entry.chapter != null).map(entry => `${entry.storyKey}:${entry.chapter}`)).size;
-  const stepsOf = { text: ['write', 'genesis', 'cast'], plan: ['plan'], level: ['level'], judge: ['judge'], check: ['check'], vision: ['look'], image: ['paint', 'repaint', 'sheet', 'model'], music: ['music'] };
+  const stepsOf = { text: ['write', 'genesis', 'cast', 'keep'], plan: ['plan'], level: ['level'], judge: ['judge'], check: ['check'], vision: ['look'], image: ['paint', 'repaint', 'sheet', 'model', 'plate'], music: ['music'] };
   const price = (role, id) => {
     const model = known?.[role.kind]?.find(item => item.id === id);
     if (!model) return known ? 'Not in OpenRouter\'s list.' : '';

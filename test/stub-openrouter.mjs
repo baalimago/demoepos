@@ -86,6 +86,15 @@ export function startStub({ fail = () => false, anatomy = () => false, creature 
           { name: 'junk', kind: 'face', box: ['a', 0, 1, 1] },
         ], people: [{ name: 'Mara Venn', arms: flawed ? 3 : 2, hands: 2, legs: 2, heads: 1 }], problems: [], checks: missed ? [{ item: 'Mara and Odo sit in one small skiff beside the bell tower.', shown: false, why: 'Odo stands on the tower steps' }, { item: 'The lantern glows blue.', shown: true }] : [] }) } }], usage: { cost: 0.002 } });
       }
+      if (/You are the script supervisor of a daily comic/.test(body.messages[0].content)) {
+        const verdict = { panels: [{ n: 1, true: ["Odo's left hand is bandaged"] }, { n: 2, true: [] }], ledger: [{ subject: 'Odo Pell', fact: "Odo's left hand is bandaged", since: 1 }] };
+        return reply(200, { id: 'gen-keep', model: body.model, choices: [{ message: { content: JSON.stringify(verdict) } }], usage: { prompt_tokens: 600, completion_tokens: 80, total_tokens: 680, cost: 0.0004 } });
+      }
+      if (/You are the chief animation director of a comic/.test(body.messages[0].content)) {
+        const chiefs = calls.filter(c => /chief animation director/.test(c.body.messages?.[0]?.content || '')).length;
+        const verdict = { panels: [{ n: 1, breaks: [] }, { n: 2, breaks: chiefs === 1 ? ['The tower is grey stone here but whitewashed in its set; make it whitewashed.'] : [] }, { n: 3, breaks: [] }] };
+        return reply(200, { id: 'gen-chief', model: body.model, choices: [{ message: { content: JSON.stringify(verdict) } }], usage: { prompt_tokens: 3000, completion_tokens: 80, total_tokens: 3080, cost: 0.004 } });
+      }
       if (/strict continuity checker of a comic/.test(body.messages[0].content)) {
         // The benchmark judge: every statement holds but the second, and one break between panels.
         const count = (body.messages[1].content[0].text.match(/^\d+\. /gm) || []).length;

@@ -8,7 +8,7 @@
 // on the far wall. Nothing in this file is shown to readers.
 
 export const GRID = { w: 12, h: 8 };
-const DIRS = { n: [0, -1], ne: [1, -1], e: [1, 0], se: [1, 1], s: [0, 1], sw: [-1, 1], w: [-1, 0], nw: [-1, -1] };
+export const DIRS = { n: [0, -1], ne: [1, -1], e: [1, 0], se: [1, 1], s: [0, 1], sw: [-1, 1], w: [-1, 0], nw: [-1, -1] };
 const DIR_WORDS = { n: 'north', ne: 'north-east', e: 'east', se: 'south-east', s: 'south', sw: 'south-west', w: 'west', nw: 'north-west', centre: 'the middle' };
 export const SPOTS = ['centre', ...Object.keys(DIRS)];
 const KINDS = ['door', 'opening', 'window', 'stairs', 'gate', 'hatch', 'path'];
