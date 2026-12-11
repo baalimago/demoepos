@@ -356,3 +356,15 @@ img.plan { display: block; width: 100%; height: auto; border-radius: 6px; }
 .model-cost .muted:only-child { display: block; padding-top: 4px; }
 .inline-num { display: inline-flex; align-items: center; gap: 8px; font-weight: 600; font-size: 14px; } .inline-num input { min-height: 44px; }
 .flow { mask-image: linear-gradient(90deg, #000 calc(100% - 28px), transparent); padding-right: 24px; }
+
+/* Pipeline > Benchmark */
+.bench-panels { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 260px), 1fr)); gap: 16px; margin: 12px 0; }
+.bench-panels figure { margin: 0; }
+.bench-panels img { width: 100%; border-radius: 6px; display: block; }
+.bench-panels figcaption p { margin: 8px 0 4px; }
+.bench-checks { list-style: none; padding: 0; margin: 6px 0; }
+.bench-checks li { margin: 3px 0; }
+.bench-checks li.ok { color: var(--sea); }
+.bench-checks li.bad { color: #ff9b94; }
+.bench-root tr.on td { background: #14283b; }
+.bench-root label.check { display: inline-flex; gap: 6px; align-items: center; min-height: 44px; }

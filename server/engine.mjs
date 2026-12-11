@@ -6,6 +6,7 @@
 // with its instance is picked up by a later tick where it stopped. A lease file with a
 // heartbeat tells a dead job from a slow one, and every save checks the lease is still ours.
 import { createHash, randomBytes } from 'node:crypto';
+import { AsyncLocalStorage } from 'node:async_hooks';
 import { existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { config } from './config.mjs';
@@ -18,13 +19,18 @@ import { makeCopy, makeVariants } from './images.mjs';
 import { cleanLevel, cleanStage, cleanChanges, checkStaging, levelBrief, stageBrief, stageLine, designerPrompt, STAGING_RULES, slug, cleanSpot, viewSide, leavingOf, layoutChecks, cameraFacts } from './level.mjs';
 import { planPicture, planIndex, planKey, tagsOf } from './plan-image.mjs';
 import { CHEAP_MODEL, LEAN_EDITS, pipelineOf, coursePrompt, cleanCourse, editorPrompt, applyEdits, editPrompt } from './lean.mjs';
+import { BENCH_ID, BENCH_VERSION, BENCH_STORY, BENCH_CHAPTERS, benchLevel, benchRaw, judgePrompt, readJudge, benchScore } from './bench.mjs';
 import { ROLES, QUALITIES, modelOf, setChooser, catalogue, checkChoices, painterAbilities } from './models.mjs';
 import {
   admitVoter, appendCost, appendCostNote, readCostNotes, castVote, claim, loadChapter, readCosts, loadStory, readJson, readVote, saveChapter, saveStory, storyDir, tally, writeBytes, writeJson, clearVotes,
   castSuperVote, removeSuperVote, superTally, votersFor,
 } from './store.mjs';
 
-const STORY_ID = seed.id;
+// Which story the engine works on. Always the live one, except inside a benchmark job, which runs
+// the same code on its own fixed story in its own folder (server/bench.mjs): AsyncLocalStorage
+// scopes that to the job's own calls, so readers and the live story never see it.
+const scope = new AsyncLocalStorage();
+const SID = () => scope.getStore() || seed.id;
 const MAX_ATTEMPTS = 3;
 const instance = randomBytes(6).toString('hex');
 const now = () => Date.now();
@@ -32,7 +38,8 @@ const iso = (ms = now()) => new Date(ms).toISOString();
 
 // ---- lease -------------------------------------------------------------------------------
 
-const leaseFile = () => join(storyDir(STORY_ID), 'lease.json');
+// One lease for every job, benchmark included: a benchmark never runs beside a live chapter.
+const leaseFile = () => join(storyDir(seed.id), 'lease.json');
 const readLease = () => readJson(leaseFile());
 const leaseAlive = () => { const lease = readLease(); return Boolean(lease?.owner) && now() - lease.at < config.leaseSeconds * 1000; };
 const holdLease = (owner, epoch) => writeJson(leaseFile(), { owner, epoch, at: now() });
@@ -45,7 +52,7 @@ function takeLease() {
   const lease = readLease();
   if (lease?.owner && now() - lease.at < config.leaseSeconds * 1000) return null;
   const epoch = (lease?.epoch || 0) + 1;
-  if (!claim(join(storyDir(STORY_ID), 'claims', `lease-${epoch}`))) return null;
+  if (!claim(join(storyDir(seed.id), 'claims', `lease-${epoch}`))) return null;
   const owner = `${instance}-${randomBytes(4).toString('hex')}`;
   holdLease(owner, epoch);
   return owner;
@@ -82,7 +89,7 @@ function createStory(mode = 'seed', carry = {}) {
     pollMinutes: carry.pollMinutes || config.pollMinutes, totalChapters: null,
     ...(carry.ai ? { ai: carry.ai } : {}), // the director's model choices outlive a restart
   };
-  const base = { id: STORY_ID, seed: randomBytes(16).toString('hex'), current: 0, sheet: null, setupAttempts: 0, facts: [], spend: 0, error: null, createdAt: iso() };
+  const base = { id: SID(), seed: randomBytes(16).toString('hex'), current: 0, sheet: null, setupAttempts: 0, facts: [], spend: 0, error: null, createdAt: iso() };
   const story = mode === 'genesis'
     ? {
       ...base, ...dials, status: 'genesis', title: 'The next story', tagline: 'It does not exist yet. Vote on what it will be.',
@@ -110,7 +117,7 @@ function withStatus(story, status) {
 // While a job runs it notes which phase it is in, so the reader page can show the chapter
 // being made: counting, writing, each panel painted and checked, publishing. The note is a
 // small file beside the story (any instance can read it); it is removed when the job ends.
-const progressFile = () => join(storyDir(STORY_ID), 'progress.json');
+const progressFile = () => join(storyDir(SID()), 'progress.json');
 const STEPS = {
   count: 'Count the votes', world: 'Build the world', cast: 'Paint the cast', tally: 'Count the votes, roll the d20',
   write: 'Write the chapter', paint: 'Paint and check the panels', publish: 'Letter and publish',
@@ -150,7 +157,7 @@ function endProgress() {
 let doing = { chapter: null, step: 'unknown' };
 let jobNow = null; // the background job the next call belongs to, so the cost page can tell runs apart
 const mark = (chapter, step) => { doing = { chapter, step }; };
-setMeter(entry => appendCost({ at: iso(), story: STORY_ID, storyStarted: loadStory(STORY_ID)?.createdAt || null, chapter: doing.chapter, job: jobNow, ...entry, step: entry.step || doing.step }));
+setMeter(entry => appendCost({ at: iso(), story: SID(), storyStarted: loadStory(SID())?.createdAt || null, chapter: doing.chapter, job: jobNow, ...entry, step: entry.step || doing.step }));
 // The pipeline trace (trace.mjs): every call of a job with what it was sent and what came back,
 // and the notes below for what the code decided by itself. Read on the desk's Pipeline tab.
 setTracer({
@@ -160,11 +167,12 @@ setTracer({
 });
 const traceNote = (title, words = '', data = null, step = null) => { trace.emit(jobNow, { t: 'note', chapter: doing.chapter, step: step || doing.step, title, text: words, ...(data ? { data } : {}) }); };
 // Which model does which job: the running story's own choices (story.ai), set on the desk.
-setChooser(() => loadStory(STORY_ID)?.ai);
+// A benchmark uses the live story's choices, with the run's own overrides on top (bench story .ai).
+setChooser(() => (scope.getStore() ? { ...(loadStory(seed.id)?.ai || {}), ...(loadStory(SID())?.ai || {}) } : loadStory(SID())?.ai));
 
 export function costSummary(recent = 0) {
-  const story = loadStory(STORY_ID);
-  const entries = readCosts(STORY_ID);
+  const story = loadStory(SID());
+  const entries = readCosts(SID());
   const round = value => Math.round(value * 1e6) / 1e6;
   const month = iso().slice(0, 7); // calendar month, UTC
   const sum = { totalUsd: 0, monthUsd: 0, month, storyUsd: 0, calls: entries.length, failedCalls: 0, unreportedCalls: 0, byStep: {}, byModel: {}, byChapter: {} };
@@ -200,10 +208,10 @@ const DEFAULT_BUDGET = 35;
 // Called by the tick. Returns the ids of the jobs it started.
 export function advance() {
   if (!config.openrouterKey) return [];
-  let story = loadStory(STORY_ID);
+  let story = loadStory(SID());
   if (!story) {
     // Two instances may both see "no story": only the one that wins the claim creates it.
-    if (!claim(join(storyDir(STORY_ID), 'claims', 'create'))) return [];
+    if (!claim(join(storyDir(SID()), 'claims', 'create'))) return [];
     story = createStory();
   }
   if (story.status === 'paused' || story.status === 'ended') return [];
@@ -227,13 +235,13 @@ export function advance() {
   }
   if (story.status === 'setup') return started(dispatch('setup', {}, runSetup));
 
-  let chapter = loadChapter(STORY_ID, story.current);
+  let chapter = loadChapter(SID(), story.current);
   if (!chapter) return [];
   // Recover from a crash between closing a poll and moving on: the next chapter is already queued.
-  if (chapter.state === 'closed' && !isLast(story, chapter.n) && loadChapter(STORY_ID, chapter.n + 1)) {
+  if (chapter.state === 'closed' && !isLast(story, chapter.n) && loadChapter(SID(), chapter.n + 1)) {
     story = { ...story, current: chapter.n + 1 };
     saveStory(story);
-    chapter = loadChapter(STORY_ID, story.current);
+    chapter = loadChapter(SID(), story.current);
   }
   if (chapter.state === 'generating') return started(dispatch('chapter', { chapter: chapter.n }, runChapter));
   if (chapter.state === 'open' && now() >= Date.parse(chapter.closesAt)) {
@@ -243,15 +251,17 @@ export function advance() {
   return [];
 }
 
-function dispatch(kind, input, work) {
+function dispatch(kind, input, work, storyId = null) {
   const owner = takeLease();
   if (!owner) return null; // another instance took it a moment ago
-  return startJob(kind, input, async ({ id, log }) => {
+  // storyId: run the whole job on another story's folder (the benchmark's), lease excepted.
+  return startJob(kind, input, ctx => (storyId ? scope.run(storyId, () => body(ctx)) : body(ctx)));
+  async function body({ id, log }) {
     jobNow = id;
     const timer = setInterval(() => { try { const lease = readLease(); if (lease?.owner === owner) holdLease(owner, lease.epoch); } catch {} }, 10_000);
-    const began = loadStory(STORY_ID);
+    const began = loadStory(SID());
     trace.begin(id, { kind, input, storyStarted: began?.createdAt || null, storyTitle: began?.title || null });
-    const close = outcome => trace.end(id, { ...outcome, storyTitle: loadStory(STORY_ID)?.title || null });
+    const close = outcome => trace.end(id, { ...outcome, storyTitle: loadStory(SID())?.title || null });
     try {
       const result = await work({ owner, log });
       close({ status: 'done', result });
@@ -266,7 +276,7 @@ function dispatch(kind, input, work) {
       dropLease(owner);
       if (jobNow === id) jobNow = null;
     }
-  });
+  }
 }
 
 // Tally, break ties with the story seed, roll the d20 and queue the next chapter.
@@ -274,13 +284,13 @@ function dispatch(kind, input, work) {
 function closePoll(story, chapter, forced = null) {
   if (asksOf(chapter)) return closeAsks(story, chapter, forced);
   const options = chapter.script.options;
-  const counts = tally(STORY_ID, chapter.n, options.length);
+  const counts = tally(SID(), chapter.n, options.length);
   const total = counts.reduce((a, b) => a + b, 0);
   if (total === 0 && !forced) {
     // Nobody voted. Keep the poll open for another round instead of spending on a chapter no one asked for.
     chapter.closesAt = iso(now() + story.pollMinutes * 60_000);
     chapter.extended = (chapter.extended || 0) + 1;
-    saveChapter(STORY_ID, chapter);
+    saveChapter(SID(), chapter);
     return null;
   }
   const best = Math.max(...counts);
@@ -299,9 +309,9 @@ function closePoll(story, chapter, forced = null) {
   };
   // Order matters for a crash in between: queue the next chapter, close this one, then move on.
   // advance() finishes the last step if it is missing.
-  saveChapter(STORY_ID, next);
-  saveChapter(STORY_ID, { ...chapter, state: 'closed', closedAt: iso(), result: { counts, supers: superTally(STORY_ID, chapter.n, options.length).votes, winner, by, tieBroken: by === 'readers' && tied.length > 1 } });
-  saveStory({ ...loadStory(STORY_ID), current: next.n });
+  saveChapter(SID(), next);
+  saveChapter(SID(), { ...chapter, state: 'closed', closedAt: iso(), result: { counts, supers: superTally(SID(), chapter.n, options.length).votes, winner, by, tieBroken: by === 'readers' && tied.length > 1 } });
+  saveStory({ ...loadStory(SID()), current: next.n });
   tallyCache.delete(chapter.n);
   return next;
 }
@@ -310,13 +320,13 @@ function closePoll(story, chapter, forced = null) {
 // winners together are what happens next. A question nobody answered is settled by chance.
 function closeAsks(story, chapter, forced = null) {
   const asks = chapter.script.questions;
-  const counts = asks.map((ask, index) => tally(STORY_ID, askKey(chapter.n, index), ask.options.length));
+  const counts = asks.map((ask, index) => tally(SID(), askKey(chapter.n, index), ask.options.length));
   const totals = counts.map(row => row.reduce((a, b) => a + b, 0));
   const total = Math.max(...totals);
   if (total === 0 && !forced) {
     chapter.closesAt = iso(now() + story.pollMinutes * 60_000);
     chapter.extended = (chapter.extended || 0) + 1;
-    saveChapter(STORY_ID, chapter);
+    saveChapter(SID(), chapter);
     return null;
   }
   let by = total === 0 ? 'narrator' : 'readers', tieBroken = false, winners, chosen;
@@ -338,11 +348,11 @@ function closeAsks(story, chapter, forced = null) {
     const picks = asks.map((ask, index) => ({ about: ask.about, label: ask.options[winners[index]].label, votes: counts[index][winners[index]], total: totals[index] }));
     chosen = { label: picks.map(pick => pick.label).join(' '), detail: '', picks, by, votes: null, total, d20, outcome: fortuneOf(d20) };
   }
-  saveChapter(STORY_ID, { n: chapter.n + 1, state: 'generating', attempts: 0, errors: [], createdAt: iso(), chosen });
-  saveChapter(STORY_ID, { ...chapter, state: 'closed', closedAt: iso(), result: { counts, supers: asks.map((ask, index) => superTally(STORY_ID, askKey(chapter.n, index), ask.options.length).votes), winners, winner: null, by, tieBroken: by === 'readers' && tieBroken } });
-  saveStory({ ...loadStory(STORY_ID), current: chapter.n + 1 });
+  saveChapter(SID(), { n: chapter.n + 1, state: 'generating', attempts: 0, errors: [], createdAt: iso(), chosen });
+  saveChapter(SID(), { ...chapter, state: 'closed', closedAt: iso(), result: { counts, supers: asks.map((ask, index) => superTally(SID(), askKey(chapter.n, index), ask.options.length).votes), winners, winner: null, by, tieBroken: by === 'readers' && tieBroken } });
+  saveStory({ ...loadStory(SID()), current: chapter.n + 1 });
   asks.forEach((_, index) => tallyCache.delete(askKey(chapter.n, index)));
-  return loadChapter(STORY_ID, chapter.n + 1);
+  return loadChapter(SID(), chapter.n + 1);
 }
 
 // ---- jobs --------------------------------------------------------------------------------
@@ -355,7 +365,7 @@ const genesisKey = id => `genesis-${id}`;
 // the director closes it). A question nobody answered, and any tie, is settled by the story's seed.
 function closeGenesis(story, forced = false) {
   const { questions } = story.genesis;
-  const counts = questions.map(question => tally(STORY_ID, genesisKey(question.id), question.options.length));
+  const counts = questions.map(question => tally(SID(), genesisKey(question.id), question.options.length));
   const voters = Math.max(...counts.map(row => row.reduce((a, b) => a + b, 0)));
   if (!voters && !forced) {
     story = { ...story, genesis: { ...story.genesis, closesAt: iso(now() + story.genesis.minutes * 60_000), extended: story.genesis.extended + 1 } };
@@ -371,7 +381,7 @@ function closeGenesis(story, forced = false) {
     if (!total && Number.isInteger(question.fallback)) return { id: question.id, winner: question.fallback, counts: row, total, by: 'default', tieBroken: false };
     return { id: question.id, winner: tied[seeded(story, 'genesis', question.id) % tied.length], counts: row, total, by: total ? 'readers' : 'chance', tieBroken: total > 0 && tied.length > 1 };
   });
-  story = { ...loadStory(STORY_ID), genesis: { ...story.genesis, result, closedAt: iso(), closedBy: forced ? 'director' : 'clock' } };
+  story = { ...loadStory(SID()), genesis: { ...story.genesis, result, closedAt: iso(), closedBy: forced ? 'director' : 'clock' } };
   saveStory(story);
   genesisCache.at = 0;
   return story;
@@ -380,12 +390,12 @@ function closeGenesis(story, forced = false) {
 // Writes this founding vote's own options (one text call), then starts its clock. If that fails
 // twice the vote opens with the built-in options, so a story can always be founded.
 async function runFounding({ owner, log }) {
-  let story = loadStory(STORY_ID);
+  let story = loadStory(SID());
   if (story?.status !== 'genesis' || story.genesis.fresh !== 'wanted') return { skipped: true };
   const tries = (story.genesis.freshTries || 0) + 1;
   saveStory({ ...story, genesis: { ...story.genesis, freshTries: tries } });
   const open = (questions, fresh, error = null) => {
-    const now_ = loadStory(STORY_ID);
+    const now_ = loadStory(SID());
     saveStory({ ...now_, genesis: { ...now_.genesis, questions, fresh, freshError: error, openedAt: iso(), closesAt: iso(now() + now_.genesis.minutes * 60_000) } });
     genesisCache.at = 0;
   };
@@ -433,7 +443,7 @@ async function castCandidates(story, n, owner, log) {
         'They are different individuals: do not let them share a face, hair or clothes. No text, no labels, no numbers, no lettering, no speech bubbles, no borders.',
       ].join('\n') });
       const file = `lineup-${n}-${part}-${randomBytes(3).toString('hex')}.${art.ext}`;
-      writeBytes(join(storyDir(STORY_ID), 'img', file), art.bytes);
+      writeBytes(join(storyDir(SID()), 'img', file), art.bytes);
       markCall(art.span, { file, verdict: 'kept', why: `The line-up readers pick from for part ${part + 1}.` });
       return { file, mediaType: art.mediaType };
     } catch (error) {
@@ -448,7 +458,7 @@ async function castCandidates(story, n, owner, log) {
 }
 
 export function heroVote(reader, part, option, name, address = null) {
-  const story = loadStory(STORY_ID);
+  const story = loadStory(SID());
   const refuse = message => Object.assign(new Error(message), { status: 409 });
   if (story?.status !== 'pitch' || story.pitch.rebuilding) throw refuse('There is no pitch to vote on right now.');
   const slot = story.pitch.casting?.[part];
@@ -456,7 +466,7 @@ export function heroVote(reader, part, option, name, address = null) {
   if (name !== undefined && name !== slot.candidates[option].name) throw refuse('The candidates changed. Have another look and pick again.');
   if (now() >= Date.parse(story.pitch.closesAt)) throw refuse('The vote on this pitch has just closed.');
   admit(story, heroKey(story.pitch.n, part), reader, address);
-  castVote(STORY_ID, heroKey(story.pitch.n, part), reader, option);
+  castVote(SID(), heroKey(story.pitch.n, part), reader, option);
 }
 
 const chosenOf = story => story.genesis.result.map(row => {
@@ -466,11 +476,11 @@ const chosenOf = story => story.genesis.result.map(row => {
 
 // Builds the story bible from the winning choices, then goes straight on to setup and chapter 1.
 async function runGenesis({ owner, log }) {
-  let story = loadStory(STORY_ID);
+  let story = loadStory(SID());
   const first = story.status === 'genesis' && Boolean(story.genesis?.result);
   const again = story.status === 'pitch' && Boolean(story.pitch?.rebuilding);
   if (!first && !again) return { skipped: true };
-  const pause = reason => { const fresh = loadStory(STORY_ID); saveStory({ ...fresh, status: 'paused', resumeTo: fresh.status === 'paused' ? fresh.resumeTo : fresh.status, error: reason }); };
+  const pause = reason => { const fresh = loadStory(SID()); saveStory({ ...fresh, status: 'paused', resumeTo: fresh.status === 'paused' ? fresh.resumeTo : fresh.status, error: reason }); };
   if (story.genesis.attempts >= MAX_ATTEMPTS) { pause(`The world could not be built in ${MAX_ATTEMPTS} attempts.`); return { paused: true }; }
   story.genesis.attempts += 1;
   saveStory(story);
@@ -493,11 +503,11 @@ async function runGenesis({ owner, log }) {
   } catch (error) {
     if (error instanceof LeaseLost) throw error;
     log({ step: 'genesis', ok: false, error: String(error.message || error) });
-    saveStory({ ...loadStory(STORY_ID), error: `Building the world failed: ${String(error.message || error).slice(0, 300)}` });
+    saveStory({ ...loadStory(SID()), error: `Building the world failed: ${String(error.message || error).slice(0, 300)}` });
     throw error;
   }
   fence(owner);
-  story = loadStory(STORY_ID);
+  story = loadStory(SID());
   saveStory({
     ...story, ...bible, error: null, builtAt: iso(), builderModel: model,
     // The drawing style the readers chose leads; the world-builder adds palette and mood.
@@ -513,8 +523,8 @@ async function runGenesis({ owner, log }) {
   log({ step: 'genesis', ok: true, title: bible.title });
   phase('cast');
   let casting = null;
-  if (loadStory(STORY_ID).heroPicks) {
-    try { casting = await castCandidates(loadStory(STORY_ID), (story.pitch?.n || 0) + 1, owner, log); } catch (error) {
+  if (loadStory(SID()).heroPicks) {
+    try { casting = await castCandidates(loadStory(SID()), (story.pitch?.n || 0) + 1, owner, log); } catch (error) {
       if (error instanceof LeaseLost) throw error;
       log({ step: 'cast', ok: false, error: String(error.message || error) });
     }
@@ -523,7 +533,7 @@ async function runGenesis({ owner, log }) {
   if (!casting) { mark(null, 'sheet'); await ensureSheet(owner, log); }
   fence(owner);
   // The result is a pitch: readers now vote to run with it or roll again (see decidePitch).
-  story = loadStory(STORY_ID);
+  story = loadStory(SID());
   const n = (story.pitch?.n || 0) + 1;
   const minutes = story.pitch?.minutes || Math.max(1, Math.min(story.genesis.minutes, PITCH_MINUTES));
   saveStory({
@@ -547,7 +557,7 @@ const pitchKey = n => `pitch-${n}`;
 // forced: 'proceed' | 'reroll' (the director), or null to go by the votes.
 function decidePitch(story, forced = null) {
   const { pitch } = story;
-  const [keep, roll] = tally(STORY_ID, pitchKey(pitch.n), 2);
+  const [keep, roll] = tally(SID(), pitchKey(pitch.n), 2);
   const total = keep + roll, needs = rerollNeeds(pitch.n);
   const byVotes = needs != null && total > 0 && roll / total > needs ? 'reroll' : 'proceed';
   const decision = forced || byVotes;
@@ -560,7 +570,7 @@ function decidePitch(story, forced = null) {
     if (pitch.casting?.length) {
       // Most votes wins a part; a tie goes to chance among the tied; no votes keeps the original.
       const picked = pitch.casting.map((slot, part) => {
-        const counts = tally(STORY_ID, heroKey(pitch.n, part), slot.candidates.length);
+        const counts = tally(SID(), heroKey(pitch.n, part), slot.candidates.length);
         const best = Math.max(...counts);
         const tied = counts.map((count, index) => (count === best ? index : -1)).filter(index => index >= 0);
         return { winner: best ? tied[seeded(story, 'hero', pitch.n, part) % tied.length] : 0, counts };
@@ -576,14 +586,14 @@ function decidePitch(story, forced = null) {
 }
 
 export function pitchVote(reader, choice, address = null) {
-  const story = loadStory(STORY_ID);
+  const story = loadStory(SID());
   const refuse = message => Object.assign(new Error(message), { status: 409 });
   if (choice !== 'proceed' && choice !== 'reroll') throw Object.assign(new Error('Send "proceed" or "reroll".'), { status: 400 });
   if (story?.status !== 'pitch' || story.pitch.rebuilding) throw refuse('There is no pitch to vote on right now.');
   if (choice === 'reroll' && rerollNeeds(story.pitch.n) == null) throw refuse('This is the last pitch; it cannot be rolled again.');
   if (now() >= Date.parse(story.pitch.closesAt)) throw refuse('The vote on this pitch has just closed.');
   admit(story, pitchKey(story.pitch.n), reader, address);
-  castVote(STORY_ID, pitchKey(story.pitch.n), reader, choice === 'reroll' ? 1 : 0);
+  castVote(SID(), pitchKey(story.pitch.n), reader, choice === 'reroll' ? 1 : 0);
 }
 
 // While readers are still choosing who plays each part, the pitch must not name anyone: the
@@ -622,18 +632,18 @@ function sameThing(a, b) {
 
 function pitchView(story, reader) {
   const { pitch } = story;
-  const [keep, roll] = tally(STORY_ID, pitchKey(pitch.n), 2);
-  const mine = reader ? readVote(STORY_ID, pitchKey(pitch.n), reader) : null;
+  const [keep, roll] = tally(SID(), pitchKey(pitch.n), 2);
+  const mine = reader ? readVote(SID(), pitchKey(pitch.n), reader) : null;
   return {
     n: pitch.n, closesAt: pitch.closesAt, rebuilding: Boolean(pitch.rebuilding), keep, roll, total: keep + roll,
     needs: rerollNeeds(pitch.n), last: rerollNeeds(pitch.n) == null, maxPitches: REROLL_NEEDS.length + 1,
     myVote: mine == null ? null : mine === 1 ? 'reroll' : 'proceed',
-    sheet: story.sheet ? `/media/${STORY_ID}/${story.sheet.file}?v=${Date.parse(story.createdAt)}` : null,
+    sheet: story.sheet ? `/media/${SID()}/${story.sheet.file}?v=${Date.parse(story.createdAt)}` : null,
     casting: (pitch.casting || []).map((slot, part) => {
-      const counts = tally(STORY_ID, heroKey(pitch.n, part), slot.candidates.length);
+      const counts = tally(SID(), heroKey(pitch.n, part), slot.candidates.length);
       return {
-        role: slot.candidates[0].role, image: slot.image ? `/media/${STORY_ID}/${slot.image.file}` : null, total: counts.reduce((a, b) => a + b, 0),
-        myVote: reader ? readVote(STORY_ID, heroKey(pitch.n, part), reader) : null,
+        role: slot.candidates[0].role, image: slot.image ? `/media/${SID()}/${slot.image.file}` : null, total: counts.reduce((a, b) => a + b, 0),
+        myVote: reader ? readVote(SID(), heroKey(pitch.n, part), reader) : null,
         candidates: slot.candidates.map((candidate, index) => ({ name: candidate.name, nature: candidate.nature, sheet: candidate.sheet || null, votes: counts[index] })),
       };
     }),
@@ -647,7 +657,7 @@ function pitchView(story, reader) {
 // Director: settle the pitch now, by the votes so far or by decree.
 export function settlePitch(choice = null) {
   idle();
-  const story = loadStory(STORY_ID);
+  const story = loadStory(SID());
   if (story?.status !== 'pitch' || story.pitch.rebuilding) throw bad('There is no pitch open.');
   if (choice === 'reroll' && rerollNeeds(story.pitch.n) == null) throw bad('This is the last pitch; it cannot be rolled again.');
   const next = decidePitch(story, choice === 'proceed' || choice === 'reroll' ? choice : null);
@@ -656,7 +666,7 @@ export function settlePitch(choice = null) {
 
 // One answer per reader per question, changeable until the vote closes.
 export function genesisVote(reader, questionId, option, label, address = null) {
-  const story = loadStory(STORY_ID);
+  const story = loadStory(SID());
   const refuse = message => Object.assign(new Error(message), { status: 409 });
   if (typeof questionId !== 'string' || typeof option !== 'number') throw Object.assign(new Error('Send the question as text and the option as a number.'), { status: 400 });
   if (story?.status !== 'genesis' || story.genesis.result) throw refuse('The founding vote is closed.');
@@ -666,11 +676,11 @@ export function genesisVote(reader, questionId, option, label, address = null) {
   if (label !== undefined && label !== question.options[option].label) throw refuse('The options changed. Have another look and vote again.');
   if (now() >= Date.parse(story.genesis.closesAt)) {
     // Same rule as a chapter poll: past the deadline with votes in, the count is about to happen.
-    if (story.genesis.questions.some(item => tally(STORY_ID, genesisKey(item.id), item.options.length).some(count => count > 0))) throw refuse('The founding vote has just closed.');
+    if (story.genesis.questions.some(item => tally(SID(), genesisKey(item.id), item.options.length).some(count => count > 0))) throw refuse('The founding vote has just closed.');
     saveStory({ ...story, genesis: { ...story.genesis, closesAt: iso(now() + story.genesis.minutes * 60_000), extended: story.genesis.extended + 1 } });
   }
   admit(story, genesisKey(questionId), reader, address);
-  castVote(STORY_ID, genesisKey(questionId), reader, option);
+  castVote(SID(), genesisKey(questionId), reader, option);
   genesisCache.at = 0;
 }
 
@@ -683,7 +693,7 @@ const SUGGESTIONS_PER_READER = 4; // per founding vote
 const SUGGESTIONS_PER_ADDRESS = 8;
 
 export function suggest(reader, questionId, label, detail, address = null) {
-  const story = loadStory(STORY_ID);
+  const story = loadStory(SID());
   const refuse = (message, status = 409) => Object.assign(new Error(message), { status });
   if (story?.status !== 'genesis' || story.genesis.result) throw refuse('The founding vote is closed.');
   if (story.genesis.fresh === 'wanted') throw refuse('The options for this vote are still being written. Try again in a minute.');
@@ -706,7 +716,7 @@ export function suggest(reader, questionId, label, detail, address = null) {
 
 // Director: approve (it becomes an option), reject, or take an approved one off the ballot again.
 export function moderate(id, verdict) {
-  const story = loadStory(STORY_ID);
+  const story = loadStory(SID());
   if (story?.status !== 'genesis' || story.genesis.result) throw bad('The founding vote is closed.');
   const all = story.genesis.suggestions || [];
   const item = all.find(entry => entry.id === id);
@@ -735,7 +745,7 @@ const genesisCache = { at: 0, counts: null };
 function genesisView(story, reader) {
   const { questions, result } = story.genesis;
   if (!genesisCache.counts || now() - genesisCache.at > 2000 || genesisCache.for !== story.createdAt) {
-    genesisCache.counts = questions.map(question => tally(STORY_ID, genesisKey(question.id), question.options.length));
+    genesisCache.counts = questions.map(question => tally(SID(), genesisKey(question.id), question.options.length));
     genesisCache.at = now(); genesisCache.for = story.createdAt;
   }
   return {
@@ -750,7 +760,7 @@ function genesisView(story, reader) {
         total: counts.reduce((a, b) => a + b, 0),
         pending: reader && !result ? (story.genesis.suggestions || []).filter(item => item.question === question.id && item.reader === reader && item.state === 'pending').map(item => item.label) : [],
         canSuggest: !result && question.options.filter(option => !option.removed).length < MAX_OPTIONS,
-        myVote: reader ? readVote(STORY_ID, genesisKey(question.id), reader) : null,
+        myVote: reader ? readVote(SID(), genesisKey(question.id), reader) : null,
         winner: result ? result[index].winner : null, by: result ? result[index].by : null,
       };
     }),
@@ -758,7 +768,7 @@ function genesisView(story, reader) {
 }
 
 async function runSetup({ owner, log }) {
-  let story = loadStory(STORY_ID);
+  let story = loadStory(SID());
   if (story.current >= 1) { // setup already happened; never roll the story back to chapter 1
     saveStory(withStatus(story, 'running'));
     return runChapter({ owner, log });
@@ -785,7 +795,7 @@ async function runSetup({ owner, log }) {
       const swap = value => story.recast.reduce((out, change) => out.split(change.from.name).join(change.to.name).split(change.from.name.split(' ')[0]).join(change.to.name.split(' ')[0]), value);
       words = Object.fromEntries(Object.keys(fields).filter(key => fields[key]).map(key => [key, swap(fields[key])]));
     }
-    story = { ...loadStory(STORY_ID), ...words, recast: null, recastDone: story.recast.map(change => `${change.from.name} -> ${change.to.name}`) };
+    story = { ...loadStory(SID()), ...words, recast: null, recastDone: story.recast.map(change => `${change.from.name} -> ${change.to.name}`) };
     saveStory(story);
     log({ step: 'recast', ok: true });
   }
@@ -801,33 +811,33 @@ async function runSetup({ owner, log }) {
       fence(owner);
       // A name of its own: pictures are cached by address for a year, and the story folder is reused by the next story.
       const file = `sheet-${randomBytes(3).toString('hex')}.${sheet.ext}`;
-      writeBytes(join(storyDir(STORY_ID), 'img', file), sheet.bytes);
+      writeBytes(join(storyDir(SID()), 'img', file), sheet.bytes);
       markCall(sheet.span, { file, verdict: 'kept', why: 'The cast sheet: sent along with every panel so the heroes look the same.' });
-      story = { ...loadStory(STORY_ID), sheet: { file, mediaType: sheet.mediaType } };
+      story = { ...loadStory(SID()), sheet: { file, mediaType: sheet.mediaType } };
       saveStory(story);
       log({ step: 'sheet', ok: true, cost: sheet.cost });
     } catch (error) {
       if (error instanceof LeaseLost) throw error;
-      story = { ...loadStory(STORY_ID), setupError: String(error.message || error).slice(0, 400) };
+      story = { ...loadStory(SID()), setupError: String(error.message || error).slice(0, 400) };
       saveStory(story);
       log({ step: 'sheet', ok: false, error: String(error.message || error) });
     }
   }
   fence(owner);
-  if (!loadChapter(STORY_ID, 1)) saveChapter(STORY_ID, { n: 1, state: 'generating', attempts: 0, errors: [], createdAt: iso(), chosen: null });
-  saveStory({ ...withStatus(loadStory(STORY_ID), 'running'), current: 1 });
+  if (!loadChapter(SID(), 1)) saveChapter(SID(), { n: 1, state: 'generating', attempts: 0, errors: [], createdAt: iso(), chosen: null });
+  saveStory({ ...withStatus(loadStory(SID()), 'running'), current: 1 });
   return runChapter({ owner, log });
 }
 
 async function runChapter({ owner, log }) {
-  let story = loadStory(STORY_ID);
-  let chapter = loadChapter(STORY_ID, story.current);
+  let story = loadStory(SID());
+  let chapter = loadChapter(SID(), story.current);
   if (!chapter || chapter.state !== 'generating') return { skipped: true };
   chapter.attempts += 1;
-  saveChapter(STORY_ID, chapter);
+  saveChapter(SID(), chapter);
   if (!progress) startProgress('chapter', chapter.chosen ? ['tally', 'write', 'paint', 'publish'] : ['write', 'paint', 'publish'], ['tally']);
   progress.chapter = chapter.n;
-  const pauseStory = reason => { const fresh = loadStory(STORY_ID); saveStory({ ...fresh, status: 'paused', resumeTo: fresh.status === 'paused' ? fresh.resumeTo : fresh.status, error: reason }); };
+  const pauseStory = reason => { const fresh = loadStory(SID()); saveStory({ ...fresh, status: 'paused', resumeTo: fresh.status === 'paused' ? fresh.resumeTo : fresh.status, error: reason }); };
   // Checked before any model call: a job that keeps dying with its instance must not retry (and pay) forever.
   if (!chapter.script && chapter.attempts > MAX_ATTEMPTS) {
     pauseStory(`Chapter ${chapter.n} could not be written in ${MAX_ATTEMPTS} attempts.`);
@@ -841,7 +851,7 @@ async function runChapter({ owner, log }) {
   if (chapter.attempts > 1) traceNote(`Attempt ${chapter.attempts} of ${MAX_ATTEMPTS}`, `An earlier job for this chapter stopped before it finished. This one picks up where that left off: ${chapter.script ? 'the script is kept' : 'the script is written again'}${chapter.images?.some(Boolean) ? `, ${chapter.images.filter(Boolean).length} finished picture(s) are kept` : ''}.`);
   const fail = (step, error) => {
     chapter.errors = [...(chapter.errors || []), { step, at: iso(), error: String(error.message || error).slice(0, 400) }].slice(-10);
-    saveChapter(STORY_ID, chapter);
+    saveChapter(SID(), chapter);
     log({ step, ok: false, error: String(error.message || error) });
   };
 
@@ -859,7 +869,7 @@ async function runChapter({ owner, log }) {
       chapter.level = written.level;
       chapter.levelLink = written.levelLink;
       chapter.sceneStart = written.sceneStart;
-      saveChapter(STORY_ID, chapter);
+      saveChapter(SID(), chapter);
       log({ step: 'write', ok: true, cost: written.cost, model: written.model, checks: written.checks });
     } catch (error) {
       if (error instanceof LeaseLost) throw error;
@@ -891,7 +901,7 @@ async function runChapter({ owner, log }) {
       visions[index] = done.vision;
       chapter.images = images;
       chapter.visions = visions;
-      saveChapter(STORY_ID, chapter);
+      saveChapter(SID(), chapter);
       log({ step: 'paint', panel: index + 1, ok: true, paints: done.paints });
     };
     phase('paint', { panels: images.map(image => (image ? 'done' : 'waiting')) });
@@ -905,12 +915,12 @@ async function runChapter({ owner, log }) {
     if (images.some(image => !image)) traceNote(images.some(Boolean) ? 'A panel has no picture of its own' : 'No picture could be painted', images.some(Boolean) ? `Panel ${images.map((image, index) => (image ? null : index + 1)).filter(Boolean).join(' and ')} failed every try, so the page shows panel 1's picture there.` : 'Every paint failed, so the chapter runs over the previous chapter\'s art and says so. A chapter is never skipped.', null, 'paint');
     if (!images.some(Boolean)) {
       chapter.artLate = true;
-      const previous = loadChapter(STORY_ID, chapter.n - 1);
+      const previous = loadChapter(SID(), chapter.n - 1);
       chapter.images = images.map((_, index) => previous?.images?.[index] || previous?.images?.[0] || null);
       chapter.visions = previous?.visions || null;
     }
     chapter.artDone = true;
-    saveChapter(STORY_ID, chapter);
+    saveChapter(SID(), chapter);
   }
 
   // 2b. Look at any picture that was not looked at while painting (a restarted job, borrowed
@@ -918,20 +928,20 @@ async function runChapter({ owner, log }) {
   if (!chapter.visions || chapter.visions.some((vision, index) => !vision && chapter.images?.[index])) {
     mark(chapter.n, 'look');
     const old = chapter.visions || [];
-    chapter.visions = await Promise.all(chapter.script.panels.map((_, index) => old[index] || look(loadStory(STORY_ID), chapter, index, log)));
+    chapter.visions = await Promise.all(chapter.script.panels.map((_, index) => old[index] || look(loadStory(SID()), chapter, index, log)));
     fence(owner);
-    saveChapter(STORY_ID, chapter);
+    saveChapter(SID(), chapter);
   }
 
   // 3. Publish and open the poll, or hold the chapter for the director when approval is on.
   mark(chapter.n, 'publish');
   phase('publish');
   fence(owner);
-  story = loadStory(STORY_ID);
+  story = loadStory(SID());
   if (story.review) {
     chapter.state = 'review';
     chapter.draftAt = iso();
-    saveChapter(STORY_ID, chapter);
+    saveChapter(SID(), chapter);
     traceNote('Held for the director', 'Approval is switched on, so the chapter waits on the desk as a draft instead of going out.');
     return { chapter: chapter.n, published: false, awaitingReview: true };
   }
@@ -946,7 +956,7 @@ function publish(story, chapter) {
   chapter.state = last ? 'closed' : 'open';
   chapter.publishedAt = iso();
   if (!last) chapter.closesAt = iso(now() + story.pollMinutes * 60_000);
-  saveChapter(STORY_ID, chapter);
+  saveChapter(SID(), chapter);
   saveStory({
     ...(last ? { ...story, status: 'ended', resumeTo: undefined } : withStatus(story, 'running')),
     ...sceneAfter(story, chapter),
@@ -986,7 +996,7 @@ const sceneBefore = (story, chapter) => (chapter.sceneStart !== undefined ? chap
 // own words to the painter about what to change.
 async function runRepaint({ owner, log }, n = null, only = null, wish = '') {
   const story = await ensureSheet(owner, log);
-  const chapter = loadChapter(STORY_ID, n || story.current);
+  const chapter = loadChapter(SID(), n || story.current);
   if (!chapter?.script) return { skipped: true };
   if (only != null && !chapter.script.panels[only]) return { skipped: true };
   const images = chapter.script.panels.map(() => null);
@@ -1008,25 +1018,25 @@ async function runRepaint({ owner, log }, n = null, only = null, wish = '') {
   // A panel that failed keeps its old picture.
   const merged = images.map((image, index) => image || chapter.images?.[index] || null);
   const visions = looked.map((vision, index) => vision || chapter.visions?.[index] || null);
-  const fresh = loadChapter(STORY_ID, chapter.n); // the director may have edited the text meanwhile
-  saveChapter(STORY_ID, { ...fresh, images: merged, visions, artLate: false, artDone: true });
+  const fresh = loadChapter(SID(), chapter.n); // the director may have edited the text meanwhile
+  saveChapter(SID(), { ...fresh, images: merged, visions, artLate: false, artDone: true });
   return { chapter: chapter.n, repainted: images.filter(Boolean).length };
 }
 
 const sheetReference = story => {
   if (!story.sheet) return [];
-  try { return [{ bytes: readFileSync(join(storyDir(STORY_ID), 'img', story.sheet.file)), mediaType: story.sheet.mediaType, file: story.sheet.file, what: 'the cast sheet' }]; } catch { return []; }
+  try { return [{ bytes: readFileSync(join(storyDir(SID()), 'img', story.sheet.file)), mediaType: story.sheet.mediaType, file: story.sheet.file, what: 'the cast sheet' }]; } catch { return []; }
 };
 const MEDIA = { png: 'image/png', jpg: 'image/jpeg', webp: 'image/webp' };
 const artReference = (image, what = 'panel 1 of this chapter, for place and light') => {
-  try { return [{ bytes: readFileSync(join(storyDir(STORY_ID), 'img', image.file)), mediaType: MEDIA[image.file.split('.').pop()] || 'image/png', file: image.file, what }]; } catch { return []; }
+  try { return [{ bytes: readFileSync(join(storyDir(SID()), 'img', image.file)), mediaType: MEDIA[image.file.split('.').pop()] || 'image/png', file: image.file, what }]; } catch { return []; }
 };
 // Saves the painter's original (kept as the reference for later panels) and, when it is a JPEG,
 // copies cropped to the panel's shape at the widths the page shows. Returns the image record.
 const artId = (n, index) => `c${String(n).padStart(4, '0')}-p${index + 1}-${randomBytes(3).toString('hex')}`;
 function saveArt(n, index, art, wide = index === 0) {
   const base = art.id || artId(n, index);
-  const dir = join(storyDir(STORY_ID), 'img');
+  const dir = join(storyDir(SID()), 'img');
   const file = `${base}.${art.ext}`;
   writeBytes(join(dir, file), art.bytes);
   let variants = [];
@@ -1043,15 +1053,15 @@ function saveArt(n, index, art, wide = index === 0) {
 // After the director changed the art style there is no model sheet in that style yet: paint one
 // (a single try) before the next picture, so the cast stays recognisable.
 async function ensureSheet(owner, log) {
-  let story = loadStory(STORY_ID);
+  let story = loadStory(SID());
   if (story.sheet || !story.sheetWanted || !story.cast?.length) return story;
   try {
     const sheet = await paint({ step: 'sheet', prompt: sheetPrompt(story), aspectRatio: '3:2' });
     fence(owner);
     const file = `sheet-${randomBytes(3).toString('hex')}.${sheet.ext}`;
-    writeBytes(join(storyDir(STORY_ID), 'img', file), sheet.bytes);
+    writeBytes(join(storyDir(SID()), 'img', file), sheet.bytes);
     markCall(sheet.span, { file, verdict: 'kept', why: 'The cast sheet: sent along with every panel so the heroes look the same.' });
-    story = { ...loadStory(STORY_ID), sheet: { file, mediaType: sheet.mediaType }, sheetWanted: false };
+    story = { ...loadStory(SID()), sheet: { file, mediaType: sheet.mediaType }, sheetWanted: false };
     saveStory(story);
     log({ step: 'sheet', ok: true });
   } catch (error) {
@@ -1066,7 +1076,7 @@ const MAX_REPAINTS = 2;
 // A discarded picture keeps its smallest copy, so the cost page can show what was paid for and thrown away.
 const dropArt = image => {
   for (const file of [image.file, ...(image.variants || []).slice(1).map(variant => variant.file)]) {
-    try { rmSync(join(storyDir(STORY_ID), 'img', file), { force: true }); } catch {}
+    try { rmSync(join(storyDir(SID()), 'img', file), { force: true }); } catch {}
   }
 };
 
@@ -1088,9 +1098,9 @@ async function paintChecked(story, chapter, index, first, fail, log, step = 'pai
     markCall(art.span, { file: thumb || image.file, ...(flaws ? { flaws: vision.anatomy.slice(0, 6) } : {}) });
     const spans = { [art.id]: art.span };
     if (best) spans[best.id] = best.span;
-    const discard = (id, why) => { appendCostNote({ at: iso(), story: STORY_ID, chapter: chapter.n, panel: index + 1, art: id, kept: false, why }); markCall(spans[id], { verdict: 'discarded', why: `Thrown away: ${why}.` }); };
-    if (flaws) appendCostNote({ at: iso(), story: STORY_ID, chapter: chapter.n, panel: index + 1, art: art.id, thumb, flaws: vision.anatomy.slice(0, 6) });
-    else if (thumb) appendCostNote({ at: iso(), story: STORY_ID, chapter: chapter.n, panel: index + 1, art: art.id, thumb });
+    const discard = (id, why) => { appendCostNote({ at: iso(), story: SID(), chapter: chapter.n, panel: index + 1, art: id, kept: false, why }); markCall(spans[id], { verdict: 'discarded', why: `Thrown away: ${why}.` }); };
+    if (flaws) appendCostNote({ at: iso(), story: SID(), chapter: chapter.n, panel: index + 1, art: art.id, thumb, flaws: vision.anatomy.slice(0, 6) });
+    else if (thumb) appendCostNote({ at: iso(), story: SID(), chapter: chapter.n, panel: index + 1, art: art.id, thumb });
     if (!best || flaws < best.flaws) { if (best) { dropArt(best.image); discard(best.id, 'a later attempt had fewer mistakes'); } best = { image, vision, flaws, id: art.id, span: art.span }; } else { dropArt(image); discard(art.id, 'an earlier attempt had fewer mistakes'); }
     if (!flaws) break;
     log({ step: 'anatomy', panel: index + 1, round: round + 1, problems: vision.anatomy });
@@ -1117,7 +1127,7 @@ async function paintLean(story, chapter, index, first, fail, log, budget) {
   let flaws = vision.failed ? 0 : vision.anatomy.length;
   let paints = 1;
   const thumbOf = img => img.variants?.[0]?.file || img.file;
-  appendCostNote({ at: iso(), story: STORY_ID, chapter: chapter.n, panel: index + 1, art: art.id, thumb: thumbOf(image), ...(flaws ? { flaws: vision.anatomy.slice(0, 6) } : {}) });
+  appendCostNote({ at: iso(), story: SID(), chapter: chapter.n, panel: index + 1, art: art.id, thumb: thumbOf(image), ...(flaws ? { flaws: vision.anatomy.slice(0, 6) } : {}) });
   markCall(art.span, { file: thumbOf(image), ...(flaws ? { flaws: vision.anatomy.slice(0, 6) } : {}) });
   let keptSpan = art.span;
   if (flaws && budget.edits > 0) {
@@ -1137,16 +1147,16 @@ async function paintLean(story, chapter, index, first, fail, log, budget) {
       const image2 = saveArt(chapter.n, index, edit, wide);
       const vision2 = await lookAt(image2, edit.id);
       const flaws2 = vision2.failed ? flaws : vision2.anatomy.length;
-      appendCostNote({ at: iso(), story: STORY_ID, chapter: chapter.n, panel: index + 1, art: edit.id, thumb: thumbOf(image2), ...(flaws2 ? { flaws: vision2.anatomy.slice(0, 6) } : {}) });
+      appendCostNote({ at: iso(), story: SID(), chapter: chapter.n, panel: index + 1, art: edit.id, thumb: thumbOf(image2), ...(flaws2 ? { flaws: vision2.anatomy.slice(0, 6) } : {}) });
       markCall(edit.span, { file: thumbOf(image2), ...(flaws2 ? { flaws: vision2.anatomy.slice(0, 6) } : {}) });
       if (flaws2 <= flaws) {
         dropArt(image);
-        appendCostNote({ at: iso(), story: STORY_ID, chapter: chapter.n, panel: index + 1, art: art.id, kept: false, why: 'the edit fixed it' });
+        appendCostNote({ at: iso(), story: SID(), chapter: chapter.n, panel: index + 1, art: art.id, kept: false, why: 'the edit fixed it' });
         markCall(art.span, { verdict: 'discarded', why: 'Thrown away: the edit of this picture was as clean or cleaner.' });
         image = image2; vision = vision2; flaws = flaws2; keptSpan = edit.span;
       } else {
         dropArt(image2);
-        appendCostNote({ at: iso(), story: STORY_ID, chapter: chapter.n, panel: index + 1, art: edit.id, kept: false, why: 'the edit made it worse' });
+        appendCostNote({ at: iso(), story: SID(), chapter: chapter.n, panel: index + 1, art: edit.id, kept: false, why: 'the edit made it worse' });
         markCall(edit.span, { verdict: 'discarded', why: 'Thrown away: the edit had more mistakes than the picture it edited.' });
       }
     }
@@ -1172,16 +1182,16 @@ function modelPrompt(story, extra) {
 }
 async function modelFor(story, extra, log = () => {}) {
   const key = modelKey(extra.name);
-  const known = loadStory(STORY_ID)?.models?.[key];
-  if (known) { try { return { name: extra.name, ref: { bytes: readFileSync(join(storyDir(STORY_ID), 'img', known.file)), mediaType: known.mediaType, file: known.file, what: `figure sheet: ${extra.name}` } }; } catch { return null; } }
+  const known = loadStory(SID())?.models?.[key];
+  if (known) { try { return { name: extra.name, ref: { bytes: readFileSync(join(storyDir(SID()), 'img', known.file)), mediaType: known.mediaType, file: known.file, what: `figure sheet: ${extra.name}` } }; } catch { return null; } }
   if (!modelJobs.has(key)) {
     modelJobs.set(key, (async () => {
       try {
         const art = await paint({ step: 'model', prompt: modelPrompt(story, extra), aspectRatio: '3:2' });
         const file = `model-${randomBytes(3).toString('hex')}.${art.ext}`;
-        writeBytes(join(storyDir(STORY_ID), 'img', file), art.bytes);
+        writeBytes(join(storyDir(SID()), 'img', file), art.bytes);
         markCall(art.span, { file, verdict: 'kept', why: `The figure sheet for ${extra.name}: every later picture that names it is painted from this.` });
-        const fresh = loadStory(STORY_ID);
+        const fresh = loadStory(SID());
         saveStory({ ...fresh, models: { ...(fresh.models || {}), [key]: { name: extra.name, look: extra.look, file, mediaType: art.mediaType } } });
         log({ step: 'model', ok: true, name: extra.name });
         return { name: extra.name, ref: { bytes: art.bytes, mediaType: art.mediaType, file, what: `figure sheet: ${extra.name}` } };
@@ -1196,9 +1206,9 @@ async function modelFor(story, extra, log = () => {}) {
 // it cannot be drawn: the panel is then painted from the words alone.
 function planReference(chapter, index) {
   try {
-    const bytes = planPicture(chapter.level, chapter.script.panels[index].stage, { camera: planCamera(loadStory(STORY_ID)) });
+    const bytes = planPicture(chapter.level, chapter.script.panels[index].stage, { camera: planCamera(loadStory(SID())) });
     const file = `plan-c${String(chapter.n).padStart(4, '0')}-p${index + 1}-${randomBytes(3).toString('hex')}.jpg`;
-    writeBytes(join(storyDir(STORY_ID), 'img', file), bytes);
+    writeBytes(join(storyDir(SID()), 'img', file), bytes);
     return { bytes, mediaType: 'image/jpeg', file, what: 'the floor plan of this panel' };
   } catch (error) { console.error('plan picture failed', error); return null; }
 }
@@ -1206,9 +1216,9 @@ function planReference(chapter, index) {
 // tried and removed (Lorentz, 2026-12-11: plan, sketch and painting disagreed; "it might just serve to confuse").
 // For the desk: a plan as the painter gets it, for one panel of a chapter or for a level alone.
 export function planImage({ chapter: n, panel, level: id }) {
-  const story = loadStory(STORY_ID);
+  const story = loadStory(SID());
   if (n != null) {
-    const chapter = loadChapter(STORY_ID, Number(n));
+    const chapter = loadChapter(SID(), Number(n));
     const stage = chapter?.script?.panels?.[Number(panel)]?.stage;
     return chapter?.level ? planPicture(chapter.level, stage || null, { camera: planCamera(story) }) : null;
   }
@@ -1236,7 +1246,7 @@ async function paintOne(story, chapter, index, first, fail, complaint = [], step
   const extras = [...Object.entries(story.extras || {}).map(([name, look]) => ({ name, look })), ...(chapter.script.extras || [])];
   // Whoever has been met before, or is marked as coming back, is painted from their own model sheet.
   const lastWord = name => modelKey(name).split(/\s+/).at(-1);
-  const returning = [...new Map((chapter.script.extras || []).concat(extras).filter(extra => picture.toLowerCase().includes(lastWord(extra.name)) && (extra.returns || story.extras?.[extra.name] || loadStory(STORY_ID)?.models?.[modelKey(extra.name)])).map(extra => [modelKey(extra.name), extra])).values()].slice(0, Math.max(0, Math.min(2, room - sheet.length - scene.length)));
+  const returning = [...new Map((chapter.script.extras || []).concat(extras).filter(extra => picture.toLowerCase().includes(lastWord(extra.name)) && (extra.returns || story.extras?.[extra.name] || loadStory(SID())?.models?.[modelKey(extra.name)])).map(extra => [modelKey(extra.name), extra])).values()].slice(0, Math.max(0, Math.min(2, room - sheet.length - scene.length)));
   const models = (await Promise.all(returning.map(extra => modelFor(story, extra)))).filter(Boolean);
   // The floor plan of this panel (camera and everyone marked), as the last reference picture,
   // with an index in words saying what each tag on it is and how to read it.
@@ -1602,7 +1612,7 @@ export function fortuneOf(d20) {
 function narratorPrompt(story, chapter) {
   const earlier = [];
   for (let n = 1; n < chapter.n; n += 1) {
-    const past = loadChapter(STORY_ID, n);
+    const past = loadChapter(SID(), n);
     if (past?.script) earlier.push(past);
   }
   const recaps = earlier.map(past => `Chapter ${past.n}, "${past.script.title}": ${past.script.recap}`);
@@ -1934,7 +1944,7 @@ async function designLevel(story, chapter, course, scene) {
   const levels = story.levels || {};
   const snapshot = level => ({ ...level, marks: (level.marks || []).filter(mark => mark.n < chapter.n) });
   const current = scene && levels[scene.level] ? snapshot(levels[scene.level]) : null;
-  const previous = loadChapter(STORY_ID, chapter.n - 1);
+  const previous = loadChapter(SID(), chapter.n - 1);
   const heroes = story.cast.map(member => member.name);
   // Who was on their way off the plan: the last way each person was heading for in the last
   // chapter on this plan, while they had not turned elsewhere since.
@@ -2012,7 +2022,7 @@ async function designLevel(story, chapter, course, scene) {
 // finished script and rewrites only words (caption, lines, picture, must), never where people stand.
 // It runs before the shot checker, so the camera has the last word on what the picture says.
 async function checkLogic(story, chapter, script, level) {
-  const before = chapter.n > 1 ? loadChapter(STORY_ID, chapter.n - 1)?.script : null;
+  const before = chapter.n > 1 ? loadChapter(SID(), chapter.n - 1)?.script : null;
   const picks = chapter.chosen?.picks?.length ? chapter.chosen.picks.map(pick => pick.label) : chapter.chosen?.label ? [chapter.chosen.label] : [];
   let reply;
   try {
@@ -2205,7 +2215,7 @@ async function writeLean(story, chapter) {
 }
 
 async function editLean(story, chapter, script, level) {
-  const before = chapter.n > 1 ? loadChapter(STORY_ID, chapter.n - 1)?.script : null;
+  const before = chapter.n > 1 ? loadChapter(SID(), chapter.n - 1)?.script : null;
   const picks = chapter.chosen?.picks?.length ? chapter.chosen.picks.map(pick => pick.label) : chapter.chosen?.label ? [chapter.chosen.label] : [];
   const state = story.state ? [story.state.place, story.state.supplies, story.state.forces, ...(story.state.people || []).map(one => `${one.name}: ${one.condition}`)].filter(Boolean).join(' / ') : '';
   const panels = script.panels.map((panel, index) => {
@@ -2246,14 +2256,14 @@ function addressMark(story, address) {
 }
 function admit(story, key, reader, address) {
   if (address == null) return; // callers inside the server (tests, tools) pass no address
-  if (!admitVoter(STORY_ID, key, addressMark(story, address), reader, config.votesPerAddress)) {
+  if (!admitVoter(SID(), key, addressMark(story, address), reader, config.votesPerAddress)) {
     throw Object.assign(new Error('Too many votes have come from your network for this poll. Yours may already be among them.'), { status: 429 });
   }
 }
 
 export function vote(reader, n, option, label, address = null, question = undefined) {
-  const story = loadStory(STORY_ID);
-  const chapter = story && loadChapter(STORY_ID, story.current);
+  const story = loadStory(SID());
+  const chapter = story && loadChapter(SID(), story.current);
   const refuse = message => Object.assign(new Error(message), { status: 409 });
   if (typeof n !== 'number' || typeof option !== 'number') throw Object.assign(new Error('Send the chapter and option as numbers.'), { status: 400 });
   if (!chapter || chapter.n !== n || chapter.state !== 'open') throw refuse('This poll is closed.');
@@ -2263,13 +2273,13 @@ export function vote(reader, n, option, label, address = null, question = undefi
     if (!ask || !Number.isInteger(option) || option < 0 || option >= ask.options.length) throw Object.assign(new Error('Unknown question or option.'), { status: 400 });
     if (label !== undefined && label !== ask.options[option].label) throw refuse('The options changed. Have another look and vote again.');
     if (now() >= Date.parse(chapter.closesAt)) {
-      if (asks.some((item, index) => tally(STORY_ID, askKey(n, index), item.options.length).some(count => count > 0))) throw refuse('This poll has just closed.');
+      if (asks.some((item, index) => tally(SID(), askKey(n, index), item.options.length).some(count => count > 0))) throw refuse('This poll has just closed.');
       chapter.closesAt = iso(now() + story.pollMinutes * 60_000);
       chapter.extended = (chapter.extended || 0) + 1;
-      saveChapter(STORY_ID, chapter);
+      saveChapter(SID(), chapter);
     }
     admit(story, n, reader, address);
-    castVote(STORY_ID, askKey(n, question), reader, option);
+    castVote(SID(), askKey(n, question), reader, option);
     tallyCache.delete(askKey(n, question));
     return;
   }
@@ -2280,13 +2290,13 @@ export function vote(reader, n, option, label, address = null, question = undefi
   if (now() >= Date.parse(chapter.closesAt)) {
     // Past the deadline with votes in: the tick is about to tally, so no vote may land now.
     // Past it with no votes at all: the poll would only be extended, so extend it here and let this vote in.
-    if (tally(STORY_ID, n, chapter.script.options.length).some(count => count > 0)) throw refuse('This poll has just closed.');
+    if (tally(SID(), n, chapter.script.options.length).some(count => count > 0)) throw refuse('This poll has just closed.');
     chapter.closesAt = iso(now() + story.pollMinutes * 60_000);
     chapter.extended = (chapter.extended || 0) + 1;
-    saveChapter(STORY_ID, chapter);
+    saveChapter(SID(), chapter);
   }
   admit(story, n, reader, address);
-  castVote(STORY_ID, n, reader, option);
+  castVote(SID(), n, reader, option);
   tallyCache.delete(n);
 }
 
@@ -2298,8 +2308,8 @@ export function vote(reader, n, option, label, address = null, question = undefi
 // says what the reader saw; `addSuperVote` counts a paid one, and answers false when the poll
 // closed meanwhile (the payment is then given back).
 function openPollFor(n, question, option) {
-  const story = loadStory(STORY_ID);
-  const chapter = story && loadChapter(STORY_ID, story.current);
+  const story = loadStory(SID());
+  const chapter = story && loadChapter(SID(), story.current);
   if (!chapter || chapter.n !== n || chapter.state !== 'open' || now() >= Date.parse(chapter.closesAt)) return null;
   const asks = asksOf(chapter);
   const options = asks ? (Number.isInteger(question) ? asks[question]?.options : null) : (question == null ? chapter.script.options : null);
@@ -2312,14 +2322,14 @@ export function superTarget(n, question, option, label, reader = null) {
   const found = openPollFor(n, question ?? null, option);
   if (!found) throw Object.assign(new Error('This poll is closed.'), { status: 409 });
   if (label !== undefined && label !== found.label) throw Object.assign(new Error('The options changed. Have another look and try again.'), { status: 409 });
-  if (!reader || readVote(STORY_ID, found.key, reader) !== option) throw Object.assign(new Error('Vote for this option first. Extra votes back the option you picked.'), { status: 409 });
+  if (!reader || readVote(SID(), found.key, reader) !== option) throw Object.assign(new Error('Vote for this option first. Extra votes back the option you picked.'), { status: 409 });
   return { story: storyKey(found.story), chapter: n, question: question ?? null, option, label: found.label, closesAt: found.chapter.closesAt };
 }
 export function addSuperVote(payment, target, votes) {
   const found = openPollFor(target.chapter, target.question, target.option);
   // The same poll, the same wording, the same story as when it was bought.
   if (!found || found.label !== target.label || storyKey(found.story) !== target.story) return false;
-  castSuperVote(STORY_ID, found.key, payment, target.option, votes);
+  castSuperVote(SID(), found.key, payment, target.option, votes);
   tallyCache.delete(found.key);
   return true;
 }
@@ -2327,7 +2337,7 @@ export function addSuperVote(payment, target, votes) {
 export function dropSuperVote(payment, target) {
   const found = openPollFor(target.chapter, target.question, target.option);
   if (!found || storyKey(found.story) !== target.story) return false;
-  removeSuperVote(STORY_ID, found.key, payment);
+  removeSuperVote(SID(), found.key, payment);
   tallyCache.delete(found.key);
   return true;
 }
@@ -2335,23 +2345,23 @@ export function dropSuperVote(payment, target) {
 // Closed polls whose winners have not been thanked yet (server/support.mjs gives each reader who
 // voted for a winning option a couple of votes). Only the last few chapters are looked at.
 export function unawardedWins() {
-  const story = loadStory(STORY_ID);
+  const story = loadStory(SID());
   if (!story?.current) return [];
   const owed = [];
   for (let n = Math.max(1, story.current - 5); n <= story.current; n += 1) {
-    const chapter = loadChapter(STORY_ID, n);
+    const chapter = loadChapter(SID(), n);
     if (!chapter?.result || chapter.awarded || chapter.state !== 'closed') continue;
     const asks = asksOf(chapter), key = storyKey(story);
     const wins = asks
       ? asks.map((_, index) => ({ winner: chapter.result.winners?.[index], poll: askKey(n, index), ref: `${key}:${n}:q${index + 1}` }))
       : [{ winner: chapter.result.winner, poll: n, ref: `${key}:${n}` }];
-    owed.push({ chapter: n, wins: wins.filter(win => Number.isInteger(win.winner)).map(win => ({ ref: win.ref, readers: votersFor(STORY_ID, win.poll, win.winner) })) });
+    owed.push({ chapter: n, wins: wins.filter(win => Number.isInteger(win.winner)).map(win => ({ ref: win.ref, readers: votersFor(SID(), win.poll, win.winner) })) });
   }
   return owed;
 }
 export function markAwarded(n) {
-  const chapter = loadChapter(STORY_ID, n);
-  if (chapter && !chapter.awarded) saveChapter(STORY_ID, { ...chapter, awarded: iso() });
+  const chapter = loadChapter(SID(), n);
+  if (chapter && !chapter.awarded) saveChapter(SID(), { ...chapter, awarded: iso() });
 }
 
 // The reader page asks for the tally on every refresh; counting means reading every vote file.
@@ -2360,7 +2370,7 @@ const tallyCache = new Map();
 function quickTally(n, size) {
   const hit = tallyCache.get(n);
   if (hit && hit.size === size && now() - hit.at < 2000) return hit.counts;
-  const counts = tally(STORY_ID, n, size);
+  const counts = tally(SID(), n, size);
   tallyCache.set(n, { counts, size, at: now() });
   return counts;
 }
@@ -2368,7 +2378,7 @@ function quickTally(n, size) {
 // What the reader gets per panel: its words, its picture and where the caption sits. The
 // painter's description stays behind. (chapter.image is the single-picture format of the first live story.)
 // For the page: the largest copy as src, every copy in srcset, and the size for layout.
-function imageOf(chapter, index, id = STORY_ID) {
+function imageOf(chapter, index, id = SID()) {
   const image = chapter.images?.[index] || chapter.images?.[0] || chapter.image;
   if (!image) return null;
   // A panel borrowing panel 1's picture shows it in another shape: send the largest copy only,
@@ -2381,7 +2391,7 @@ function imageOf(chapter, index, id = STORY_ID) {
 }
 // `keep` is what the page must not cover (faces) or should spare (figures, objects), as
 // fractions of the picture; the page places the bubbles itself, at the size it shows them.
-const withLayout = (chapter, id = STORY_ID) => chapter.script.panels.map((panel, index) => ({
+const withLayout = (chapter, id = SID()) => chapter.script.panels.map((panel, index) => ({
   shape: shapesOf(chapter.script)[index] || 'tall',
   caption: panel.caption, lines: panel.lines, image: imageOf(chapter, index, id),
   ground: chapter.visions?.[index]?.ground || null,
@@ -2394,7 +2404,7 @@ const withLayout = (chapter, id = STORY_ID) => chapter.script.panels.map((panel,
   // ...and when none of them names one, the weather on the story's state sheet sets the air.
   fx: panel.fx !== undefined ? cleanFx(panel.fx) : chapter.visions?.[index]?.fx || cleanFx(panel.shot?.effect) || fxFromWeather(chapter.script.state?.weather),
 }));
-const media = (image, id = STORY_ID) => (image ? `/media/${id}/${image.file}` : null);
+const media = (image, id = SID()) => (image ? `/media/${id}/${image.file}` : null);
 
 // ---- link previews -------------------------------------------------------------------------
 // What a shared link shows: the story, or one chapter of it, with a 1200 x 630 picture cut
@@ -2407,23 +2417,23 @@ function shareImage(chapter) {
   const image = chapter?.images?.[0];
   if (!image || !/\.jpg$/.test(image.file)) return null;
   const name = `og-${image.file.replace(/\.jpg$/, '')}.jpg`;
-  const dir = join(storyDir(STORY_ID), 'img');
+  const dir = join(storyDir(SID()), 'img');
   try {
     if (!existsSync(join(dir, name))) {
       const copy = makeCopy(readFileSync(join(dir, image.file)), 1200, 630);
       if (!copy) return null;
       writeBytes(join(dir, name), copy.bytes);
     }
-    return { src: `/media/${STORY_ID}/${name}`, w: 1200, h: 630 };
+    return { src: `/media/${SID()}/${name}`, w: 1200, h: 630 };
   } catch (error) { console.error('share image failed', error); return null; }
 }
 
 // n: a chapter number, or null for the story as a whole (its newest chapter's picture).
 export function shareView(n = null) {
-  const story = loadStory(STORY_ID);
+  const story = loadStory(SID());
   if (!story) return null;
   const chapters = [];
-  for (let i = 1; i <= story.current; i += 1) { const chapter = loadChapter(STORY_ID, i); if (published(chapter)) chapters.push(chapter); }
+  for (let i = 1; i <= story.current; i += 1) { const chapter = loadChapter(SID(), i); if (published(chapter)) chapters.push(chapter); }
   const newest = chapters.at(-1) || null;
   const chapter = n == null ? null : chapters.find(item => item.n === n) || null;
   const from = chapter || newest;
@@ -2443,7 +2453,7 @@ export function shareView(n = null) {
 }
 
 // What readers may know about the story itself: its goal and what the founding vote decided.
-const storyCard = (story, id = STORY_ID) => ({
+const storyCard = (story, id = SID()) => ({
   audio: story.audio ? { src: media(story.audio, id) } : null,
   key: storyKey(story), // tells one story from the next in the reader's own notes
   id: story.id, title: story.title, tagline: story.tagline, status: story.status, totalChapters: story.totalChapters, pollMinutes: story.pollMinutes,
@@ -2460,9 +2470,9 @@ const foundingOf = story => story.genesis.questions.map((question, index) => {
 
 // Everything the reader page needs, with nothing internal in it (no prompts, errors or seed).
 // `id` is the story's folder: the running story, or an archived one (read-only, no ballot).
-export function publicView(reader, id = STORY_ID) {
+export function publicView(reader, id = SID()) {
   const story = loadStory(id);
-  const archived = id !== STORY_ID;
+  const archived = id !== SID();
   if (!story) return { story: null, chapters: [], ballot: null, generating: !archived && Boolean(config.openrouterKey), time: iso() };
   const chapters = [];
   let ballot = null;
@@ -2488,22 +2498,22 @@ export function publicView(reader, id = STORY_ID) {
       ballot = {
         chapter: n, closesAt: chapter.closesAt, extended: chapter.extended || 0,
         questions: chapter.script.questions.map((ask, index) => {
-          const row = quickTally(askKey(n, index), ask.options.length), sup = superTally(STORY_ID, askKey(n, index), ask.options.length);
-          return { id: index, title: ask.about, prompt: '', options: ask.options.map((option, at) => ({ label: option.label, votes: row[at], superVotes: sup.votes[at], supers: sup.count[at] })), total: row.reduce((a, b) => a + b, 0), myVote: reader ? readVote(STORY_ID, askKey(n, index), reader) : null };
+          const row = quickTally(askKey(n, index), ask.options.length), sup = superTally(SID(), askKey(n, index), ask.options.length);
+          return { id: index, title: ask.about, prompt: '', options: ask.options.map((option, at) => ({ label: option.label, votes: row[at], superVotes: sup.votes[at], supers: sup.count[at] })), total: row.reduce((a, b) => a + b, 0), myVote: reader ? readVote(SID(), askKey(n, index), reader) : null };
         }),
       };
     } else if (chapter.state === 'open' && !archived) {
-      const counts = quickTally(n, chapter.script.options.length), sup = superTally(STORY_ID, n, chapter.script.options.length);
+      const counts = quickTally(n, chapter.script.options.length), sup = superTally(SID(), n, chapter.script.options.length);
       ballot = {
         chapter: n, closesAt: chapter.closesAt, extended: chapter.extended || 0, dilemma: chapter.script.dilemma || '',
         options: chapter.script.options.map((option, index) => ({ label: option.label, detail: option.detail, votes: counts[index], superVotes: sup.votes[index], supers: sup.count[index] })),
         total: counts.reduce((a, b) => a + b, 0),
-        myVote: reader ? readVote(STORY_ID, n, reader) : null,
+        myVote: reader ? readVote(SID(), n, reader) : null,
       };
     }
   }
   if (archived) return { story: { ...storyCard(story, id), status: 'archived', archivedAt: story.archivedAt || null }, archive: id, chapters, ballot: null, generating: false, time: iso() };
-  const current = loadChapter(STORY_ID, story.current);
+  const current = loadChapter(SID(), story.current);
   const founding = story.status === 'genesis' || (story.status === 'paused' && story.resumeTo === 'genesis');
   const hide = unnamed(story), picking = (story.status === 'pitch' || story.resumeTo === 'pitch') && story.pitch?.casting?.length;
   const card = storyCard(story);
@@ -2554,9 +2564,9 @@ export function archiveView(id) {
 
 // For the engine room on the page and /api/status.
 export function engineStatus() {
-  const story = loadStory(STORY_ID);
+  const story = loadStory(SID());
   if (!story) return null;
-  const current = loadChapter(STORY_ID, story.current);
+  const current = loadChapter(SID(), story.current);
   return {
     story: story.id, status: story.status, chapter: story.current, totalChapters: story.totalChapters,
     chapterState: current?.state || null, attempts: current?.attempts || story.setupAttempts || 0,
@@ -2569,20 +2579,20 @@ export function engineStatus() {
 // Every function here is called only behind the admin session check in server.mjs.
 
 const bad = (message, status = 409) => Object.assign(new Error(message), { status });
-const currentOf = story => (story ? loadChapter(STORY_ID, story.current) : null);
+const currentOf = story => (story ? loadChapter(SID(), story.current) : null);
 function idle() { if (leaseAlive()) throw bad('A generation job is running. Try again when it has finished.'); }
 
 export function directorView() {
-  const story = loadStory(STORY_ID);
+  const story = loadStory(SID());
   if (!story) return { story: null, chapters: [], jobRunning: leaseAlive(), time: iso() };
   const chapters = [];
   for (let n = 1; n <= story.current; n += 1) {
-    const chapter = loadChapter(STORY_ID, n);
+    const chapter = loadChapter(SID(), n);
     if (!chapter) continue;
     const options = chapter.script?.options || [];
     const asked = asksOf(chapter);
-    const askCounts = asked ? (chapter.result?.counts || asked.map((ask, index) => tally(STORY_ID, askKey(n, index), ask.options.length))) : null;
-    const counts = asked ? [] : chapter.result?.counts || (options.length ? tally(STORY_ID, n, options.length) : []);
+    const askCounts = asked ? (chapter.result?.counts || asked.map((ask, index) => tally(SID(), askKey(n, index), ask.options.length))) : null;
+    const counts = asked ? [] : chapter.result?.counts || (options.length ? tally(SID(), n, options.length) : []);
     chapters.push({
       n, state: chapter.state, script: chapter.script || null, images: (chapter.script?.panels || []).map((_, index) => imageOf(chapter, index)?.src || null),
       imageBytes: (chapter.images || []).map(image => (image ? (image.variants?.length ? image.variants.map(variant => variant.bytes) : [image.bytes || null]) : [])), artLate: Boolean(chapter.artLate),
@@ -2611,7 +2621,7 @@ export function directorView() {
 }
 
 export function setDials({ review, direction, nextNote, pollMinutes, budgetUsd, chapters, look, pollStyle, planCamera, painterGuide, pipeline }) {
-  const story = loadStory(STORY_ID);
+  const story = loadStory(SID());
   if (!story) throw bad('There is no story yet.');
   if (typeof review === 'boolean') story.review = review;
   if (typeof planCamera === 'boolean') story.planCamera = planCamera; // whether the painter's plan picture marks the camera
@@ -2646,7 +2656,7 @@ export function setDials({ review, direction, nextNote, pollMinutes, budgetUsd, 
   saveStory(story);
   // Turning approval off releases a draft that was waiting, or it would wait forever.
   const chapter = currentOf(story);
-  if (!story.review && chapter?.state === 'review' && !leaseAlive()) publish(loadStory(STORY_ID), chapter);
+  if (!story.review && chapter?.state === 'review' && !leaseAlive()) publish(loadStory(SID()), chapter);
 }
 
 // Manual generation: close the open poll now and write the next chapter. `choice` is
@@ -2654,7 +2664,7 @@ export function setDials({ review, direction, nextNote, pollMinutes, budgetUsd, 
 // storyline, or empty to go with the leading vote (the narrator's pick when nobody voted).
 export function generateNow(choice = {}) {
   idle();
-  const story = loadStory(STORY_ID);
+  const story = loadStory(SID());
   const chapter = currentOf(story);
   if (!story || story.status !== 'running' || chapter?.state !== 'open') throw bad('There is no open poll to close right now.');
   let forced = { leading: true };
@@ -2670,12 +2680,12 @@ export function generateNow(choice = {}) {
     forced = { option };
   }
   const next = closePoll(story, chapter, forced);
-  if (typeof choice.note === 'string' && choice.note.trim()) saveChapter(STORY_ID, { ...next, directorNote: text(choice.note, 1000) });
+  if (typeof choice.note === 'string' && choice.note.trim()) saveChapter(SID(), { ...next, directorNote: text(choice.note, 1000) });
   return dispatch('chapter', { chapter: next.n, by: 'director' }, runChapter); // null: the next tick starts it
 }
 
 function draftOf() {
-  const story = loadStory(STORY_ID);
+  const story = loadStory(SID());
   const chapter = currentOf(story);
   if (chapter?.state !== 'review') throw bad('There is no draft waiting for review.');
   return { story, chapter };
@@ -2686,7 +2696,7 @@ export function saveDraft(script) {
   const { story, chapter } = draftOf();
   const panels = Array.isArray(script?.panels) ? script.panels.map((panel, index) => ({ ...panel, shot: panel?.shot || chapter.script.panels[index]?.shot, stage: panel?.stage || chapter.script.panels[index]?.stage })) : script?.panels;
   const clean = validateScript({ ...script, panels, dilemma: script?.dilemma ?? chapter.script.dilemma, questions: script?.questions ?? chapter.script.questions, state: script?.state ?? chapter.script.state, layout: chapter.script.layout, tempo: script?.tempo ?? chapter.script.tempo, consequences: script?.consequences ?? chapter.script.consequences, recap: script?.recap || chapter.script.recap, facts: script?.facts ?? chapter.script.facts, changes: script?.changes ?? chapter.script.changes }, { last: isLast(story, chapter.n), level: chapter.level || null, start: chapter.sceneStart?.who || [], cast: story.cast.map(member => member.name) });
-  saveChapter(STORY_ID, { ...chapter, script: clean, editedAt: iso() });
+  saveChapter(SID(), { ...chapter, script: clean, editedAt: iso() });
 }
 
 export function publishDraft() {
@@ -2699,14 +2709,14 @@ export function publishDraft() {
 // designer apply. The newest chapter, if it uses this plan, is repainted from the new one.
 export function saveLevel(id, raw) {
   idle();
-  const story = loadStory(STORY_ID);
+  const story = loadStory(SID());
   const old = story?.levels?.[slug(id)];
   if (!old) throw bad('There is no floor plan with that id.');
   const { level, problems } = cleanLevel({ ...raw, marks: raw?.marks ?? old.marks, madeIn: old.madeIn }, old.id);
   if (problems.length) throw bad(`The plan was not saved: ${problems.slice(0, 4).join('; ')}.`);
   saveStory({ ...story, levels: { ...story.levels, [old.id]: level } });
   const chapter = currentOf(story);
-  if (chapter?.level?.id === old.id) saveChapter(STORY_ID, { ...chapter, level: { ...level, marks: level.marks.filter(mark => mark.n < chapter.n) } });
+  if (chapter?.level?.id === old.id) saveChapter(SID(), { ...chapter, level: { ...level, marks: level.marks.filter(mark => mark.n < chapter.n) } });
   return level;
 }
 
@@ -2714,7 +2724,7 @@ export function saveLevel(id, raw) {
 export function rewriteDraft(note) {
   idle();
   const { chapter } = draftOf();
-  saveChapter(STORY_ID, { ...chapter, state: 'generating', script: null, level: null, levelLink: null, images: null, visions: null, artDone: false, artLate: false, attempts: 0, errors: [], directorNote: text(note, 1000) });
+  saveChapter(SID(), { ...chapter, state: 'generating', script: null, level: null, levelLink: null, images: null, visions: null, artDone: false, artLate: false, attempts: 0, errors: [], directorNote: text(note, 1000) });
   return dispatch('chapter', { chapter: chapter.n, by: 'director', rewrite: true }, runChapter);
 }
 
@@ -2722,21 +2732,21 @@ export function rewriteDraft(note) {
 // With votes in, it stays, because those readers chose between the options as they were.
 export function rewriteChapter(note, force = false) {
   idle();
-  const story = loadStory(STORY_ID);
+  const story = loadStory(SID());
   const chapter = currentOf(story);
   if (!story || story.status !== 'running' || !chapter?.script || chapter.state !== 'open') throw bad('Only the newest chapter can be rewritten, while its poll is open.');
   // Votes normally protect a chapter. The director may still rewrite it on purpose; the votes
   // were about alternatives that will no longer exist, so they are thrown away.
   if (hasVotes(chapter)) {
     if (!force) throw bad('Readers have already voted on this chapter, so it stays as it is.');
-    for (const key of [chapter.n, ...[0, 1, 2].map(index => askKey(chapter.n, index))]) { clearVotes(STORY_ID, key); tallyCache.delete(key); }
+    for (const key of [chapter.n, ...[0, 1, 2].map(index => askKey(chapter.n, index))]) { clearVotes(SID(), key); tallyCache.delete(key); }
   }
   const facts = new Set(chapter.script.facts || []);
   // The place goes back to how the chapter found it: its own plan and its changes are dropped,
   // and the state of the world is the one the chapter before left (not this chapter's own ending).
   const levels = Object.fromEntries(Object.entries(story.levels || {}).filter(([, level]) => level.madeIn !== chapter.n).map(([id, level]) => [id, { ...level, marks: (level.marks || []).filter(mark => mark.n !== chapter.n), exits: (level.exits || []).map(({ leads, leadsIn, ...exit }) => (leadsIn === chapter.n ? exit : { ...exit, ...(leads ? { leads, leadsIn } : {}) })) }]));
-  saveStory({ ...story, facts: story.facts.filter(fact => !facts.has(fact)), marks: (story.marks || []).filter(mark => mark.n !== chapter.n), state: chapter.n > 1 ? loadChapter(STORY_ID, chapter.n - 1)?.script?.state || story.state || null : null, levels, scene: chapter.sceneStart !== undefined ? chapter.sceneStart : story.scene || null });
-  saveChapter(STORY_ID, { ...chapter, state: 'generating', script: null, level: null, levelLink: null, images: null, visions: null, artDone: false, artLate: false, attempts: 0, errors: [], closesAt: null, publishedAt: null, directorNote: text(note, 1000) });
+  saveStory({ ...story, facts: story.facts.filter(fact => !facts.has(fact)), marks: (story.marks || []).filter(mark => mark.n !== chapter.n), state: chapter.n > 1 ? loadChapter(SID(), chapter.n - 1)?.script?.state || story.state || null : null, levels, scene: chapter.sceneStart !== undefined ? chapter.sceneStart : story.scene || null });
+  saveChapter(SID(), { ...chapter, state: 'generating', script: null, level: null, levelLink: null, images: null, visions: null, artDone: false, artLate: false, attempts: 0, errors: [], closesAt: null, publishedAt: null, directorNote: text(note, 1000) });
   return dispatch('chapter', { chapter: chapter.n, by: 'director', rewrite: true }, runChapter);
 }
 
@@ -2758,19 +2768,19 @@ function musicPrompt(story) {
 }
 
 async function runSoundtrack({ log }) {
-  const story = loadStory(STORY_ID);
+  const story = loadStory(SID());
   if (!story?.world?.length) return { skipped: true };
   try {
     const made = await compose({ prompt: musicPrompt(story) });
     const file = `theme-${createHash('sha256').update(made.bytes).digest('hex').slice(0, 6)}.${made.ext}`;
-    writeBytes(join(storyDir(STORY_ID), 'img', file), made.bytes);
+    writeBytes(join(storyDir(SID()), 'img', file), made.bytes);
     markCall(made.span, { audio: file, verdict: 'kept', why: 'The story\'s theme, looped quietly for readers who switch the sound on.' });
-    const fresh = loadStory(STORY_ID);
+    const fresh = loadStory(SID());
     saveStory({ ...fresh, audio: { file, mediaType: made.mediaType, bytes: made.bytes.length, model: made.model, at: iso() }, audioError: null });
     log({ step: 'music', ok: true, cost: made.cost, bytes: made.bytes.length });
     return { soundtrack: file, costUsd: made.cost };
   } catch (error) {
-    const fresh = loadStory(STORY_ID);
+    const fresh = loadStory(SID());
     saveStory({ ...fresh, audioError: String(error.message || error).slice(0, 300) });
     log({ step: 'music', ok: false, error: String(error.message || error) });
     throw error;
@@ -2781,13 +2791,13 @@ async function runSoundtrack({ log }) {
 // should sound). Works while the story is paused; it writes no chapter.
 export function makeSoundtrack(note) {
   idle();
-  const story = loadStory(STORY_ID);
+  const story = loadStory(SID());
   if (!story?.world?.length) throw bad('There is no story to score yet.');
   if (note !== undefined) saveStory({ ...story, soundNote: text(note, 300) });
   return dispatch('soundtrack', {}, runSoundtrack);
 }
 export function removeSoundtrack() {
-  const story = loadStory(STORY_ID);
+  const story = loadStory(SID());
   if (story) saveStory({ ...story, audio: null });
 }
 
@@ -2796,37 +2806,37 @@ const storyKey = story => createHash('sha256').update(`${story.seed}:key`).diges
 
 // Every vote this voting id cast in the running story, oldest first, with how it went.
 export function voteHistory(reader) {
-  const story = loadStory(STORY_ID);
+  const story = loadStory(SID());
   if (!story || !reader) return [];
   const rows = [];
   for (let n = 1; n <= story.current; n += 1) {
-    const chapter = loadChapter(STORY_ID, n);
+    const chapter = loadChapter(SID(), n);
     if (!chapter?.script || !chapter.publishedAt) continue;
     const asks = asksOf(chapter);
     const add = (about, options, picked, winner) => { if (picked != null && options[picked]) rows.push({ chapter: n, title: chapter.script.title, about, label: options[picked].label, open: chapter.state === 'open', won: chapter.result ? winner === picked : null }); };
-    if (asks) asks.forEach((ask, index) => add(ask.about, ask.options, readVote(STORY_ID, askKey(n, index), reader), chapter.result?.winners?.[index]));
-    else add(chapter.script.dilemma || 'The decision', chapter.script.options, readVote(STORY_ID, n, reader), chapter.result?.winner);
+    if (asks) asks.forEach((ask, index) => add(ask.about, ask.options, readVote(SID(), askKey(n, index), reader), chapter.result?.winners?.[index]));
+    else add(chapter.script.dilemma || 'The decision', chapter.script.options, readVote(SID(), n, reader), chapter.result?.winner);
   }
   return rows;
 }
 
 // A chapter a reader may keep as a favourite: it must be out.
 export function favoriteTarget(n) {
-  const story = loadStory(STORY_ID);
-  const chapter = story && Number.isInteger(n) ? loadChapter(STORY_ID, n) : null;
+  const story = loadStory(SID());
+  const chapter = story && Number.isInteger(n) ? loadChapter(SID(), n) : null;
   if (!chapter?.script || !chapter.publishedAt) throw bad('Unknown chapter.', 404);
   return { story: storyKey(story), storyTitle: story.title, n, title: chapter.script.title };
 }
-export const currentStoryKey = () => { const story = loadStory(STORY_ID); return story ? storyKey(story) : null; };
+export const currentStoryKey = () => { const story = loadStory(SID()); return story ? storyKey(story) : null; };
 
 // Comments: readers argue for an alternative while the poll is open. Text only, short, a few
 // per reader; the author and the director can remove one.
-const commentsFile = (n, id = STORY_ID) => join(storyDir(id), 'comments', `${n}.json`);
-const commentsOf = (chapter, id = STORY_ID) => (readJson(commentsFile(chapter.n, id))?.comments || []).map(item => ({ id: item.id, by: item.user, name: item.name, question: item.question, option: item.option, label: item.label, text: item.text, at: item.at }));
+const commentsFile = (n, id = SID()) => join(storyDir(id), 'comments', `${n}.json`);
+const commentsOf = (chapter, id = SID()) => (readJson(commentsFile(chapter.n, id))?.comments || []).map(item => ({ id: item.id, by: item.user, name: item.name, question: item.question, option: item.option, label: item.label, text: item.text, at: item.at }));
 const lastComment = new Map(); // user -> time
 export function addComment(user, n, { question, option, text: words }) {
-  const story = loadStory(STORY_ID);
-  const chapter = story && loadChapter(STORY_ID, story.current);
+  const story = loadStory(SID());
+  const chapter = story && loadChapter(SID(), story.current);
   if (!chapter || chapter.n !== n || chapter.state !== 'open') throw bad('Comments are open while the poll is open.');
   const body = text(words, 400);
   if (body.length < 3) throw bad('Write a few words.', 400);
@@ -2855,18 +2865,18 @@ export function removeComment(n, id, user = null) {
 // Moderation: every comment on the running story, newest first, with its author's id.
 export function allComments(limit = 100) {
   let files = [];
-  try { files = readdirSync(join(storyDir(STORY_ID), 'comments')).filter(name => /^\d+\.json$/.test(name)); } catch {}
+  try { files = readdirSync(join(storyDir(SID()), 'comments')).filter(name => /^\d+\.json$/.test(name)); } catch {}
   const rows = [];
-  for (const name of files) for (const item of readJson(join(storyDir(STORY_ID), 'comments', name))?.comments || []) rows.push({ chapter: Number(name.slice(0, -5)), id: item.id, by: item.user, name: item.name, label: item.label, text: item.text, at: item.at });
+  for (const name of files) for (const item of readJson(join(storyDir(SID()), 'comments', name))?.comments || []) rows.push({ chapter: Number(name.slice(0, -5)), id: item.id, by: item.user, name: item.name, label: item.label, text: item.text, at: item.at });
   return rows.sort((a, b) => String(b.at).localeCompare(String(a.at))).slice(0, limit);
 }
 export const commentsBy = userId => allComments(100_000).filter(item => item.by === userId);
 // Removes everything one user wrote on the running story. Returns how many comments went.
 export function removeCommentsBy(userId) {
   let files = [], removed = 0;
-  try { files = readdirSync(join(storyDir(STORY_ID), 'comments')).filter(name => /^\d+\.json$/.test(name)); } catch {}
+  try { files = readdirSync(join(storyDir(SID()), 'comments')).filter(name => /^\d+\.json$/.test(name)); } catch {}
   for (const name of files) {
-    const file = join(storyDir(STORY_ID), 'comments', name);
+    const file = join(storyDir(SID()), 'comments', name);
     const comments = readJson(file)?.comments || [];
     const kept = comments.filter(item => item.user !== userId);
     if (kept.length !== comments.length) { removed += comments.length - kept.length; writeJson(file, { comments: kept }); }
@@ -2875,7 +2885,7 @@ export function removeCommentsBy(userId) {
 }
 // What one reader proposed for the founding vote, and rejecting all of it that is still shown.
 export function suggestionsBy(reader) {
-  const story = loadStory(STORY_ID);
+  const story = loadStory(SID());
   return (story?.genesis?.suggestions || []).filter(item => item.reader === reader).map(({ id, question, label, detail, state, at }) => ({ id, question, label, detail, state, at }));
 }
 export function rejectSuggestionsBy(reader) {
@@ -2888,7 +2898,7 @@ export function rejectSuggestionsBy(reader) {
 // spots: one [x, y] per piece (the caption if there is one, then the lines), as fractions of
 // the frame; null goes back to automatic placement. Works on any chapter; costs nothing.
 export function setLetters(n, index, spots) {
-  const chapter = loadChapter(STORY_ID, Number(n));
+  const chapter = loadChapter(SID(), Number(n));
   const panel = chapter?.script?.panels?.[index];
   if (!panel) throw bad('Unknown chapter or panel.', 400);
   const pieces = (panel.caption ? 1 : 0) + (panel.lines?.length || 0);
@@ -2898,12 +2908,12 @@ export function setLetters(n, index, spots) {
     placed = spots.map(([x, y]) => [Math.round(x * 10000) / 10000, Math.round(y * 10000) / 10000]);
   }
   const panels = chapter.script.panels.map((item, i) => (i === index ? { ...item, placed } : item));
-  saveChapter(STORY_ID, { ...chapter, script: { ...chapter.script, panels } });
+  saveChapter(SID(), { ...chapter, script: { ...chapter.script, panels } });
 }
 
 // The director sets or clears the moving effect on a published panel.
 export function setEffect(n, index, effect, at = null, wind = null, sfx = undefined) {
-  const chapter = loadChapter(STORY_ID, Number(n));
+  const chapter = loadChapter(SID(), Number(n));
   const panel = chapter?.script?.panels?.[index];
   if (!panel) throw bad('Unknown chapter or panel.', 400);
   const value = String(effect || 'none').toLowerCase();
@@ -2913,13 +2923,13 @@ export function setEffect(n, index, effect, at = null, wind = null, sfx = undefi
   const fx = cleanFx({ kind: value, at: at ?? seen?.at, wind: wind ?? seen?.wind }); // null = no effect, by the director's choice
   const word = sfx === undefined ? undefined : text(sfx, 12);
   const panels = chapter.script.panels.map((item, i) => (i === index ? { ...item, fx, ...(word === undefined ? {} : { sfx: word }) } : item));
-  saveChapter(STORY_ID, { ...chapter, script: { ...chapter.script, panels } });
+  saveChapter(SID(), { ...chapter, script: { ...chapter.script, panels } });
 }
 
 export function repaint(n = null, panel = null, note = '') {
   idle();
-  const story = loadStory(STORY_ID);
-  const chapter = n ? loadChapter(STORY_ID, Number(n)) : currentOf(story);
+  const story = loadStory(SID());
+  const chapter = n ? loadChapter(SID(), Number(n)) : currentOf(story);
   if (!chapter?.script || !['review', 'open', 'closed'].includes(chapter.state)) throw bad('That chapter has no script to paint from.');
   const only = panel == null ? null : Number(panel) - 1; // panels are numbered from 1 on the desk
   if (only != null && !chapter.script.panels[only]) throw bad('That chapter has no such panel.', 400);
@@ -2931,11 +2941,11 @@ export function repaint(n = null, panel = null, note = '') {
 // painted again with each of a few painter set-ups (what guides the layout, which painter), each
 // picture put through the same check as the real ones. The chapter's own art is never touched;
 // the results are listed on the Levels tab. Kept in trials.json beside the story, newest first.
-const trialsFile = () => join(storyDir(STORY_ID), 'trials.json');
-export const trialsView = () => ({ trials: (readJson(trialsFile()) || []).map(item => ({ ...item, media: `/media/${STORY_ID}/` })) });
+const trialsFile = () => join(storyDir(SID()), 'trials.json');
+export const trialsView = () => ({ trials: (readJson(trialsFile()) || []).map(item => ({ ...item, media: `/media/${SID()}/` })) });
 export function trial(n, panel, setups = [], stage = null) {
   idle();
-  const saved = loadChapter(STORY_ID, Number(n));
+  const saved = loadChapter(SID(), Number(n));
   const index = Number(panel) - 1;
   if (!saved?.script?.panels?.[index]) throw bad('That chapter has no such panel.', 400);
   // The director may try the panel with another staging (a camera that can see the people).
@@ -2964,10 +2974,102 @@ export function trial(n, panel, setups = [], stage = null) {
   });
 }
 
+// ---- consistency benchmark (server/bench.mjs) ---------------------------------------------
+// The fixed story painted by the live pipeline in its own folder, then judged chapter by chapter
+// against fixed statements. Runs are kept in stories/bench/runs, newest first on the desk.
+const benchRunsDir = () => join(storyDir(BENCH_ID), 'runs');
+const benchKey = () => createHash('sha256').update(JSON.stringify([BENCH_STORY.look, BENCH_STORY.cast])).digest('hex').slice(0, 12);
+const MODEL_ID = /^[a-z0-9][\w.-]*\/[\w.:-]+$/i;
+export function benchView() {
+  let files = [];
+  try { files = readdirSync(benchRunsDir()).filter(name => name.endsWith('.json')).sort().reverse(); } catch {}
+  const runs = files.slice(0, 30).map(name => readJson(join(benchRunsDir(), name))).filter(Boolean);
+  return {
+    story: { title: BENCH_STORY.title, tagline: BENCH_STORY.tagline, look: BENCH_STORY.look, cast: BENCH_STORY.cast, version: BENCH_VERSION, chapters: BENCH_CHAPTERS.map(chapter => ({ n: chapter.n, title: chapter.title, recap: chapter.recap, panels: chapter.panels.map(panel => ({ picture: panel.picture, caption: panel.caption, lines: panel.lines, must: panel.must, truth: panel.truth, size: panel.shot.size })), story: chapter.story })) },
+    sheet: loadStory(BENCH_ID)?.sheet?.file || null,
+    runs, media: `/media/${BENCH_ID}/`, models: modelNames(), running: leaseAlive(),
+  };
+}
+export function bench({ chapters = null, models = {}, freshSheet = false } = {}) {
+  idle();
+  const costs = costSummary();
+  if (costs.monthUsd >= costs.budgetUsd) throw bad(`This month's budget of $${costs.budgetUsd.toFixed(2)} is used up.`, 400);
+  const pick = (Array.isArray(chapters) && chapters.length ? chapters.map(Number) : BENCH_CHAPTERS.map(chapter => chapter.n)).filter(n => BENCH_CHAPTERS.some(chapter => chapter.n === n));
+  if (!pick.length) throw bad('Name chapters of the benchmark story.', 400);
+  const ai = Object.fromEntries(Object.entries(models || {}).filter(([role, id]) => ['image', 'vision'].includes(role) && MODEL_ID.test(String(id || ''))).map(([role, id]) => [role, String(id)]));
+  // The story folder is kept between runs so the cast sheet is the same for every run (one less
+  // thing that varies); it is painted again only when the cast or the look changes, or on request.
+  // Written before the job starts, so the run's record knows which story it belongs to.
+  const old = loadStory(BENCH_ID);
+  const keep = old && old.key === benchKey() && !(freshSheet === true);
+  saveStory({
+    id: BENCH_ID, key: benchKey(), createdAt: keep ? old.createdAt : iso(), title: `Benchmark: ${BENCH_STORY.title}`, tagline: BENCH_STORY.tagline,
+    look: BENCH_STORY.look, cast: BENCH_STORY.cast, extras: {}, facts: [], marks: [], levels: {}, scene: null, state: null,
+    status: 'bench', review: true, pipeline: 'lean', current: pick[0], pollMinutes: 60, totalChapters: null,
+    sheet: keep ? old.sheet || null : null, sheetWanted: !(keep && old.sheet), ai,
+  });
+  return dispatch('bench', { chapters: pick, models: ai, freshSheet: freshSheet === true, by: 'director' }, ({ owner, log }) => runBench({ owner, log }, pick, ai, freshSheet === true), BENCH_ID);
+}
+async function runBench({ owner, log }, pick, ai, freshSheet) {
+  const id = jobNow;
+  const started = iso();
+  const old = loadStory(BENCH_ID), keep = Boolean(old?.sheet) && !old.sheetWanted;
+  traceNote('Consistency benchmark', `The fixed story "${BENCH_STORY.title}" (version ${BENCH_VERSION}), chapters ${pick.join(', ')}, painted by the live painting pipeline: no planner, no narrator, the panels are written by hand. Then a judge reads each chapter's pictures against fixed statements.`, { painter: modelOf('image').id, check: modelOf('vision').id, overrides: ai, sheet: keep && old.sheet ? 'kept from an earlier run' : 'painted for this run' });
+  const chapters = [];
+  for (const n of pick) {
+    const spec = BENCH_CHAPTERS.find(chapter => chapter.n === n);
+    const level = benchLevel(spec.plan);
+    const before = BENCH_CHAPTERS.find(chapter => chapter.n === n - 1);
+    const start = before && before.plan === spec.plan ? (before.panels.at(-1).stage.who || []) : [];
+    const script = validateScript(benchRaw(spec), { last: true, strict: true, known: BENCH_STORY.title, cast: BENCH_STORY.cast.map(c => c.name), level, start, layout: spec.layout });
+    saveStory({ ...loadStory(BENCH_ID), current: n });
+    saveChapter(BENCH_ID, { n, state: 'generating', attempts: 0, createdAt: iso(), script, textModel: 'written by hand', level, sceneStart: null, levelLink: null, plan: null });
+    progress = null;
+    await runChapter({ owner, log });
+    fence(owner);
+    const done = loadChapter(BENCH_ID, n);
+    const panels = done.script.panels.map((panel, index) => {
+      const image = done.images?.[index];
+      return { picture: panel.picture, caption: panel.caption, lines: panel.lines, must: panel.must, size: panel.shot.size, file: image ? (image.variants?.find(variant => variant.w >= 800) || image).file : null, paints: done.visions?.[index]?.paints || (image ? 1 : 0), misses: done.visions?.[index]?.anatomy || [] };
+    });
+    // The judge: this chapter's three pictures (and the last panel before, for reference).
+    const prior = chapters.at(-1)?.panels.at(-1)?.file || null;
+    const asked = judgePrompt(spec, { previous: Boolean(prior) });
+    const pictures = [...(prior ? [{ file: prior, what: 'the last panel of the chapter before' }] : []), ...panels.map((panel, index) => ({ file: panel.file, what: `panel ${index + 1}` }))]
+      .flatMap(one => (one.file ? artReference({ file: one.file }, one.what) : []));
+    let judged = { results: asked.statements.map(one => ({ ...one, shown: false, why: 'not judged' })), breaks: [] }, judgeModel = null, failed = null;
+    try {
+      const reply = await chatJson({ step: 'look', system: asked.system, user: asked.user, images: pictures, temperature: 0, maxTokens: 5000, reasoning: 'low', tag: { bench: true, judge: true } });
+      judged = readJudge(reply.value, asked.statements);
+      judgeModel = reply.model;
+      const missed = judged.results.filter(one => !one.shown);
+      markCall(reply.span, missed.length || judged.breaks.length ? { verdict: 'flawed', why: `${judged.results.length - missed.length} of ${judged.results.length} statements hold. ${missed.map(one => `${one.panel ? `Panel ${one.panel}` : 'Chapter'}: ${one.item}`).join('; ')}`.slice(0, 600), flaws: missed.map(one => one.item).slice(0, 6) } : { verdict: 'clean', why: `All ${judged.results.length} statements hold.` });
+    } catch (error) { failed = String(error.message || error).slice(0, 300); log({ step: 'bench-judge', ok: false, error: failed }); }
+    chapters.push({ n, title: spec.title, panels, ...judged, judgeModel, ...(failed ? { judgeError: failed } : {}) });
+    traceNote(`Chapter ${n} judged`, `${judged.results.filter(one => one.shown).length} of ${judged.results.length} statements hold.`, { failed: judged.results.filter(one => !one.shown).map(one => `${one.panel ? `panel ${one.panel}` : 'chapter'}: ${one.item} (${one.why})`), breaks: judged.breaks });
+  }
+  const costUsd = Math.round(readCosts(BENCH_ID).filter(entry => entry.job === id).reduce((sum, entry) => sum + (entry.costUsd || 0), 0) * 1e4) / 1e4;
+  const story = loadStory(BENCH_ID);
+  const record = { id, at: started, endedAt: iso(), version: BENCH_VERSION, chapters, score: benchScore(chapters), costUsd, models: { painter: modelOf('image').id, check: modelOf('vision').id }, overrides: ai, sheet: story.sheet?.file || null };
+  writeJson(join(benchRunsDir(), `${started.replace(/[^0-9]/g, '').slice(0, 14)}-${id}.json`), record);
+  pruneBench();
+  return { score: record.score, costUsd };
+}
+// Keeps the panel pictures of the newest runs only; the records themselves are small and stay.
+function pruneBench(keep = 12) {
+  let files = [], all = [];
+  const dir = join(storyDir(BENCH_ID), 'img');
+  try { files = readdirSync(benchRunsDir()).filter(name => name.endsWith('.json')).sort().reverse(); all = readdirSync(dir); } catch { return; }
+  if (files.length <= keep) return;
+  const art = file => file.match(/^(c\d{4}-p\d+-[0-9a-f]+)/)?.[1] || null;
+  const live = new Set(files.slice(0, keep).flatMap(name => (readJson(join(benchRunsDir(), name))?.chapters || []).flatMap(chapter => (chapter.panels || []).map(panel => art(panel.file || '')))));
+  for (const file of all) if (art(file) && !live.has(art(file))) { try { rmSync(join(dir, file), { force: true }); } catch {} }
+}
+
 // Director: write (or rewrite) the heroes' character sheets for a story that is already under
 // way, and their looks from the sheets. The cast's model sheet is painted again afterwards.
 async function runCast({ owner, log }, note) {
-  const story = loadStory(STORY_ID);
+  const story = loadStory(SID());
   if (!story?.cast?.length) return { skipped: true };
   const reply = await chatJson({
     step: 'cast', maxTokens: 6000, temperature: 0.4, reasoning: 'low',
@@ -2987,7 +3089,7 @@ async function runCast({ owner, log }, note) {
   });
   fence(owner);
   const written = Array.isArray(reply.value?.cast) ? reply.value.cast : [];
-  const fresh = loadStory(STORY_ID);
+  const fresh = loadStory(SID());
   let changed = 0;
   const cast = fresh.cast.map(member => {
     const mine = written.find(item => text(item?.name, 50).split(' ')[0].toLowerCase() === member.name.split(' ')[0].toLowerCase());
@@ -3006,7 +3108,7 @@ async function runCast({ owner, log }, note) {
 }
 export function writeSheets(note) {
   idle();
-  const story = loadStory(STORY_ID);
+  const story = loadStory(SID());
   if (!story?.cast?.length) throw bad('There is no cast yet.');
   return dispatch('cast', {}, job => runCast(job, text(note, 600)));
 }
@@ -3016,16 +3118,16 @@ export function writeSheets(note) {
 export function relayout() {
   idle();
   return dispatch('relayout', {}, async ({ owner, log }) => {
-    const story = loadStory(STORY_ID);
+    const story = loadStory(SID());
     let done = 0;
     for (let n = 1; n <= story.current; n += 1) {
-      const chapter = loadChapter(STORY_ID, n);
+      const chapter = loadChapter(SID(), n);
       // Always the newest chapter; older ones only when they were never looked at properly.
       if (!chapter?.script || !chapter.images?.some(Boolean) || (n !== story.current && chapter.visions && !chapter.visions.some(vision => !vision || vision.failed || !vision.anatomy))) continue;
       mark(n, 'look');
       const visions = await lookAll(story, chapter, log);
       fence(owner);
-      saveChapter(STORY_ID, { ...loadChapter(STORY_ID, n), visions });
+      saveChapter(SID(), { ...loadChapter(SID(), n), visions });
       done += 1;
     }
     return { analysed: done };
@@ -3035,7 +3137,7 @@ export function relayout() {
 // Ballot edits on the open poll. An option that already has votes keeps its wording: changing
 // what people voted for after the fact would falsify the vote.
 export function editOption(index, { label, detail, question }) {
-  const story = loadStory(STORY_ID);
+  const story = loadStory(SID());
   const chapter = currentOf(story);
   if (chapter?.state !== 'open') throw bad('There is no open poll.');
   const asks = asksOf(chapter);
@@ -3044,9 +3146,9 @@ export function editOption(index, { label, detail, question }) {
     const wording = text(label, 140);
     if (!ask || !Number.isInteger(index) || index < 0 || index >= ask.options.length) throw bad('Unknown question or alternative.', 400);
     if (!wording) throw bad('An alternative needs its sentence.', 400);
-    if (tally(STORY_ID, askKey(chapter.n, question), ask.options.length)[index] > 0) throw bad('That alternative already has votes, so its wording is locked.');
+    if (tally(SID(), askKey(chapter.n, question), ask.options.length)[index] > 0) throw bad('That alternative already has votes, so its wording is locked.');
     ask.options[index] = { label: wording };
-    saveChapter(STORY_ID, chapter);
+    saveChapter(SID(), chapter);
     tallyCache.delete(askKey(chapter.n, question));
     return;
   }
@@ -3059,24 +3161,24 @@ export function editOption(index, { label, detail, question }) {
     options.push(clean);
   } else {
     if (!Number.isInteger(index) || index < 0 || index >= options.length) throw bad('Unknown option.', 400);
-    if (tally(STORY_ID, chapter.n, options.length)[index] > 0) throw bad('That option already has votes, so its wording is locked.');
+    if (tally(SID(), chapter.n, options.length)[index] > 0) throw bad('That option already has votes, so its wording is locked.');
     options[index] = clean;
   }
-  saveChapter(STORY_ID, chapter);
+  saveChapter(SID(), chapter);
   tallyCache.delete(chapter.n);
 }
 
 export function setPaused(paused) {
-  const story = loadStory(STORY_ID);
+  const story = loadStory(SID());
   if (!story) throw bad('There is no story yet.');
   if (story.status === 'ended') throw bad('The story has ended.');
   if (paused) { saveStory({ ...story, resumeTo: story.status === 'paused' ? story.resumeTo : story.status, status: 'paused', error: null }); return; }
   if (story.status !== 'paused') return;
   const chapter = currentOf(story);
   // A story that paused because a chapter could not be written gets a fresh set of attempts.
-  if (chapter?.state === 'generating') saveChapter(STORY_ID, { ...chapter, attempts: 0 });
+  if (chapter?.state === 'generating') saveChapter(SID(), { ...chapter, attempts: 0 });
   // A poll that ran out while paused restarts its clock, so readers get a full round.
-  if (chapter?.state === 'open' && now() >= Date.parse(chapter.closesAt)) saveChapter(STORY_ID, { ...chapter, closesAt: iso(now() + story.pollMinutes * 60_000) });
+  if (chapter?.state === 'open' && now() >= Date.parse(chapter.closesAt)) saveChapter(SID(), { ...chapter, closesAt: iso(now() + story.pollMinutes * 60_000) });
   saveStory({ ...story, status: story.current ? (story.resumeTo === 'ended' ? 'ended' : 'running') : (story.resumeTo === 'genesis' ? 'genesis' : story.resumeTo === 'pitch' ? 'pitch' : 'setup'), resumeTo: undefined, error: null,
     // A world that could not be built gets a fresh set of attempts.
     ...(story.genesis ? { genesis: { ...story.genesis, attempts: 0 } } : {}) });
@@ -3086,14 +3188,14 @@ export function setPaused(paused) {
 // one begins, with a founding vote (mode 'genesis', the default) or from the built-in seed.
 export function restartStory({ mode = 'genesis', minutes } = {}) {
   idle();
-  const old = loadStory(STORY_ID);
+  const old = loadStory(SID());
   const length = minutes === undefined ? undefined : Number(minutes);
   if (length !== undefined && !(length >= 1 && length <= 10080)) throw bad('The founding vote must last between 1 minute and 7 days.', 400);
   if (old) {
     saveStory({ ...old, archivedAt: iso() });
     let name = `archive-${iso().replace(/\D/g, '').slice(0, 14)}`;
     while (existsSync(storyDir(name))) name = `archive-${String(Number(name.slice(8)) + 1).padStart(14, '0')}`;
-    renameSync(storyDir(STORY_ID), storyDir(name));
+    renameSync(storyDir(SID()), storyDir(name));
   }
   tallyCache.clear();
   genesisCache.at = 0;
@@ -3104,7 +3206,7 @@ export function restartStory({ mode = 'genesis', minutes } = {}) {
 // what nobody voted on).
 export function closeGenesisNow() {
   idle();
-  const story = loadStory(STORY_ID);
+  const story = loadStory(SID());
   if (story?.status !== 'genesis') throw bad('There is no founding vote running.');
   if (!story.genesis.result) closeGenesis(story, true);
   return dispatch('genesis', {}, runGenesis);
@@ -3126,35 +3228,35 @@ export const modelNames = () => Object.fromEntries(ROLES.map(role => [role.id, m
 // against OpenRouter's catalogue when it can be read, so a typo is refused here and not after
 // three paid-for failures. Applies from the very next call, also inside a running job.
 export async function setModels(raw) {
-  if (!loadStory(STORY_ID)) throw bad('There is no story yet.');
+  if (!loadStory(SID())) throw bad('There is no story yet.');
   let choices;
   try { choices = checkChoices(raw?.models || {}, await catalogue()); } catch (error) { throw bad(error.message, 400); }
-  saveStory({ ...loadStory(STORY_ID), ai: choices });
+  saveStory({ ...loadStory(SID()), ai: choices });
 }
 
 // What can be chosen, with prices, for the desk. catalogue is null when OpenRouter cannot be reached.
 export async function modelsView(force = false) {
   const known = await catalogue(force);
-  return { modelRoles: rolesView(loadStory(STORY_ID)), catalogue: known, qualities: QUALITIES };
+  return { modelRoles: rolesView(loadStory(SID())), catalogue: known, qualities: QUALITIES };
 }
 
 // ---- views ------------------------------------------------------------------------------------
 // How often each chapter is read, so cost can be held against readership. A view is one reader
 // opening one chapter; the same reader opening it again within half an hour is the same view.
 // Readers are kept as salted hashes only.
-const viewsFile = () => join(storyDir(STORY_ID), 'views.json');
+const viewsFile = () => join(storyDir(SID()), 'views.json');
 const VIEW_GAP = 30 * 60_000;
 let viewsCache = null;
 function loadViews() {
-  const story = loadStory(STORY_ID);
+  const story = loadStory(SID());
   if (!viewsCache || viewsCache.story !== story?.createdAt) viewsCache = { story: story?.createdAt, data: readJson(viewsFile()) || {} };
   return viewsCache.data;
 }
 export function recordView(reader, address, n) {
-  const story = loadStory(STORY_ID);
+  const story = loadStory(SID());
   const number = Number(n);
   if (!story || !Number.isInteger(number) || number < 1 || number > story.current) return false;
-  const chapter = loadChapter(STORY_ID, number);
+  const chapter = loadChapter(SID(), number);
   if (!chapter || (chapter.state !== 'open' && chapter.state !== 'closed')) return false;
   const who = reader || address;
   if (!who) return false;
@@ -3179,9 +3281,9 @@ const STAGES = [
   ['look', 'Picture check', 'vision'], ['music', 'Composer', 'music'],
 ];
 export function costReport() {
-  const current = loadStory(STORY_ID);
+  const current = loadStory(SID());
   // The ledger outlives a story, so the report covers the running story and every archived one.
-  const folders = [...(current ? [{ id: STORY_ID, story: current, current: true }] : []), ...listArchive().map(old => ({ id: old.id, story: loadStory(old.id), current: false })).filter(folder => folder.story)];
+  const folders = [...(current ? [{ id: SID(), story: current, current: true }] : []), ...listArchive().map(old => ({ id: old.id, story: loadStory(old.id), current: false })).filter(folder => folder.story)];
   const byStart = new Map(folders.map(folder => [folder.story.createdAt, folder]));
   const notes = new Map();
   for (const note of readCostNotes()) notes.set(note.art, { ...(notes.get(note.art) || {}), ...note });
@@ -3198,7 +3300,7 @@ export function costReport() {
     }
     return { key: story.createdAt, id, title: story.title, current: running, startedAt: story.createdAt, archivedAt: story.archivedAt || null, chapters };
   });
-  const entries = readCosts(STORY_ID);
+  const entries = readCosts(SID());
   const keyOf = entry => (byStart.has(entry.storyStarted) ? entry.storyStarted : 'other');
   // The last script written for a chapter is the one readers got; earlier ones were sent back or replaced.
   const lastWrite = new Map();
@@ -3206,7 +3308,7 @@ export function costReport() {
   const jobs = {};
   const rows = entries.map((entry, index) => {
     const row = { ...entry, storyKey: keyOf(entry) };
-    const folder = byStart.get(entry.storyStarted)?.id || STORY_ID;
+    const folder = byStart.get(entry.storyStarted)?.id || SID();
     if (entry.job && !(entry.job in jobs)) { const job = getJob(entry.job); jobs[entry.job] = job ? { kind: job.kind, status: job.status, by: job.input?.by || null, rewrite: Boolean(job.input?.rewrite), startedAt: job.startedAt } : null; }
     if (entry.art) {
       const note = notes.get(entry.art);
@@ -3237,12 +3339,12 @@ export function costReport() {
 // transcripts; older ones are rebuilt from the cost ledger, which knows the calls but not the words.
 // Covers the running story and every archived one.
 const PIPELINE_STAGES = [['tally', 'Votes and dice', 'code'], ...STAGES, ['publish', 'Publish', 'code']];
-const RUN_KINDS = { trial: 'Side-by-side trial', founding: 'Founding vote options', genesis: 'World and pitch', setup: 'Cast and chapter 1', chapter: 'Chapter', repaint: 'Repaint', soundtrack: 'Soundtrack', cast: 'Character sheets', relayout: 'Lettering check' };
+const RUN_KINDS = { trial: 'Side-by-side trial', founding: 'Founding vote options', genesis: 'World and pitch', setup: 'Cast and chapter 1', chapter: 'Chapter', repaint: 'Repaint', soundtrack: 'Soundtrack', cast: 'Character sheets', relayout: 'Lettering check', bench: 'Consistency benchmark' };
 
 function storiesByStart() {
-  const current = loadStory(STORY_ID);
-  const folders = [...(current ? [{ id: STORY_ID, story: current }] : []), ...listArchive().map(old => ({ id: old.id, story: loadStory(old.id) })).filter(folder => folder.story)];
-  return new Map(folders.map(folder => [folder.story.createdAt, { folder: folder.id, title: folder.story.title, running: folder.id === STORY_ID, current: folder.story.current || 0 }]));
+  const current = loadStory(SID());
+  const folders = [...(current ? [{ id: SID(), story: current }] : []), ...listArchive().map(old => ({ id: old.id, story: loadStory(old.id) })).filter(folder => folder.story), ...(loadStory(BENCH_ID) ? [{ id: BENCH_ID, story: loadStory(BENCH_ID) }] : [])];
+  return new Map(folders.map(folder => [folder.story.createdAt, { folder: folder.id, title: folder.story.title, running: folder.id === SID(), current: folder.story.current || 0 }]));
 }
 const ledgerKey = (entry, index) => entry.job || `old-${entry.storyStarted || 'none'}-${entry.chapter ?? 'setup'}`;
 // Ledger lines grouped into runs: by job, or (before jobs were written down) by story and chapter.
@@ -3261,7 +3363,7 @@ function decorate(run, stories) {
   const story = stories.get(run.storyStarted);
   const kind = RUN_KINDS[run.kind] || run.kind;
   const what = run.kind === 'chapter' || run.kind === 'repaint' ? `${run.input?.rewrite ? 'Rewrite of chapter' : run.kind === 'repaint' ? (run.input?.panel ? `Repaint of panel ${run.input.panel}, chapter` : 'Repaint of chapter') : 'Chapter'} ${run.chapter ?? run.input?.chapter ?? '?'}` : run.kind === 'setup' && run.chapter ? 'Cast and chapter 1' : kind;
-  return { ...run, label: what, storyTitle: story?.title || run.storyTitle || (run.storyStarted ? 'A story that was not kept' : 'Before a story existed'), media: `/media/${story?.folder || STORY_ID}/`, by: run.input?.by || 'clock' };
+  return { ...run, label: what, storyTitle: story?.title || run.storyTitle || (run.storyStarted ? 'A story that was not kept' : 'Before a story existed'), media: `/media/${story?.folder || SID()}/`, by: run.input?.by || 'clock' };
 }
 
 export function pipelineList() {
@@ -3269,7 +3371,7 @@ export function pipelineList() {
   const traced = trace.listRuns(id => getJob(id)?.status || 'lost');
   const have = new Set(traced.map(run => run.id));
   const older = [];
-  for (const [key, group] of ledgerRuns(readCosts(STORY_ID))) {
+  for (const [key, group] of ledgerRuns(readCosts(SID()))) {
     const id = ledgerId(key, group);
     if (have.has(id)) continue;
     const job = id === key ? getJob(id) : null;
@@ -3294,7 +3396,7 @@ export function pipelineRun(id, after = 0) {
     if (run.status === 'running') { const status = getJob(id)?.status || 'lost'; if (status !== 'running') run = { ...run, status: status === 'done' ? 'done' : 'lost', endedAt: run.lastAt }; }
     const story = stories.get(run.storyStarted);
     // What can still be changed from the desk: only the running story's newest chapter is open to it.
-    const chapter = story?.running && run.chapter != null ? loadChapter(STORY_ID, run.chapter) : null;
+    const chapter = story?.running && run.chapter != null ? loadChapter(SID(), run.chapter) : null;
     return { run: { ...decorate(run, stories), chapterState: chapter?.state || null, newest: Boolean(story?.running && run.chapter === story.current), hasVotes: chapter?.script && chapter.state === 'open' ? hasVotes(chapter) : false }, events: found.events, next: found.next, jobRunning: leaseAlive(), time: iso() };
   }
   // No transcript on file: rebuild the steps from the ledger, with what the chapter kept.
@@ -3323,10 +3425,10 @@ export function pipelineRun(id, after = 0) {
 // seen an earlier story's sheet kept showing it for the next one. Give a sheet with the old
 // name a name of its own, once, when the server starts.
 try {
-  const story = loadStory(STORY_ID);
+  const story = loadStory(SID());
   if (story?.sheet && /^sheet\.[a-z0-9]+$/.test(story.sheet.file)) {
     const file = story.sheet.file.replace('sheet.', `sheet-${randomBytes(3).toString('hex')}.`);
-    renameSync(join(storyDir(STORY_ID), 'img', story.sheet.file), join(storyDir(STORY_ID), 'img', file));
+    renameSync(join(storyDir(SID()), 'img', story.sheet.file), join(storyDir(SID()), 'img', file));
     saveStory({ ...story, sheet: { ...story.sheet, file } });
   }
 } catch (error) { console.error('renaming the cast sheet failed', error); }

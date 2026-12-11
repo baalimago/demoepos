@@ -107,7 +107,7 @@ export function hops(level, from, to) {
 // "Beyond the alley opening" names the way out of the camera's area, which it may well look through (chapter 6, panel 2).
 const WAY_OUT = '(?!\\s+(opening|mouth|entrance|exit|gap|door|doorway|gate|end)\\b)';
 const GENERIC = new Set(['north', 'south', 'east', 'west', 'side', 'front', 'back', 'rear', 'area', 'outside', 'ground', 'place', 'part', 'corner', 'main', 'snowy', 'street', 'road']);
-const FACE_WORDS = /\b(smil|grin|wav|wink|winc|frown|scowl|laugh|cry|cries|tears|shout|yell|says|speaks|talks|whisper|glare|stares? at|eyes? wide|wide-eyed|expression)/i;
+const FACE_WORDS = /\b(smil|grin|wav|wink|winc|frown|scowl|laugh|cry|cries|tears|shout|yell(?!ow)|says|speaks|talks|whisper|glare|stares? at|eyes? wide|wide-eyed|expression)/i;
 
 // What bounds an outdoor area on each side the plan does not fill: "brick storefronts", "a chain-link
 // fence", "open". A street with nothing said about its sides left the painter to invent buildings

@@ -2,6 +2,7 @@
 // All story text is set with textContent or input values, never as HTML.
 import { createPipeline } from './pipeline.js';
 import { createLevels } from './levels.js';
+import { createBench } from './bench.js';
 const $ = id => document.getElementById(id);
 function h(tag, props = {}, ...children) {
   const node = document.createElement(tag);
@@ -126,6 +127,7 @@ const forget = prefix => { for (const key of Object.keys(drafts)) if (key.starts
 
 const pipeline = createPipeline({ h, api, act, toast, usd: (value, digits) => usd(value, digits), when: iso => when(iso), isOpen: () => view() === 'pipeline/runs' && !$('desk').hidden && pipeline.root.isConnected, openModels: role => go('pipeline', 'models', `model-${role}`) });
 const levels = createLevels({ h, act, mark });
+const bench = createBench({ h, act, usd: (value, digits) => usd(value, digits), when: iso => when(iso) });
 window.addEventListener('desk-redraw', () => draw());
 
 // Five tabs. Three of them hold a few views each, picked with the row of pills under the tabs.
@@ -133,7 +135,7 @@ window.addEventListener('desk-redraw', () => draw());
 const TABS = [
   { id: 'now', label: 'Now' },
   { id: 'story', label: 'Story', subs: [['bible', 'Story bible'], ['chapters', 'Chapters'], ['levels', 'Levels']] },
-  { id: 'pipeline', label: 'Pipeline', subs: [['runs', 'Runs'], ['models', 'Models']] },
+  { id: 'pipeline', label: 'Pipeline', subs: [['runs', 'Runs'], ['models', 'Models'], ['bench', 'Benchmark']] },
   { id: 'costs', label: 'Costs' },
   { id: 'admin', label: 'Admin', subs: [['people', 'People'], ['engine', 'Engine room']] },
 ];
@@ -217,6 +219,7 @@ function draw() {
     'story/levels': () => levels.show(S),
     'pipeline/runs': () => [pipeline.show()],
     'pipeline/models': () => [modelsCard()],
+    'pipeline/bench': () => bench.show(),
     costs: () => [costs(story), ...costPage()],
     'admin/people': () => people(),
     'admin/engine': () => { const [engine, reset] = engineRoom(story); return [h('div', { class: 'duo' }, engine, h('div', {}, adminsCard(), reset))]; },

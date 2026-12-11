@@ -89,11 +89,14 @@ export function parseJsonLoose(text) {
 // Returns { value, cost, model }. The model comes from the step's job (models.mjs): the story's
 // own choice, or the default. image: { bytes, mediaType } makes it a call to the picture checker.
 // tag: extra facts for the cost ledger (panel, round).
-export async function chatJson({ system, user, maxTokens = 12000, image = null, temperature = 0.9, reasoning = null, step = null, model = null, tag = null }) {
+export async function chatJson({ system, user, maxTokens = 12000, image = null, images = null, temperature = 0.9, reasoning = null, step = null, model = null, tag = null }) {
+  // images: several pictures in one call (the benchmark judge reads a whole chapter at once).
+  const pictures = images?.length ? images : image ? [image] : [];
+  if (pictures.length) image = pictures[0];
   const role = image ? 'vision' : roleOfStep(step);
   const models = (image ? [model, pick('vision'), pick('text')] : [model, pick(role), pick('text'), ...config.textFallbacks]).filter((model, index, all) => model && all.indexOf(model) === index).slice(0, 3); // OpenRouter refuses more than 3
   const content = image
-    ? [{ type: 'text', text: user }, { type: 'image_url', image_url: { url: `data:${image.mediaType};base64,${image.bytes.toString('base64')}` } }]
+    ? [{ type: 'text', text: user }, ...pictures.map(one => ({ type: 'image_url', image_url: { url: `data:${one.mediaType};base64,${one.bytes.toString('base64')}` } }))]
     : user;
   const json = await post('/chat/completions', {
     model: models[0],
@@ -104,7 +107,7 @@ export async function chatJson({ system, user, maxTokens = 12000, image = null, 
     temperature,
     ...(reasoning ? { reasoning: { effort: reasoning } } : {}),
   }, 240_000, step, { role, ...(tag || {}) }, {
-    system, user, ...(image ? { pictures: [{ what: image.what || 'the picture to check', file: image.file || null }] } : {}),
+    system, user, ...(image ? { pictures: pictures.map(one => ({ what: one.what || 'the picture to check', file: one.file || null })) } : {}),
     settings: { model: models[0], ...(models.length > 1 ? { fallbacks: models.slice(1) } : {}), max_tokens: maxTokens, temperature, ...(reasoning ? { reasoning } : {}), response_format: 'json_object' },
   });
   const answer = json.choices?.[0]?.message?.content;

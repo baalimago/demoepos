@@ -86,6 +86,12 @@ export function startStub({ fail = () => false, anatomy = () => false, creature 
           { name: 'junk', kind: 'face', box: ['a', 0, 1, 1] },
         ], people: [{ name: 'Mara Venn', arms: flawed ? 3 : 2, hands: 2, legs: 2, heads: 1 }], problems: [], checks: missed ? [{ item: 'Mara and Odo sit in one small skiff beside the bell tower.', shown: false, why: 'Odo stands on the tower steps' }, { item: 'The lantern glows blue.', shown: true }] : [] }) } }], usage: { cost: 0.002 } });
       }
+      if (/strict continuity checker of a comic/.test(body.messages[0].content)) {
+        // The benchmark judge: every statement holds but the second, and one break between panels.
+        const count = (body.messages[1].content[0].text.match(/^\d+\. /gm) || []).length;
+        const verdict = { checks: Array.from({ length: count }, (_, i) => ({ n: i + 1, shown: i !== 1, why: i === 1 ? 'stub: not there' : 'stub: seen' })), breaks: ['stub: the door moved'] };
+        return reply(200, { id: 'gen-judge', model: body.model, choices: [{ message: { content: JSON.stringify(verdict) } }], usage: { prompt_tokens: 900, completion_tokens: 120, total_tokens: 1020, cost: 0.003 } });
+      }
       if (/You are the world-builder/.test(body.messages[0].content)) {
         const bible = {
           title: 'The Brass Meridian', tagline: 'A thief and a clockwork heron chase a stolen hour across a city of steam.',
