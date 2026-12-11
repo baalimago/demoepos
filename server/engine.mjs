@@ -16,7 +16,7 @@ import { chatJson, paint, setMeter, compose, setTracer, markCall } from './openr
 import * as trace from './trace.mjs';
 import { makeCopy, makeVariants } from './images.mjs';
 import { cleanLevel, cleanStage, cleanChanges, checkStaging, levelBrief, stageBrief, stageLine, designerPrompt, STAGING_RULES, slug, cleanSpot, viewSide } from './level.mjs';
-import { planPicture, planIndex, tagsOf } from './plan-image.mjs';
+import { planPicture, planIndex, planKey, tagsOf } from './plan-image.mjs';
 import { ROLES, QUALITIES, modelOf, setChooser, catalogue, checkChoices, painterAbilities } from './models.mjs';
 import {
   admitVoter, appendCost, appendCostNote, readCostNotes, castVote, claim, loadChapter, readCosts, loadStory, readJson, readVote, saveChapter, saveStory, storyDir, tally, writeBytes, writeJson, clearVotes,
@@ -1134,7 +1134,7 @@ async function modelFor(story, extra, log = () => {}) {
 // it cannot be drawn: the panel is then painted from the words alone.
 function planReference(chapter, index) {
   try {
-    const bytes = planPicture(chapter.level, chapter.script.panels[index].stage, { camera: Boolean(loadStory(STORY_ID)?.planCamera) });
+    const bytes = planPicture(chapter.level, chapter.script.panels[index].stage, { camera: planCamera(loadStory(STORY_ID)) });
     const file = `plan-c${String(chapter.n).padStart(4, '0')}-p${index + 1}-${randomBytes(3).toString('hex')}.jpg`;
     writeBytes(join(storyDir(STORY_ID), 'img', file), bytes);
     return { bytes, mediaType: 'image/jpeg', file, what: 'the floor plan of this panel' };
@@ -1146,7 +1146,7 @@ export function planImage({ chapter: n, panel, level: id }) {
   if (n != null) {
     const chapter = loadChapter(STORY_ID, Number(n));
     const stage = chapter?.script?.panels?.[Number(panel)]?.stage;
-    return chapter?.level ? planPicture(chapter.level, stage || null, { camera: Boolean(story?.planCamera) }) : null;
+    return chapter?.level ? planPicture(chapter.level, stage || null, { camera: planCamera(story) }) : null;
   }
   const level = story?.levels?.[slug(id)];
   if (!level) return null;
@@ -1180,7 +1180,10 @@ async function paintOne(story, chapter, index, first, fail, complaint = [], step
   const id = artId(chapter.n, index);
   const tag = { panel: index + 1, art: id, round: round + 1, ...(complaint.length ? { why: complaint.join(' ').slice(0, 300) } : {}) };
   const tries = [
-    () => paint({ step, tag: { ...tag, refs: sheet.length + scene.length + models.length + (plan ? 1 : 0) }, prompt: panelPrompt(story, picture, { wide, sheet: sheet.length > 0, scene: scene.length > 0, complaint, shot, lettered, extras, wish, must: panel.must || [], staging: plan ? [...staging, ...planIndex(chapter.level, panel.stage, sheet.length + scene.length + models.length + 1, { camera: Boolean(story.planCamera) })] : staging, models: models.map((model, i) => ({ name: model.name, at: sheet.length + scene.length + i + 1 })) }), references: [...sheet, ...scene, ...models.map(model => model.ref), ...(plan ? [plan] : [])], aspectRatio: wide ? '16:9' : '4:5' }),
+    // With a plan: the lean brief, and no earlier panel as a reference (its layout competed with the plan's).
+    () => (plan
+      ? paint({ step, tag: { ...tag, refs: sheet.length + models.length + 1, lean: true }, prompt: leanPrompt(story, picture, { wide, sheet: sheet.length > 0, complaint, shot, lettered, extras, wish, must: panel.must || [], plan: planCamera(story) ? planKey(chapter.level, panel.stage, sheet.length + models.length + 1) : planIndex(chapter.level, panel.stage, sheet.length + models.length + 1, { camera: false }), models: models.map((model, i) => ({ name: model.name, at: sheet.length + i + 1 })) }), references: [...sheet, ...models.map(model => model.ref), plan], aspectRatio: wide ? '16:9' : '4:5' })
+      : paint({ step, tag: { ...tag, refs: sheet.length + scene.length + models.length }, prompt: panelPrompt(story, picture, { wide, sheet: sheet.length > 0, scene: scene.length > 0, complaint, shot, lettered, extras, wish, must: panel.must || [], staging, models: models.map((model, i) => ({ name: model.name, at: sheet.length + scene.length + i + 1 })) }), references: [...sheet, ...scene, ...models.map(model => model.ref)], aspectRatio: wide ? '16:9' : '4:5' })),
     () => paint({ step, tag: { ...tag, refs: 0, plain: true }, prompt: panelPrompt(story, picture, { wide, simple: true, complaint, shot, lettered, extras, wish, staging, must: panel.must || [] }), aspectRatio: wide ? '16:9' : '4:5' }),
   ];
   for (const attempt of tries) {
@@ -1289,7 +1292,7 @@ function sheetPrompt(story) {
 const SHOT_SIZES = {
   wide: 'Wide shot: the place and where everyone stands in it; the figures are small to medium in the frame',
   full: 'Full shot: the figures head to toe, with a little of the place around them',
-  medium: 'Medium shot: from the waist up, the background plain and out of focus',
+  medium: 'Medium shot: from the waist up, the background softer but still readable, its doors where the staging puts them',
   close: 'Close-up: one face (or two close together) fills most of the frame; almost no background',
   detail: 'Detail shot: one object or a pair of hands fills the frame; no faces needed, almost no background',
   'over-shoulder': 'Over-the-shoulder shot: from behind one character, looking at what or whom they face',
@@ -1400,6 +1403,42 @@ function panelPrompt(story, picture, { wide, sheet = false, scene = false, simpl
     'A single continuous picture. No text, no lettering, no captions, no speech bubbles, no panel borders, no watermark.',
   ].join('\n');
 }
+
+// The painter's brief when the panel has a floor plan (Lorentz, 2026-12-11: "less is more").
+// The long brief repeated positions three ways (the picture text, a STAGING list worked out
+// from the grid, and the plan), plus rules on restraint, acting and spectacle; where they
+// disagreed the painter picked one at random. This one says only: the style, who the people
+// are, what happens, and the plan with the camera on it, which is binding.
+function leanPrompt(story, picture, { wide, sheet = false, complaint = [], shot = null, lettered = true, extras = [], models = [], wish = '', must = [], plan = [] }) {
+  const inScene = story.cast.filter(c => picture.toLowerCase().includes(c.name.split(' ')[0].toLowerCase()));
+  const framing = cleanShot(shot, wide ? 0 : 1);
+  const last = name => name.toLowerCase().replace(/^(the|a|an)\s+/, '').split(/\s+/).at(-1);
+  const others = extras.filter(extra => picture.toLowerCase().includes(last(extra.name)));
+  return [
+    `One panel of a comic, a single ${wide ? 'landscape-format' : 'portrait-format'} illustration.`,
+    `STYLE: ${story.look}`,
+    'CHARACTERS:',
+    ...inScene.map(c => `- ${c.name}: ${c.look}`),
+    ...others.map(extra => `- ${extra.name} (not on the model sheet): ${extra.look}`),
+    ...(sheet ? ['Attached image number 1 is the character model sheet: match faces, hair, clothes and colours to it exactly. Each named character appears once; add nobody who is not named.'] : []),
+    ...models.map(model => `Attached image number ${model.at} is the model sheet of ${model.name}, beside a grey figure of a grown person for scale: match its shape, colours and size. Do not draw the grey figure.`),
+    `WHAT HAPPENS: ${picture}`,
+    ...(must.length ? ['It must read at a glance that:', ...must.map(item => `- ${item}`)] : []),
+    ...(physicsOf(story) && /cartoon|bouncy|slapstick|rubber|toon/i.test(physicsOf(story)) ? ['Physical comedy is drawn broadly, like a cartoon: big exaggerated reactions, stuck is plainly stuck, snow sprays big.'] : []),
+    ...(framing.mood ? [`MOOD: ${framing.mood}; faces and bodies show it plainly.`] : []),
+    `FRAMING: ${SHOT_SIZES[framing.size].split(':')[0]}, from the camera on the plan.`,
+    ...plan,
+    'The floor plan wins over anything else: where each person stands, which way the camera looks, which wall each door is in and who is inside which room all come from the plan. Someone in another room or outdoors is seen only through a door or window, or not at all.',
+    ...(wish ? [`The director asks for this change, which comes first: ${wish}`] : []),
+    ...(complaint.length ? [`An earlier attempt was thrown away for: ${complaint.join('; ')}. Fix that.`] : []),
+    lettered ? 'Leave a calm, plain area at the top for speech bubbles that are added later.' : '',
+    'A single continuous picture: no text, lettering, speech bubbles, panel borders or watermark.',
+  ].filter(Boolean).join('\n');
+}
+
+// Whether the plan picture marks the camera. On unless the desk switched it off (Lorentz, 2026-12-11:
+// "Maybe we re-add the camera anyways to make it more strict").
+const planCamera = story => story?.planCamera !== false;
 
 // The tempo the next chapter must have, from the ones before it. A story that is all peaks has
 // no peaks, so the code keeps count rather than trusting the narrator's taste: a quiet chapter
@@ -2265,7 +2304,7 @@ export function directorView() {
       totalChapters: story.totalChapters, pollMinutes: story.pollMinutes, pollStyle: styleOf(story), review: Boolean(story.review), direction: story.direction || '',
       nextNote: story.nextNote || '', facts: story.facts, spendUsd: costSummary().totalUsd, sheet: story.sheet ? `${media(story.sheet)}?v=${Date.parse(story.createdAt)}` : null, createdAt: story.createdAt, audio: story.audio ? { ...story.audio, src: media(story.audio) } : null, state: story.state || null, audioError: story.audioError || null, soundNote: story.soundNote || '',
     },
-    planCamera: Boolean(story.planCamera), levels: Object.values(story.levels || {}).map(withViews), scene: story.scene || null,
+    planCamera: planCamera(story), levels: Object.values(story.levels || {}).map(withViews), scene: story.scene || null,
     chapters, costs: costSummary(25), jobRunning: leaseAlive(), models: Object.fromEntries(ROLES.map(role => [role.id, modelOf(role.id).id])), modelRoles: rolesView(story), time: iso(),
   };
 }

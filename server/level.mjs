@@ -52,6 +52,7 @@ const areaOf = (level, id) => level.areas.find(area => area.id === id) || null;
 // choice it is the one that leaves the fewest doors behind the camera.
 const wallWords = { n: 'north', s: 'south', e: 'east', w: 'west' };
 const OPPOSITE = { n: 's', s: 'n', e: 'w', w: 'e' };
+const RIGHT_OF = { n: 'e', e: 's', s: 'w', w: 'n' }; // looking north, the east wall is on the right
 export function viewSide(level, areaId) {
   const area = areaOf(level, areaId);
   if (!area) return 'n';
@@ -249,7 +250,16 @@ export function viewOf(level, stage) {
   seen.sort((a, b) => a.metres - b.metres);
   // Fixed things are listed for the camera's own area only: next door they are behind a wall.
   const areas = new Set([stage.camera.area]);
-  const exits = level.exits.filter(exit => exit.a === stage.camera.area || exit.b === stage.camera.area).map(exit => ({ name: exit.name, kind: exit.kind, look: exit.look, ...place(exit.at) })).filter(exit => exit.inView && exit.metres >= 1).sort((a, b) => a.metres - b.metres).slice(0, 4);
+  // Which wall of the camera's own area a door is in, as the camera sees it: the far wall, or
+  // the left or right side wall. "Behind the people, left of the frame" alone let the painter
+  // put a side-wall door on the far wall.
+  const ahead = viewSide(level, stage.camera.area), camRoom = areaOf(level, stage.camera.area);
+  const wallOf = exit => {
+    const s = exit.a === stage.camera.area ? exit.side : OPPOSITE[exit.side];
+    if (camRoom?.kind === 'outside') return '';
+    return s === ahead ? 'far wall, facing the camera' : s === RIGHT_OF[ahead] ? 'right-hand side wall, running away from the camera' : s === RIGHT_OF[OPPOSITE[ahead]] ? 'left-hand side wall, running away from the camera' : 'wall behind the camera';
+  };
+  const exits = level.exits.filter(exit => exit.a === stage.camera.area || exit.b === stage.camera.area).map(exit => ({ id: exit.id, name: exit.name, kind: exit.kind, look: exit.look, wall: wallOf(exit), ...place(exit.at) })).filter(exit => exit.inView && exit.metres >= 1).sort((a, b) => a.metres - b.metres).slice(0, 4);
   const fixed = [...level.things.map(thing => ({ name: thing.name, note: thing.note, area: thing.area, spot: thing.spot })), ...level.marks.map(mark => ({ name: mark.what, note: '', area: mark.area, spot: mark.spot }))]
     .filter(thing => areas.has(thing.area)).map(thing => ({ name: thing.name, note: thing.note, ...place(pointOf(level, thing.area, thing.spot)) })).filter(thing => thing.inView).sort((a, b) => a.metres - b.metres).slice(0, 5);
   return { seen, unseen, exits, things: fixed };
@@ -294,23 +304,32 @@ export function stageBrief(level, stage, { size = 'wide', picture = '' } = {}) {
   const view = viewOf(level, stage), room = areaOf(level, stage.camera.area);
   const whole = size === 'wide' || size === 'full', tight = size === 'close' || size === 'detail';
   const words = String(picture).toLowerCase();
-  const named = name => String(name).toLowerCase().split(/\s+/).some(word => word.length > 2 && !/^(the|and)$/.test(word) && words.includes(word));
+  // A proper name counts by any of its words ("Marisol"); a thing by its head noun only, so "the
+  // diner kitchen" does not name "the diner patrons".
+  const named = name => { const low = String(name).toLowerCase().trim(); const parts = low.replace(article, '').split(/\s+/); return (article.test(low) ? [parts.at(-1)] : parts).some(word => word.length > 2 && new RegExp(`\\b${word.replace(/[^a-z0-9]/g, '')}`).test(words)); };
   const far = thing => `${thing.depth}, ${thing.side === 'centre' ? 'centre of the frame' : `${thing.side} of the frame`}`;
   const side = one => (one.side === 'centre' ? 'centre of the frame' : `${one.side} of the frame`);
   const rest = one => `${one.turned ? `, ${one.turned}` : ''}${one.heading ? `, moving toward ${one.heading}` : ''}.`;
-  const main = whole ? view.seen : view.seen.filter(one => named(one.name));
-  const beyond = whole || tight || !main.length ? [] : view.seen.filter(one => !named(one.name) && one.metres > main.at(-1).metres);
+  // Whoever stands in another area is seen only through a door or window: never beside the
+  // people in this room. (Panel 1 of chapter 3 put Trundle, outside, "beside Marisol", and the
+  // patrons, in the dining room, behind her in the kitchen.)
+  const inside = view.seen.filter(one => !one.through), outsideSeen = view.seen.filter(one => one.through && (whole || named(one.name)));
+  const main = whole ? inside : inside.filter(one => named(one.name));
+  const beyond = whole || tight || !main.length ? [] : inside.filter(one => !named(one.name) && one.metres > main.at(-1).metres);
+  const doorLine = name => { const exit = view.exits.find(item => item.name === name); return exit ? ` (${exit.wall ? `in the ${exit.wall}, ` : ''}${side(exit)})` : ''; };
+  const glimpsed = tight ? [] : [...new Set(outsideSeen.map(one => one.through))].map(gap => `- Through ${gap}${doorLine(gap)}, on the other side of the wall and NOT in this ${room.kind === 'outside' ? 'area' : 'room'}: ${outsideSeen.filter(one => one.through === gap).map(one => `${one.name}${rest(one).replace(/\.$/, '')}`).join('; ')}. Draw ${outsideSeen.filter(one => one.through === gap).length > 1 ? 'them' : 'it'} only as far as the opening shows, beyond the doorway, smaller than anyone in the room.`);
   const people = whole
-    ? main.map(one => `- ${one.name}: ${one.through ? `in the next area, seen only through ${one.through}; ` : ''}${far(one)}, about ${Math.max(1, one.metres)} m from the camera${rest(one)}`)
+    ? main.map(one => `- ${one.name}: ${far(one)}, about ${Math.max(1, one.metres)} m from the camera${rest(one)}`)
     : main.map((one, index) => `- ${one.name}: ${index === 0 ? 'nearest the camera' : one.metres === main[index - 1].metres ? `beside ${main[index - 1].name}, as near as they are` : `further back than ${main[index - 1].name}`}, ${side(one)}${rest(one)}`);
-  if (!people.length && !view.unseen.length) return [];
+  if (!people.length && !glimpsed.length && !view.unseen.length) return [];
   return [
     'STAGING. This picture is one camera position on a floor plan that every panel of the chapter shares. Where people and things stand below is worked out from that plan and is binding; it wins over anything vaguer in the description.',
     `The camera stands in ${where(level, stage.camera.area, stage.camera.spot)} and looks ${DIR_WORDS[stage.camera.facing]}.${room.look && !tight ? ` This place: ${room.look}` : ''}`,
     ...people,
     ...(people.length > 1 ? ['Keep that order of depth: whoever is listed nearer is drawn larger and in front, and nobody swaps sides.'] : []),
+    ...glimpsed,
     ...(beyond.length ? [`Far behind them, small, only where the frame takes it in: ${beyond.map(one => `${one.name} (${side(one)})`).join(', ')}.`] : []),
-    ...(tight ? [] : view.exits.filter(exit => whole || exit.depth !== 'foreground').map(exit => `- ${room.kind === 'outside' ? 'At the edge of this ground' : 'On the walls'}, ${whole ? far(exit) : `behind the people, ${side(exit)}`}: ${exit.name} (${exit.kind}${exit.look ? `; ${exit.look}` : ''}). Draw it there, the same as in every other panel.`)),
+    ...(tight ? [] : view.exits.filter(exit => whole || exit.depth !== 'foreground').map(exit => `- ${room.kind === 'outside' ? 'At the edge of this ground' : `In the ${exit.wall}`}, ${whole ? far(exit) : `behind the people, ${side(exit)}`}: ${exit.name} (${exit.kind}${exit.look ? `; ${exit.look}` : ''}). Draw it there, the same as in every other panel.`)),
     ...(whole ? view.things.map(thing => `- ${thing.name}${thing.note ? ` (${thing.note})` : ''}: ${far(thing)}.`) : []),
     ...(view.unseen.length ? [`Not in this picture, because ${view.unseen.length > 1 ? 'they are' : 'it is'} behind the camera or behind a wall: ${view.unseen.map(one => one.name).join(', ')}. Do not draw ${view.unseen.length > 1 ? 'them' : 'it'}.`] : []),
     ...(tight ? [] : ['Add no door, window, stairs or opening that is not listed here.']),

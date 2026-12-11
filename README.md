@@ -37,7 +37,7 @@ them. The painter is then told, worked out on the grid, who is in front, who is 
 the camera and which door is on the far wall. The painter also gets the plan itself as its last reference picture (`server/plan-image.mjs`,
 drawn pixel by pixel: walls, door swings, windows, a metre ruler, short tags only), with an index
 in words saying what each tag is; the camera is marked on it only when the director switches that
-on (Levels tab). Each panel also has a short "must show" list from the writer (where people are, what is hidden inside something, a chased look, tracks leading back the way they came); the painter is told it and the picture check looks for every item, and a miss means a repaint. Close-ups and details get the words only. Every area also has a camera side, like the open side of a stage set: the camera
+on (Levels tab). When a panel has a plan the painter gets a lean brief: style, characters, what happens, the must-show list and the plan with the camera marked on it, and nothing else in words (positions are read from the plan picture). Each panel also has a short "must show" list from the writer (where people are, what is hidden inside something, a chased look, tracks leading back the way they came); the painter is told it and the picture check looks for every item, and a miss means a repaint. Close-ups and details get the words only. Every area also has a camera side, like the open side of a stage set: the camera
 always looks the same way there (half a turn either side is allowed, close-ups excepted), so a
 room never comes out mirrored from one panel to the next. Where a chapter ends and what it changed in the
 place (a spill, a broken door) is kept for the next one. Plans are kept per story and reused when

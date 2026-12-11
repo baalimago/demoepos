@@ -107,12 +107,12 @@ try {
   assert.equal(paints[0].request.pictures[1].what, 'the floor plan of this panel');
   assert.equal((await fetch(base + run.run.media + paints[0].request.pictures[1].file)).status, 200); // the plan the painter got can be looked at
   assert.match(paints[0].request.pictures[0].file, /^sheet-[0-9a-f]{6}\.png$/); // never the same address as another story's sheet: pictures are cached for a year
-  assert.match(paints[1].request.prompt, /thrown away for these mistakes/);
+  assert.match(paints[1].request.prompt, /thrown away for: /);
   for (const paint of paints) assert.equal((await fetch(base + run.run.media + paint.marks.find(mark => mark.file).file)).status, 200); // both pictures can still be looked at
   const looks = of('look', 1);
   assert.deepEqual(looks.map(look => verdicts(look)[0]), ['flawed', 'clean']);
   assert.match(looks[0].request.pictures[0].what, /panel 1 as painted/);
-  assert.equal(of('paint', 2)[0].request.pictures.length, 3); // the cast sheet, panel 1 and the plan
+  assert.equal(of('paint', 2)[0].request.pictures.length, 2); // the cast sheet and the plan
 
   // What the code decided without a model is on the record too.
   const notes = all.filter(item => item.t === 'note').map(note => note.title);
@@ -146,8 +146,8 @@ try {
   await until(s => !s.jobRunning, 'the repaint');
   const painted = stub.calls.slice(before).filter(c => c.path.endsWith('/images'));
   assert.equal(painted.length, 1);
-  assert.match(painted[0].body.prompt, /The director looked at the previous version of this picture and asks for this change[^\n]*Odo is twice as tall as Mara\./);
-  assert.equal(painted[0].body.input_references.length, 3); // still painted from the cast sheet, panel 1 and the plan
+  assert.match(painted[0].body.prompt, /The director asks for this change, which comes first: [^\n]*Odo is twice as tall as Mara\./);
+  assert.equal(painted[0].body.input_references.length, 2); // still painted from the cast sheet and the plan
   const now = (await call('/api/story')).body.chapters[0].panels.map(panel => panel.image.src);
   assert.equal(now[0], old[0]); assert.notEqual(now[1], old[1]); assert.equal(now[2], old[2]);
   list = (await call('/api/admin/runs')).body;
