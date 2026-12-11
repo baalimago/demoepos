@@ -897,7 +897,7 @@ function drawBalance() {
   badge.hidden = !(me.user && shop?.votes && balance != null);
   if (badge.hidden) return;
   badge.replaceChildren(ballotBox(), el('span', '', String(balance)));
-  badge.title = `${votesText(balance)} you can add to any option. How it works`;
+  badge.title = `${votesText(balance)} you can add to the option you voted for. How it works`;
   badge.setAttribute('aria-label', `${votesText(balance)} to add. How extra votes work`);
   const key = `votes:${me.user.id}`;
   let before = null;
@@ -927,43 +927,72 @@ function superTag(label, option) {
   tag.title = `${votesText(option.superVotes)} here were added by readers from their extra votes${option.supers ? `, in ${option.supers} go${option.supers === 1 ? '' : 'es'}` : ''}. Nobody sees by whom.`;
   label.append(tag);
 }
-// The strip under your own pick: minus, how many, plus, and "Add" once it is above zero. Shown
-// only to a signed-in reader who has extra votes. Shift with plus or minus moves ten at a time.
-const extraPick = new Map();
+// The strip under your own pick: one big plus. Every press adds a vote at once (the number pops,
+// a little "+1" flies up, the balance in the masthead counts down) and can be pressed as fast as
+// you like (Lorentz, 2026-12-11: "spammable"). Presses are gathered and sent together once the
+// reader pauses, so tapping fast never runs into the request limit. Spent votes are not returned.
+const extraPending = new Map(); // key -> { count, timer, sending }
 function extraControl(chapter, question, index, option) {
   const balance = shop?.mine?.balance ?? 0;
-  if (!me.user || !shop?.votes || !balance || option.gone) return null;
   const key = `${chapter}:${question ?? ''}:${index}`;
-  const picked = Math.min(extraPick.get(key) || 0, balance);
+  const pending = extraPending.get(key);
+  if (!me.user || !shop?.votes || option.gone || (!balance && !pending)) return null;
   const row = el('div', 'extra');
-  const step = (words, by, off) => {
-    const button = el('button', '', by > 0 ? '+' : '−');
-    button.type = 'button'; button.disabled = off || busy;
-    button.setAttribute('aria-label', `${words} for “${option.label}”`);
-    button.onclick = event => { extraPick.set(key, Math.max(0, Math.min(balance, picked + by * (event.shiftKey ? 10 : 1)))); render(); };
-    return button;
+  const tally = el('output', 'extra-tally', pending?.count ? `+${pending.count}` : '');
+  tally.setAttribute('aria-live', 'polite');
+  const plus = el('button', 'extra-plus', '+');
+  plus.type = 'button';
+  plus.disabled = balance <= 0;
+  plus.setAttribute('aria-label', `Add one extra vote to “${option.label}”`);
+  plus.onclick = () => {
+    const left = shop?.mine?.balance ?? 0;
+    if (left <= 0) return;
+    const entry = extraPending.get(key) || { count: 0, timer: 0, sending: 0 };
+    entry.count += 1;
+    extraPending.set(key, entry);
+    shop.mine = { ...shop.mine, balance: left - 1 };
+    showBalance();
+    tally.textContent = `+${entry.count}`;
+    tally.classList.remove('bump'); void tally.offsetWidth; tally.classList.add('bump');
+    plus.classList.remove('hit'); void plus.offsetWidth; plus.classList.add('hit');
+    const fly = el('span', 'extra-fly', '+1');
+    fly.style.setProperty('--dx', `${Math.round(Math.random() * 36 - 18)}px`);
+    fly.setAttribute('aria-hidden', 'true');
+    row.append(fly);
+    setTimeout(() => fly.remove(), 900);
+    if (left - 1 <= 0) plus.disabled = true;
+    clearTimeout(entry.timer);
+    entry.timer = setTimeout(() => sendExtra(key, chapter, question, index, option), 700);
   };
-  const count = el('output', '', String(picked));
-  count.setAttribute('aria-label', `${votesText(picked)} to add`);
-  row.append(ballotBox(), el('span', 'extra-label', 'Back it with extra votes'), step('One extra vote fewer', -1, picked <= 0), count, step('One extra vote more', 1, picked >= balance));
-  if (picked > 0) {
-    const add = el('button', 'extra-add', 'Add');
-    add.type = 'button'; add.disabled = busy;
-    add.onclick = async () => {
-      if (busy) return;
-      busy = true;
-      try {
-        const response = await fetch('/api/votes/spend', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ chapter, option: index, label: option.label, votes: picked, ...(question == null ? {} : { question }) }) });
-        const answer = await response.json().catch(() => ({}));
-        extraPick.delete(key);
-        if (response.ok) { shop.mine = { balance: answer.balance }; drawBalance(); apply(answer.story); } else { await loadShop(); await load(); }
-      } catch { /* the next refresh shows the truth */ }
-      busy = false;
-      render();
-    };
-    row.append(add);
-  }
+  row.append(ballotBox(), el('span', 'extra-label', 'Back it with extra votes'), tally, plus);
   return row;
+}
+async function sendExtra(key, chapter, question, index, option) {
+  const entry = extraPending.get(key);
+  if (!entry || !entry.count || entry.sending) return;
+  const votes = entry.count;
+  entry.sending = votes;
+  try {
+    const response = await fetch('/api/votes/spend', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ chapter, option: index, label: option.label, votes, ...(question == null ? {} : { question }) }) });
+    const answer = await response.json().catch(() => ({}));
+    entry.count -= votes; entry.sending = 0;
+    if (response.ok) {
+      // Presses made while this was on its way stay counted against the balance.
+      shop.mine = { ...shop.mine, balance: answer.balance - entry.count };
+      if (!entry.count) extraPending.delete(key);
+      showBalance();
+      apply(answer.story);
+    } else { extraPending.delete(key); await loadShop(); await load(); }
+  } catch { extraPending.delete(key); entry.sending = 0; await loadShop(); }
+  if (extraPending.get(key)?.count) sendExtra(key, chapter, question, index, option);
+}
+// The masthead number, changed in place while pressing (drawBalance would treat a refund as a gain).
+function showBalance() {
+  const badge = $('votes-badge'), balance = shop?.mine?.balance ?? 0;
+  const number = badge.querySelector('span:not(.bling)');
+  if (number) number.textContent = String(balance);
+  badge.title = `${votesText(balance)} you can add to the option you voted for. How it works`;
+  try { localStorage.setItem(`votes:${me.user.id}`, String(balance)); } catch {}
 }
 
 async function castVote(chapter, option, label, genesis, pitch, question) {
