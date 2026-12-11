@@ -228,7 +228,8 @@ export function viewOf(level, stage) {
     seen.push({ name: one.name, area: one.area, ...at, turned, heading: target, through });
   }
   seen.sort((a, b) => a.metres - b.metres);
-  const areas = new Set([stage.camera.area, ...seen.map(one => one.area)]);
+  // Fixed things are listed for the camera's own area only: next door they are behind a wall.
+  const areas = new Set([stage.camera.area]);
   const exits = level.exits.filter(exit => exit.a === stage.camera.area || exit.b === stage.camera.area).map(exit => ({ name: exit.name, kind: exit.kind, look: exit.look, ...place(exit.at) })).filter(exit => exit.inView && exit.metres >= 1).sort((a, b) => a.metres - b.metres).slice(0, 4);
   const fixed = [...level.things.map(thing => ({ name: thing.name, note: thing.note, area: thing.area, spot: thing.spot })), ...level.marks.map(mark => ({ name: mark.what, note: '', area: mark.area, spot: mark.spot }))]
     .filter(thing => areas.has(thing.area)).map(thing => ({ name: thing.name, note: thing.note, ...place(pointOf(level, thing.area, thing.spot)) })).filter(thing => thing.inView).sort((a, b) => a.metres - b.metres).slice(0, 5);
