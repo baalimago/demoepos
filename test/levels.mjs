@@ -158,7 +158,15 @@ try {
   assert.match(check[1].content, /THE PLACE, AS A FLOOR PLAN[^]*Staging: Camera in the south-west part of the open water, looking north-east\. Mara: the middle of the open water, facing east, heading for "tower-door"/);
 
   // The painter is told where everyone is, from the plan. A detail shot gets the people only.
-  const paints = stub.calls.filter(item => item.path.endsWith('/images')).map(item => item.body.prompt).filter(prompt => /One panel of a comic/.test(prompt));
+  const painted = stub.calls.filter(item => item.path.endsWith('/images') && /One panel of a comic/.test(item.body.prompt));
+  const paints = painted.map(item => item.body.prompt.split('FLOOR PLAN.')[0]); // the words, before the plan's index
+  // Wide and medium shots get the plan as their last reference picture, with an index of its tags; the detail shot does not.
+  assert.deepEqual(painted.map(item => item.body.input_references.length), [2, 3, 1]);
+  assert.match(painted[0].body.prompt, /FLOOR PLAN\. Attached image number 2 is a technical floor plan[^]*Areas: A = the open water \(24 m wide, 24 m deep\); B = the bell tower[^]*D1 = the tower door \(a low arched oak door, half under water\), between A and B; W1 = the arrow slit[^]*T1 = a Tidewarden cutter[^]*In the scene: 1 \(orange\) = Mara; 2 \(teal\) = Odo; 3 \(violet\) = the shape below[^]*the camera stands where the STAGING above says, in area A[^]*the camera always looks east[^]*Never paint the plan itself/);
+  assert.match(painted[1].body.prompt, /Attached image number 3 is a technical floor plan/);
+  assert.doesNotMatch(painted[0].body.prompt, /black wedge/); // the camera is not marked unless the director asks for it
+  assert.doesNotMatch(painted[2].body.prompt, /FLOOR PLAN/);
+  assert.equal(painted[0].body.input_references[1].image_url?.slice?.(0, 23) || 'data:image/jpeg', 'data:image/jpeg');
   assert.equal(paints.length, 3);
   assert.match(paints[0], /STAGING\. This picture is one camera position[^]*The camera stands in the south-west part of the open water and looks north-east\. This place: Black water[^]*- the shape below: background, left of the frame, about 10 m from the camera[^]*- Mara: background, centre of the frame, about 14 m from the camera, seen three-quarters from behind, facing the right of the frame, moving toward the tower door\.[^]*At the edge of this ground, background, right of the frame: the tower door \(door; a low arched oak door, half under water\)[^]*a Tidewarden cutter \(idling, lamps lit\): background, centre of the frame/);
   // A medium shot is framed by its shot size: the people its picture names, in order of depth, no metres.
@@ -167,10 +175,24 @@ try {
   assert.match(paints[2], /The camera stands in the middle of the open water and looks west\.\n- the shape below: nearest the camera/); // a detail shot: only what its picture names
   assert.doesNotMatch(paints[2], /On the walls|At the edge|This place:|Add no door/);
   assert.deepEqual(chapter.staging.map(lines => lines[0].slice(0, 8)), ['STAGING.', 'STAGING.', 'STAGING.']); // the desk shows what the painter was told
+  // The desk can look at each panel's plan, and at a level's own plan, as the painter got it.
+  const planned = await fetch(`${base}/api/admin/plan.jpg?chapter=1&panel=0`, { headers: { cookie } });
+  assert.deepEqual([planned.status, planned.headers.get('content-type')], [200, 'image/jpeg']);
+  assert.equal((await fetch(`${base}/api/admin/plan.jpg?level=${plan.id}`, { headers: { cookie } })).status, 200);
+  assert.equal((await fetch(`${base}/api/admin/plan.jpg?level=nope`, { headers: { cookie } })).status, 404);
+  assert.equal((await fetch(`${base}/api/admin/plan.jpg?level=${plan.id}`)).status, 401);
+  assert.equal(state.planCamera, false);
+  const unmarked = Buffer.from(await planned.arrayBuffer());
+  assert.equal((await call('/api/admin/dials', { planCamera: true })).status, 200);
+  assert.equal((await call('/api/admin/state')).body.planCamera, true);
+  const marked = Buffer.from(await (await fetch(`${base}/api/admin/plan.jpg?chapter=1&panel=0`, { headers: { cookie } })).arrayBuffer());
+  assert.notDeepEqual(marked, unmarked); // the camera and its field of view are drawn
+  assert.equal((await call('/api/admin/dials', { planCamera: false })).status, 200);
+  assert.deepEqual([plan.areas.map(area => area.tag), plan.exits.map(exit => exit.tag), plan.things.map(thing => thing.tag)], [['A', 'B'], ['D1', 'W1', 'P1'], ['T1']]);
 
   // Where the chapter ended, and what it left behind, are kept for the next one.
   assert.deepEqual(state.scene, { n: 1, level: plan.id, who: [{ name: 'Mara', area: 'water', spot: 'centre' }, { name: 'Odo', area: 'water', spot: 'centre' }, { name: 'the shape below', area: 'water', spot: 'w' }] });
-  assert.deepEqual(plan.marks, [{ area: 'water', spot: 'centre', what: 'lamp oil spilled on the water in chapter 1', n: 1 }]);
+  assert.deepEqual(plan.marks, [{ area: 'water', spot: 'centre', what: 'lamp oil spilled on the water in chapter 1', n: 1, tag: 'X1' }]);
 
   // Readers get none of it: no plan, no staging, no scene.
   const reader = await (await fetch(`${base}/api/story`)).text();

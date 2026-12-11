@@ -305,3 +305,9 @@ legend { padding: 0 8px; font-size: 12px; letter-spacing: .1em; text-transform: 
 .level-view .art { width: 100%; border-radius: 6px; margin: 0 0 10px; }
 .told { margin: 6px 0 10px; padding-left: 20px; } .told li { margin: 4px 0; }
 textarea.mono { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 13px; }
+
+.legend h3 { margin: 12px 0 4px; } .legend ul { list-style: none; margin: 0; padding: 0; } .legend li { margin: 3px 0; }
+.tag { display: inline-block; min-width: 28px; padding: 1px 5px; border: 1.5px solid var(--paper); border-radius: 3px; font: 700 12px/1.4 ui-monospace, Menlo, Consolas, monospace; text-align: center; }
+.tag.ground { border-style: dashed; color: var(--muted); } .tag.window { color: #5cc3f5; border-color: #5cc3f5; } .tag.thing { background: #3b4a58; } .tag.change { color: #ff7b72; border-color: #ff7b72; }
+.tag.person { min-width: 22px; border-radius: 50%; border-color: #fff; color: #fff; }
+img.plan { display: block; width: 100%; height: auto; border-radius: 6px; }

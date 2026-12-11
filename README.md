@@ -34,7 +34,10 @@ narrator gets the plan and gives every panel a staging (where the camera stands 
 everyone is, which way they face and where they are heading); code refuses a chapter in which
 someone moves further than one doorway between panels or a hero is where the camera cannot see
 them. The painter is then told, worked out on the grid, who is in front, who is behind, who faces
-the camera and which door is on the far wall. Every area also has a camera side, like the open side of a stage set: the camera
+the camera and which door is on the far wall. The painter also gets the plan itself as its last reference picture (`server/plan-image.mjs`,
+drawn pixel by pixel: walls, door swings, windows, a metre ruler, short tags only), with an index
+in words saying what each tag is; the camera is marked on it only when the director switches that
+on (Levels tab). Close-ups and details get the words only. Every area also has a camera side, like the open side of a stage set: the camera
 always looks the same way there (half a turn either side is allowed, close-ups excepted), so a
 room never comes out mirrored from one panel to the next. Where a chapter ends and what it changed in the
 place (a spill, a broken door) is kept for the next one. Plans are kept per story and reused when

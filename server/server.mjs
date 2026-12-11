@@ -366,6 +366,14 @@ async function admin(req, res, pathname) {
       const found = engine.pipelineRun(query.get('id'), Number.parseInt(query.get('after') || '0', 10));
       return found ? send(res, 200, found) : send(res, 404, { error: 'Unknown run' });
     }
+    // A floor plan as the painter gets it (chapter and panel, or a level alone), drawn on request.
+    if (action === 'plan.jpg') {
+      const query = new URL(req.url, 'http://localhost').searchParams;
+      const bytes = engine.planImage({ chapter: query.get('chapter'), panel: query.get('panel') || 0, level: query.get('level') });
+      if (!bytes) return send(res, 404, { error: 'No such plan' });
+      res.writeHead(200, { 'content-type': 'image/jpeg', 'content-length': bytes.length, 'cache-control': 'no-store' });
+      return res.end(bytes);
+    }
     if (action === 'support') return send(res, 200, await support.list());
     if (action === 'box') return send(res, 200, await box.list({ status: new URL(req.url, 'http://localhost').searchParams.get('status') }));
     // One user, with what they wrote and how they voted.

@@ -16,6 +16,7 @@ import { chatJson, paint, setMeter, compose, setTracer, markCall } from './openr
 import * as trace from './trace.mjs';
 import { makeCopy, makeVariants } from './images.mjs';
 import { cleanLevel, cleanStage, cleanChanges, checkStaging, levelBrief, stageBrief, stageLine, designerPrompt, STAGING_RULES, slug, cleanSpot, viewSide } from './level.mjs';
+import { planPicture, planIndex, tagsOf } from './plan-image.mjs';
 import { ROLES, QUALITIES, modelOf, setChooser, catalogue, checkChoices, painterAbilities } from './models.mjs';
 import {
   admitVoter, appendCost, appendCostNote, readCostNotes, castVote, claim, loadChapter, readCosts, loadStory, readJson, readVote, saveChapter, saveStory, storyDir, tally, writeBytes, writeJson, clearVotes,
@@ -964,7 +965,10 @@ function sceneAfter(story, chapter) {
   return { levels, scene: who.length ? { n: chapter.n, level: level.id, who } : story.scene || null };
 }
 // For the desk: every area with its camera side spelled out, chosen or worked out.
-const withViews = level => ({ ...level, areas: level.areas.map(area => ({ ...area, view: viewSide(level, area.id) })) });
+const withViews = level => {
+  const tags = tagsOf(level), tag = (list, key, value) => list.find(item => item[key] === value)?.tag;
+  return { ...level, areas: level.areas.map(area => ({ ...area, view: viewSide(level, area.id), tag: tag(tags.areas, 'area', area) })), exits: level.exits.map(exit => ({ ...exit, tag: tag(tags.exits, 'exit', exit) })), things: (level.things || []).map(thing => ({ ...thing, tag: tag(tags.things, 'thing', thing) })), marks: (level.marks || []).map(mark => ({ ...mark, tag: tag(tags.marks, 'mark', mark) })) };
+};
 // Where a chapter begins: the scene the chapter before it left. A chapter that is written again
 // starts from where it started the first time, not from its own ending.
 const sceneBefore = (story, chapter) => (chapter.sceneStart !== undefined ? chapter.sceneStart : story.scene && story.scene.n < chapter.n ? story.scene : null);
@@ -1126,6 +1130,29 @@ async function modelFor(story, extra, log = () => {}) {
   return modelJobs.get(key);
 }
 
+// The plan picture of one panel, saved beside the art so the run's record can show it. Null when
+// it cannot be drawn: the panel is then painted from the words alone.
+function planReference(chapter, index) {
+  try {
+    const bytes = planPicture(chapter.level, chapter.script.panels[index].stage, { camera: Boolean(loadStory(STORY_ID)?.planCamera) });
+    const file = `plan-c${String(chapter.n).padStart(4, '0')}-p${index + 1}-${randomBytes(3).toString('hex')}.jpg`;
+    writeBytes(join(storyDir(STORY_ID), 'img', file), bytes);
+    return { bytes, mediaType: 'image/jpeg', file, what: 'the floor plan of this panel' };
+  } catch (error) { console.error('plan picture failed', error); return null; }
+}
+// For the desk: a plan as the painter gets it, for one panel of a chapter or for a level alone.
+export function planImage({ chapter: n, panel, level: id }) {
+  const story = loadStory(STORY_ID);
+  if (n != null) {
+    const chapter = loadChapter(STORY_ID, Number(n));
+    const stage = chapter?.script?.panels?.[Number(panel)]?.stage;
+    return chapter?.level ? planPicture(chapter.level, stage || null, { camera: Boolean(story?.planCamera) }) : null;
+  }
+  const level = story?.levels?.[slug(id)];
+  if (!level) return null;
+  return planPicture(level, story.scene?.level === level.id ? { camera: null, who: story.scene.who } : null);
+}
+
 // One panel's picture: with references first, then a plainer prompt without them. Null if both fail.
 async function paintOne(story, chapter, index, first, fail, complaint = [], step = 'paint', round = 0, wish = '') {
   const wide = shapesOf(chapter.script)[index] === 'wide';
@@ -1146,10 +1173,14 @@ async function paintOne(story, chapter, index, first, fail, complaint = [], step
   const lastWord = name => modelKey(name).split(/\s+/).at(-1);
   const returning = [...new Map((chapter.script.extras || []).concat(extras).filter(extra => picture.toLowerCase().includes(lastWord(extra.name)) && (extra.returns || story.extras?.[extra.name] || loadStory(STORY_ID)?.models?.[modelKey(extra.name)])).map(extra => [modelKey(extra.name), extra])).values()].slice(0, Math.max(0, Math.min(2, room - sheet.length - scene.length)));
   const models = (await Promise.all(returning.map(extra => modelFor(story, extra)))).filter(Boolean);
+  // The floor plan of this panel (camera and everyone marked), as the last reference picture,
+  // with an index in words saying what each tag on it is and how to read it.
+  // A close-up or a detail shows next to nothing of the place, so it gets the words only.
+  const plan = staging.length && shot.size !== 'close' && shot.size !== 'detail' && room > sheet.length + scene.length + models.length ? planReference(chapter, index) : null;
   const id = artId(chapter.n, index);
   const tag = { panel: index + 1, art: id, round: round + 1, ...(complaint.length ? { why: complaint.join(' ').slice(0, 300) } : {}) };
   const tries = [
-    () => paint({ step, tag: { ...tag, refs: sheet.length + scene.length + models.length }, prompt: panelPrompt(story, picture, { wide, sheet: sheet.length > 0, scene: scene.length > 0, complaint, shot, lettered, extras, wish, staging, models: models.map((model, i) => ({ name: model.name, at: sheet.length + scene.length + i + 1 })) }), references: [...sheet, ...scene, ...models.map(model => model.ref)], aspectRatio: wide ? '16:9' : '4:5' }),
+    () => paint({ step, tag: { ...tag, refs: sheet.length + scene.length + models.length + (plan ? 1 : 0) }, prompt: panelPrompt(story, picture, { wide, sheet: sheet.length > 0, scene: scene.length > 0, complaint, shot, lettered, extras, wish, staging: plan ? [...staging, ...planIndex(chapter.level, panel.stage, sheet.length + scene.length + models.length + 1, { camera: Boolean(story.planCamera) })] : staging, models: models.map((model, i) => ({ name: model.name, at: sheet.length + scene.length + i + 1 })) }), references: [...sheet, ...scene, ...models.map(model => model.ref), ...(plan ? [plan] : [])], aspectRatio: wide ? '16:9' : '4:5' }),
     () => paint({ step, tag: { ...tag, refs: 0, plain: true }, prompt: panelPrompt(story, picture, { wide, simple: true, complaint, shot, lettered, extras, wish, staging }), aspectRatio: wide ? '16:9' : '4:5' }),
   ];
   for (const attempt of tries) {
@@ -2212,15 +2243,16 @@ export function directorView() {
       totalChapters: story.totalChapters, pollMinutes: story.pollMinutes, pollStyle: styleOf(story), review: Boolean(story.review), direction: story.direction || '',
       nextNote: story.nextNote || '', facts: story.facts, spendUsd: costSummary().totalUsd, sheet: story.sheet ? `${media(story.sheet)}?v=${Date.parse(story.createdAt)}` : null, createdAt: story.createdAt, audio: story.audio ? { ...story.audio, src: media(story.audio) } : null, state: story.state || null, audioError: story.audioError || null, soundNote: story.soundNote || '',
     },
-    levels: Object.values(story.levels || {}).map(withViews), scene: story.scene || null,
+    planCamera: Boolean(story.planCamera), levels: Object.values(story.levels || {}).map(withViews), scene: story.scene || null,
     chapters, costs: costSummary(25), jobRunning: leaseAlive(), models: Object.fromEntries(ROLES.map(role => [role.id, modelOf(role.id).id])), modelRoles: rolesView(story), time: iso(),
   };
 }
 
-export function setDials({ review, direction, nextNote, pollMinutes, budgetUsd, chapters, look, pollStyle }) {
+export function setDials({ review, direction, nextNote, pollMinutes, budgetUsd, chapters, look, pollStyle, planCamera }) {
   const story = loadStory(STORY_ID);
   if (!story) throw bad('There is no story yet.');
   if (typeof review === 'boolean') story.review = review;
+  if (typeof planCamera === 'boolean') story.planCamera = planCamera; // whether the painter's plan picture marks the camera
   if (pollStyle === 'questions' || pollStyle === 'decision') story.pollStyle = pollStyle; // applies from the next chapter written
   if (typeof direction === 'string') story.direction = text(direction, 2000);
   if (typeof nextNote === 'string') story.nextNote = text(nextNote, 1000);

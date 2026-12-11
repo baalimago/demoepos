@@ -56,9 +56,9 @@ try {
   assert.equal(stub.calls.filter(call => call.path.endsWith('/images')).length, 5); // sheet + one picture per panel + one repaint (see anatomy below)
   assert.ok(stub.calls.some(call => Array.isArray(call.body.messages?.[1]?.content) && call.body.messages[1].content[1].image_url.url.startsWith('data:image/jpeg;base64,')));
   const [, firstPanel, , secondPanel] = stub.calls.filter(call => call.path.endsWith('/images')).map(call => call.body);
-  assert.equal(firstPanel.input_references.length, 1); // panel 1: the model sheet rides along
+  assert.equal(firstPanel.input_references.length, 2); // panel 1: the model sheet and the floor plan ride along
   assert.equal(firstPanel.aspect_ratio, '16:9');
-  assert.equal(secondPanel.input_references.length, 2); // panels 2 and 3: the sheet and panel 1
+  assert.equal(secondPanel.input_references.length, 3); // panels 2 and 3: the sheet, panel 1 and the plan
   assert.equal(secondPanel.aspect_ratio, '4:5');
   assert.deepEqual(view.chapters[0].consequences, ["Odo's oar hand is burned in chapter 1; he rows badly."]);
   assert.throws(() => validateScript({ title: 't', recap: 'r', tempo: 'peak', panels: [] }, { strict: true, tempo: 'quiet' }), /must be "tempo": "quiet"/);
