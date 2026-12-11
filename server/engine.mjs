@@ -15,7 +15,7 @@ import { startJob, getJob } from './jobs.mjs';
 import { chatJson, paint, setMeter, compose, setTracer, markCall } from './openrouter.mjs';
 import * as trace from './trace.mjs';
 import { makeCopy, makeVariants } from './images.mjs';
-import { cleanLevel, cleanStage, cleanChanges, checkStaging, levelBrief, stageBrief, stageLine, designerPrompt, STAGING_RULES, slug, cleanSpot } from './level.mjs';
+import { cleanLevel, cleanStage, cleanChanges, checkStaging, levelBrief, stageBrief, stageLine, designerPrompt, STAGING_RULES, slug, cleanSpot, viewSide } from './level.mjs';
 import { ROLES, QUALITIES, modelOf, setChooser, catalogue, checkChoices, painterAbilities } from './models.mjs';
 import {
   admitVoter, appendCost, appendCostNote, readCostNotes, castVote, claim, loadChapter, readCosts, loadStory, readJson, readVote, saveChapter, saveStory, storyDir, tally, writeBytes, writeJson, clearVotes,
@@ -963,6 +963,8 @@ function sceneAfter(story, chapter) {
   const levels = Object.fromEntries(Object.entries({ ...(story.levels || {}), [level.id]: level }).slice(-12));
   return { levels, scene: who.length ? { n: chapter.n, level: level.id, who } : story.scene || null };
 }
+// For the desk: every area with its camera side spelled out, chosen or worked out.
+const withViews = level => ({ ...level, areas: level.areas.map(area => ({ ...area, view: viewSide(level, area.id) })) });
 // Where a chapter begins: the scene the chapter before it left. A chapter that is written again
 // starts from where it started the first time, not from its own ending.
 const sceneBefore = (story, chapter) => (chapter.sceneStart !== undefined ? chapter.sceneStart : story.scene && story.scene.n < chapter.n ? story.scene : null);
@@ -1574,7 +1576,7 @@ export function validateScript(raw, { last = false, strict = false, known = '', 
   if (level) {
     const staging = [];
     const stages = script.panels.map((panel, index) => cleanStage(panel.stage, level, staging, `panel ${index + 1}: `));
-    const checked = checkStaging(level, stages, { start, heroes: cast, pictures: script.panels.map(panel => panel.picture) });
+    const checked = checkStaging(level, stages, { start, heroes: cast, pictures: script.panels.map(panel => panel.picture), sizes: script.panels.map(panel => panel.shot.size) });
     script.panels.forEach((panel, index) => { panel.stage = checked.stages[index]?.camera ? checked.stages[index] : null; });
     script.changes = cleanChanges(raw?.changes, level);
     if (strict) problems.push(...[...staging, ...checked.problems].slice(0, 6));
@@ -2195,7 +2197,7 @@ export function directorView() {
       closesAt: chapter.closesAt || null, extended: chapter.extended || 0, publishedAt: chapter.publishedAt || null,
       looks: (chapter.script?.panels || []).map((_, index) => { const vision = chapter.visions?.[index]; return vision ? { failed: Boolean(vision.failed), faces: (vision.subjects || []).filter(subject => subject.kind === 'face').map(subject => subject.name), anatomy: vision.anatomy || null, paints: vision.paints || null } : null; }),
       visionFailed: Boolean(chapter.images?.some(Boolean)) && (!chapter.visions || chapter.visions.some(vision => vision?.failed)),
-      attempts: chapter.attempts || 0, errors: chapter.errors || [], comments: chapter.script ? commentsOf(chapter) : [], plan: chapter.plan || null, level: chapter.level || null, staging: chapter.level ? (chapter.script?.panels || []).map((panel, index) => stageBrief(chapter.level, panel.stage, { size: cleanShot(panel.shot, index).size, picture: panel.picture })) : null, textModel: chapter.textModel || null, directorNote: chapter.directorNote || '',
+      attempts: chapter.attempts || 0, errors: chapter.errors || [], comments: chapter.script ? commentsOf(chapter) : [], plan: chapter.plan || null, level: chapter.level ? withViews(chapter.level) : null, staging: chapter.level ? (chapter.script?.panels || []).map((panel, index) => stageBrief(chapter.level, panel.stage, { size: cleanShot(panel.shot, index).size, picture: panel.picture })) : null, textModel: chapter.textModel || null, directorNote: chapter.directorNote || '',
     });
   }
   return {
@@ -2210,7 +2212,7 @@ export function directorView() {
       totalChapters: story.totalChapters, pollMinutes: story.pollMinutes, pollStyle: styleOf(story), review: Boolean(story.review), direction: story.direction || '',
       nextNote: story.nextNote || '', facts: story.facts, spendUsd: costSummary().totalUsd, sheet: story.sheet ? `${media(story.sheet)}?v=${Date.parse(story.createdAt)}` : null, createdAt: story.createdAt, audio: story.audio ? { ...story.audio, src: media(story.audio) } : null, state: story.state || null, audioError: story.audioError || null, soundNote: story.soundNote || '',
     },
-    levels: Object.values(story.levels || {}), scene: story.scene || null,
+    levels: Object.values(story.levels || {}).map(withViews), scene: story.scene || null,
     chapters, costs: costSummary(25), jobRunning: leaseAlive(), models: Object.fromEntries(ROLES.map(role => [role.id, modelOf(role.id).id])), modelRoles: rolesView(story), time: iso(),
   };
 }

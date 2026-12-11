@@ -9,15 +9,15 @@ import { join } from 'node:path';
 import bcrypt from '../server/vendor/bcryptjs.mjs';
 import { startStub } from './stub-openrouter.mjs';
 import { startDatabase } from './pg.mjs';
-import { cleanLevel, cleanStage, checkStaging, levelBrief, stageBrief, hops, viewOf } from '../server/level.mjs';
+import { cleanLevel, cleanStage, checkStaging, levelBrief, stageBrief, hops, viewOf, viewSide, facingsFor } from '../server/level.mjs';
 
 // ---- the checks in code: a diner like the one in "Gnome Alone on Ice", chapter 2 ----------------
 const diner = {
   name: 'Pancake diner', summary: 'A roadside diner with the kitchen at the rear and a snowed-in yard behind it.', cell: 2,
   areas: [
-    { id: 'dining', name: 'the dining room', kind: 'room', x: 2, y: 3, w: 7, h: 4, look: 'Red vinyl booths and a chequered floor.' },
+    { id: 'dining', name: 'the dining room', kind: 'room', x: 2, y: 3, w: 7, h: 4, view: 'north', look: 'Red vinyl booths and a chequered floor.' },
     { id: 'kitchen', name: 'the kitchen', kind: 'room', x: 4, y: 1, w: 5, h: 2 },
-    { id: 'yard', name: 'the back yard', kind: 'outside', x: 2, y: 0, w: 10, h: 1 },
+    { id: 'yard', name: 'the back yard', kind: 'outside', x: 2, y: 0, w: 10, h: 1, view: 'e' },
     { id: 'street', name: 'the street', kind: 'outside', x: 0, y: 7, w: 12, h: 1 },
   ],
   exits: [
@@ -74,6 +74,16 @@ assert.match(checkStaging(level, [stage({ camera: { area: 'dining', spot: 'n', f
 // Where the last chapter ended carries into panel 1 for the heroes only.
 const carried = checkStaging(level, [stage({ camera: { area: 'yard', spot: 'w', facing: 'e' }, who: [] })], { heroes, start: [{ name: 'Trundle', area: 'yard', spot: 'e' }, { name: 'the diner patrons', area: 'dining', spot: 's' }], pictures: [''] });
 assert.deepEqual(carried.stages[0].who.map(one => one.name), ['Trundle']);
+
+// The camera side: every area is seen from one side only, so a room never comes out mirrored.
+// The designer may choose it ("view"); otherwise it is the side with the fewest doors behind it.
+assert.deepEqual(['dining', 'kitchen', 'yard', 'street'].map(id => viewSide(level, id)), ['n', 'w', 'e', 'n']);
+assert.deepEqual(facingsFor('w'), ['sw', 'w', 'nw']);
+assert.match(levelBrief(level), /"kitchen" \(the kitchen; indoors; 10 m west to east, 4 m north to south; camera side: always seen from the east, looking west\)/);
+// What happened in the rewritten chapter 2: the kitchen from the east, then from the west.
+const turned = stage({ camera: { area: 'kitchen', spot: 'nw', facing: 'e' }, who: [{ name: 'Trundle', area: 'kitchen', spot: 'n' }] });
+assert.match(checkStaging(level, [kitchen, turned], { heroes, pictures: [], sizes: ['wide', 'medium'] }).problems.join(' '), /panel 2: in "kitchen" the camera always looks west \(it may turn to south-west or north-west\), or the room comes out mirrored; it looks east here/);
+assert.deepEqual(checkStaging(level, [kitchen, turned], { heroes, pictures: [], sizes: ['wide', 'close'] }).problems, []); // a close-up may look back
 
 // What the painter is told, worked out on the grid.
 const view = viewOf(level, good.stages[0]);

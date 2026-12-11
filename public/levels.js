@@ -36,6 +36,11 @@ export function drawPlan(level, stage = null) {
   for (const area of level.areas) {
     const outside = area.kind === 'outside';
     root.append(svg('rect', { x: px(area.x), y: px(area.y), width: area.w * CELL, height: area.h * CELL, fill: outside ? '#12263a' : '#23405c', stroke: outside ? '#4b6a88' : '#f7f0df', 'stroke-width': outside ? 1.5 : 3, 'stroke-dasharray': outside ? '6 5' : null }));
+    if (area.view && DIRS[area.view]) {
+      // The camera side: a small eye on the wall the camera stands at, looking in.
+      const [vx, vy] = DIRS[area.view], ex = px(area.x + area.w / 2 - vx * (area.w / 2 - 0.22)), ey = px(area.y + area.h / 2 - vy * (area.h / 2 - 0.22));
+      root.append(svg('path', { d: `M${ex - vy * 7 - vx * 5} ${ey + vx * 7 - vy * 5} L${ex + vx * 8} ${ey + vy * 8} L${ex + vy * 7 - vx * 5} ${ey - vx * 7 - vy * 5} Z`, fill: 'rgba(247,240,223,.55)' }, svg('title', {}, `In ${area.name} the camera always looks ${WORDS[area.view]}`)));
+    }
     root.append(label(px(area.x + area.w / 2), px(area.y) + 16, area.name, { 'font-weight': 700, fill: outside ? '#9fb3c8' : '#f7f0df' }));
   }
   for (const thing of level.things || []) {
@@ -114,7 +119,7 @@ export function createLevels({ h, act, mark }) {
         h('div', {}, drawPlan(level, inUse ? { camera: null, who: S.scene.who } : null), inUse && h('p', { class: 'muted' }, `The dots are where everyone stood when chapter ${S.scene.n} ended; the next chapter starts from there.`)),
         h('div', {},
           h('h3', {}, 'Areas'),
-          h('ul', { class: 'told' }, level.areas.map(area => h('li', {}, h('strong', {}, area.name), ` (${area.kind === 'outside' ? 'outdoors' : 'indoors'}, ${area.w * level.cell} m by ${area.h * level.cell} m)`, area.look ? `: ${area.look}` : ''))),
+          h('ul', { class: 'told' }, level.areas.map(area => h('li', {}, h('strong', {}, area.name), ` (${area.kind === 'outside' ? 'outdoors' : 'indoors'}, ${area.w * level.cell} m by ${area.h * level.cell} m, camera always looks ${WORDS[area.view] || 'north'})`, area.look ? `: ${area.look}` : ''))),
           h('h3', {}, 'Ways through'),
           h('ul', { class: 'told' }, level.exits.map(exit => h('li', {}, h('strong', {}, exit.name), ` (${exit.kind}${exit.passable ? '' : ', cannot be walked through'}): ${exit.a} ${exit.b ? `to ${exit.b}` : `to ${exit.to || 'off the plan'}, ${WORDS[exit.side]} side`}`, exit.look ? `. ${exit.look}` : ''))),
           (level.marks || []).length ? [h('h3', {}, 'Changed by the story'), h('ul', { class: 'told' }, level.marks.map(item => h('li', {}, `Chapter ${item.n}: ${item.what} (${WORDS[item.spot]} of ${item.area})`)))] : null)),

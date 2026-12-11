@@ -137,7 +137,7 @@ export function startStub({ fail = () => false, anatomy = () => false, creature 
         const level = {
           name: 'The drowned bell tower', summary: 'Open water around a drowned bell tower with one door at the waterline.', cell: 3,
           areas: [
-            { id: 'water', name: 'the open water', kind: 'outside', x: 0, y: 0, w: 8, h: 8, look: 'Black water under a grey sky, roofs breaking the surface.' },
+            { id: 'water', name: 'the open water', kind: 'outside', x: 0, y: 0, w: 8, h: 8, view: 'east', look: 'Black water under a grey sky, roofs breaking the surface.' },
             { id: 'tower', name: 'the bell tower', kind: 'room', x: overlap ? 6 : 8, y: 2, w: 4, h: 4, look: 'A round stone room, green with weed, a bell rope hanging.' },
           ],
           exits: [

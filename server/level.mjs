@@ -45,6 +45,22 @@ function shared(a, b) {
 const wall = (a, side) => ({ n: { x1: a.x, y1: a.y, x2: a.x + a.w, y2: a.y }, s: { x1: a.x, y1: a.y + a.h, x2: a.x + a.w, y2: a.y + a.h }, w: { x1: a.x, y1: a.y, x2: a.x, y2: a.y + a.h }, e: { x1: a.x + a.w, y1: a.y, x2: a.x + a.w, y2: a.y + a.h } }[side]);
 const areaOf = (level, id) => level.areas.find(area => area.id === id) || null;
 
+// The camera side of an area. Like a stage set, every area is always seen from the same side:
+// the camera looks one way (north, east, south or west) and may turn half a step to either
+// side, never round. So a door on the left of the picture is on the left in every picture of
+// that room, and the room never comes out mirrored. The designer chooses the side; without a
+// choice it is the one that leaves the fewest doors behind the camera.
+const wallWords = { n: 'north', s: 'south', e: 'east', w: 'west' };
+const OPPOSITE = { n: 's', s: 'n', e: 'w', w: 'e' };
+export function viewSide(level, areaId) {
+  const area = areaOf(level, areaId);
+  if (!area) return 'n';
+  if (area.view) return area.view;
+  const behind = side => level.exits.filter(exit => (exit.a === area.id && exit.side === OPPOSITE[side]) || (exit.b === area.id && exit.side === side)).length;
+  return ['n', 'w', 'e', 's'].reduce((best, side) => (behind(side) < behind(best) ? side : best), 'n');
+}
+export const facingsFor = view => Object.keys(DIRS).filter(dir => { const [x, y] = DIRS[dir], [vx, vy] = DIRS[view]; return (x * vx + y * vy) / Math.hypot(x, y) > 0.6; });
+
 // A point on the grid for "this area, this part of it".
 export function pointOf(level, areaId, spot = 'centre') {
   const area = areaOf(level, areaId);
@@ -85,7 +101,7 @@ export function cleanLevel(raw, id = '') {
     if (!key || level.areas.some(area => area.id === key)) { problems.push(`an area has no id of its own (${text(item?.name, 40) || 'unnamed'})`); continue; }
     const x = int(item?.x, NaN), y = int(item?.y, NaN), w = int(item?.w, NaN), h = int(item?.h, NaN);
     if ([x, y, w, h].some(Number.isNaN) || w < 1 || h < 1 || x < 0 || y < 0 || x + w > GRID.w || y + h > GRID.h) { problems.push(`area "${key}" needs whole numbers x, y, w, h that fit the grid (x + w at most ${GRID.w}, y + h at most ${GRID.h})`); continue; }
-    level.areas.push({ id: key, name: text(item?.name, 50) || key, kind: /out|open|street|yard|field/i.test(String(item?.kind)) ? 'outside' : 'room', x, y, w, h, look: text(item?.look, 220) });
+    level.areas.push({ id: key, name: text(item?.name, 50) || key, kind: /out|open|street|yard|field/i.test(String(item?.kind)) ? 'outside' : 'room', x, y, w, h, look: text(item?.look, 220), ...(wallWords[dirOf(item?.view)] ? { view: dirOf(item.view) } : {}) });
   }
   if (!level.areas.length) problems.push('"areas" is empty');
   for (let i = 0; i < level.areas.length; i += 1) for (let j = i + 1; j < level.areas.length; j += 1) {
@@ -164,7 +180,7 @@ export function cleanStage(raw, level = null, problems = [], label = '') {
 // Checks the three stagings of a chapter against the plan and fills each one in: whoever a
 // panel leaves out stays where the panel before left them. `start` is where the last chapter
 // ended (same plan only), `heroes` the cast's names, `pictures` each panel's picture text.
-export function checkStaging(level, stages, { start = [], heroes = [], pictures = [] } = {}) {
+export function checkStaging(level, stages, { start = [], heroes = [], pictures = [], sizes = [] } = {}) {
   const problems = [];
   let before = (start || []).filter(one => areaOf(level, one.area) && heroes.some(hero => same(hero, one.name)));
   const fromStart = new Set(before.map(one => one.name.toLowerCase()));
@@ -183,6 +199,9 @@ export function checkStaging(level, stages, { start = [], heroes = [], pictures 
     for (const hero of heroes) if (picture.includes(hero.toLowerCase().split(/\s+/)[0]) && !who.some(one => same(one.name, hero))) problems.push(`panel ${index + 1}: the picture names ${hero}, but "stage.who" does not say where ${hero} is`);
     const full = { camera: stage.camera, who: who.slice(0, 10) };
     if (full.camera) {
+      // A close-up or a detail has next to no room in it and may look back the other way.
+      const side = viewSide(level, full.camera.area), tight = sizes[index] === 'close' || sizes[index] === 'detail';
+      if (!tight && !facingsFor(side).includes(full.camera.facing)) problems.push(`panel ${index + 1}: in "${full.camera.area}" the camera always looks ${DIR_WORDS[side]} (it may turn to ${facingsFor(side).filter(dir => dir !== side).map(dir => DIR_WORDS[dir]).join(' or ')}), or the room comes out mirrored; it looks ${DIR_WORDS[full.camera.facing]} here. Stand it on the ${DIR_WORDS[OPPOSITE[side]]} side looking ${DIR_WORDS[side]}, and turn the people so their faces show`);
       const view = viewOf(level, full);
       for (const hidden of view.unseen) if (picture.includes(lastWord(hidden.name)) && heroes.some(hero => same(hero, hidden.name))) problems.push(`panel ${index + 1}: the picture shows ${hidden.name}, but the camera in "${full.camera.area}" looking ${DIR_WORDS[full.camera.facing]} cannot see them (${hidden.why}); move or turn the camera, or move ${hidden.name}`);
     }
@@ -239,7 +258,6 @@ export function viewOf(level, stage) {
 // ---- words for the models -------------------------------------------------------------------
 
 const where = (level, areaId, spot) => { const area = areaOf(level, areaId); return area ? `${spot === 'centre' ? 'the middle' : `the ${DIR_WORDS[spot]} part`} of ${area.name}` : areaId; };
-const wallWords = { n: 'north', s: 'south', e: 'east', w: 'west' };
 
 // The plan as text, for the planner, the writer and the sceptical reader.
 export function levelBrief(level, { start = null, before = Infinity } = {}) {
@@ -251,7 +269,7 @@ export function levelBrief(level, { start = null, before = Infinity } = {}) {
     `Seen from above on a grid ${GRID.w} squares wide (x, west to east) and ${GRID.h} deep (y, north to south). North is up. One square is about ${level.cell} m.`,
     rows.map(row => `  ${row}`).join('\n'),
     'Areas:',
-    ...level.areas.map((area, index) => `- ${letters[index]} = "${area.id}" (${area.name}; ${area.kind === 'outside' ? 'outdoors' : 'indoors'}; ${area.w * level.cell} m west to east, ${area.h * level.cell} m north to south)${area.look ? `: ${area.look}` : ''}`),
+    ...level.areas.map((area, index) => `- ${letters[index]} = "${area.id}" (${area.name}; ${area.kind === 'outside' ? 'outdoors' : 'indoors'}; ${area.w * level.cell} m west to east, ${area.h * level.cell} m north to south; camera side: always seen from the ${DIR_WORDS[OPPOSITE[viewSide(level, area.id)]]}, looking ${DIR_WORDS[viewSide(level, area.id)]})${area.look ? `: ${area.look}` : ''}`),
     'Ways through (the ONLY ones; a wall without one of these cannot be passed):',
     ...(level.exits.length ? level.exits.map(exit => `- "${exit.id}" (${exit.name}; ${exit.kind}${exit.passable ? '' : ', cannot be walked through'}) in the ${wallWords[exit.side]} wall of "${exit.a}", ${exit.b ? `leading to "${exit.b}"` : `leading off the plan${exit.to ? ` to ${exit.to}` : ''}`}${exit.look ? `: ${exit.look}` : ''}`) : ['- none']),
     ...(level.areas.some(area => area.kind === 'outside') ? ['Outdoor areas that touch are open to each other.'] : []),
@@ -310,11 +328,12 @@ export function designerPrompt({ world, place, earlier, course, current, known =
     '- Ways through are doors, openings, stairs, gates, hatches and paths, each joining two areas ("a" and "b"), or leading off the plan ("b": null, with "side" n, e, s or w and "to" saying where). Windows go in the same list with "kind": "window"; they can be seen through but not walked through.',
     '- Lay it out the ordinary way such a place is built, so nobody is surprised: a kitchen behind the counter with a back door to the yard, a front door onto the street. Respect everything earlier chapters showed or said about the place (a door mentioned at the rear is at the rear).',
     '- "look" is for the painter: materials, colours and light of an area in at most 30 words; for a way through, what it looks like in at most 20 words (e.g. green double swing doors with round windows), so it is drawn the same every time.',
+    '- Every area has a camera side, "view": the one direction (n, e, s or w) in which the camera looks in every picture of that area, like the open side of a stage set. Readers then always see the room the same way round, with each door on the same side of the picture. Choose it so that the ways through that matter are on the far wall or the side walls, never behind the camera: a kitchen entered from the south and left by a back door in the north is best seen looking west or east, with one door on each side.',
     '- "things" are the few fixed things that matter for moving and hiding: counter, rows of booths, a parked truck, a frozen fountain. At most 10, each in an area and a part of it ("spot": centre, n, ne, e, se, s, sw, w or nw).',
     '- "start" says where each hero, and anyone else present, is as the chapter begins.',
     'If a plan is in use and the chapter stays in that place, do not redraw it: answer { "use": "<its id>", "start": [...] }. If the chapter returns to a place with an earlier plan, use that one the same way. Draw a new plan only when the chapter happens somewhere no plan covers; then include the way the heroes arrive as a way through.',
     'Reply with one JSON object only:',
-    '{ "use": "id of an existing plan, or empty", "level": null or { "name": "short name of the place", "summary": "one sentence", "cell": 2, "areas": [ { "id": "short-id", "name": "...", "kind": "room | outside", "x": 0, "y": 0, "w": 6, "h": 5, "look": "..." } ], "exits": [ { "id": "short-id", "name": "...", "kind": "door | opening | window | stairs | gate | hatch | path", "a": "area id", "b": "area id or null", "side": "", "to": "", "look": "..." } ], "things": [ { "name": "...", "area": "area id", "spot": "centre", "note": "" } ] }, "start": [ { "name": "...", "area": "area id", "spot": "centre" } ] }',
+    '{ "use": "id of an existing plan, or empty", "level": null or { "name": "short name of the place", "summary": "one sentence", "cell": 2, "areas": [ { "id": "short-id", "name": "...", "kind": "room | outside", "x": 0, "y": 0, "w": 6, "h": 5, "view": "n | e | s | w", "look": "..." } ], "exits": [ { "id": "short-id", "name": "...", "kind": "door | opening | window | stairs | gate | hatch | path", "a": "area id", "b": "area id or null", "side": "", "to": "", "look": "..." } ], "things": [ { "name": "...", "area": "area id", "spot": "centre", "note": "" } ] }, "start": [ { "name": "...", "area": "area id", "spot": "centre" } ] }',
   ].join('\n');
   const user = [
     `WORLD:\n${world.map(line => `- ${line}`).join('\n')}`,
@@ -338,6 +357,7 @@ export const STAGING_RULES = [
   '- The first time a way out matters, the picture shows it where the plan puts it, and a caption or a line says in plain words where it is ("the kitchen door, behind the counter at the back"). The reader must know where the heroes are going before they get there.',
   '- When the heroes pass into another area, the next picture is set there with the way they came through visible behind them, and the caption opens by saying where they are now and how they got there ("Through the kitchen and out of the back door into the yard.").',
   '- When people move through the place, one panel (usually the first) is wide enough to show the room, where everyone stands in it, and the way out they are about to use.',
+  '- Each area has a camera side, given in the plan ("always seen from the south, looking north"). In every panel set in that area the camera looks that way, or half a turn to either side of it (looking north: also north-west or north-east), and it stands on that side of the people. Never turn it round: a picture taken the other way shows the room mirrored, with the doors on the wrong sides, and the reader loses their bearings. Only a close-up or a detail shot may look back the other way. Vary the pictures by shot size, by where the camera stands along its side and by height, not by turning it round.',
   '- Choose each camera so that it sees what the panel is about: stand it where a person could stand, and face it toward the people in the picture. Whoever is behind the camera is not in the picture. Whoever speaks in a panel must not have their back to the camera: stand the camera where it sees their face. Vary the camera from panel to panel.',
   '- The "picture" text must agree with the stage: say who is nearer and who is further, who faces whom, and what is behind them, using the plan\'s own names for rooms and doors.',
   '- "changes" (top level) lists lasting physical changes this chapter made to the place: [ { "area": "area id", "spot": "...", "what": "plain words, e.g. hot soup spilled across the floor, slippery" } ]. Empty when there are none.',
