@@ -304,7 +304,7 @@ async function account(req, res, pathname) {
 const DESK = {
   dials: 'story.direct', models: 'story.direct', 'draft/save': 'story.direct', 'draft/publish': 'story.direct', option: 'story.direct', pause: 'story.direct', resume: 'story.direct',
   'soundtrack/remove': 'story.direct', 'genesis/close': 'story.direct', 'pitch/count': 'story.direct', 'pitch/proceed': 'story.direct', 'pitch/reroll': 'story.direct',
-  generate: 'story.generate', 'draft/rewrite': 'story.generate', repaint: 'story.generate', 'cast/sheets': 'story.generate', soundtrack: 'story.generate', 'chapter/rewrite': 'story.generate', relayout: 'story.generate',
+  generate: 'story.generate', 'draft/rewrite': 'story.generate', repaint: 'story.generate', trial: 'story.generate', 'cast/sheets': 'story.generate', soundtrack: 'story.generate', 'chapter/rewrite': 'story.generate', relayout: 'story.generate',
   restart: 'story.restart', letters: 'story.letter', effect: 'story.letter', level: 'story.direct',
   'comment/remove': 'comment.moderate', 'box/status': 'suggestion.moderate', 'box/remove': 'suggestion.moderate', 'suggestion/approve': 'suggestion.moderate', 'suggestion/reject': 'suggestion.moderate',
   role: 'iam.manage', 'users/role': 'iam.manage', 'users/status': 'iam.manage',
@@ -359,6 +359,7 @@ async function admin(req, res, pathname) {
     }
     if (action === 'models') return send(res, 200, await engine.modelsView(new URL(req.url, 'http://localhost').searchParams.get('fresh') === '1'));
     if (action === 'costs') return send(res, 200, engine.costReport());
+    if (action === 'trials') return send(res, 200, engine.trialsView());
     // The pipeline view: every generation run, and one run step by step (from `after` on, for following a run that is under way).
     if (action === 'runs') return send(res, 200, engine.pipelineList());
     if (action === 'run') {
@@ -367,9 +368,9 @@ async function admin(req, res, pathname) {
       return found ? send(res, 200, found) : send(res, 404, { error: 'Unknown run' });
     }
     // A floor plan as the painter gets it (chapter and panel, or a level alone), drawn on request.
-    if (action === 'plan.jpg') {
+    if (action === 'plan.jpg' || action === 'sketch.jpg') {
       const query = new URL(req.url, 'http://localhost').searchParams;
-      const bytes = engine.planImage({ chapter: query.get('chapter'), panel: query.get('panel') || 0, level: query.get('level') });
+      const bytes = action === 'sketch.jpg' ? engine.sketchImage({ chapter: query.get('chapter'), panel: query.get('panel') || 0 }) : engine.planImage({ chapter: query.get('chapter'), panel: query.get('panel') || 0, level: query.get('level') });
       if (!bytes) return send(res, 404, { error: 'No such plan' });
       res.writeHead(200, { 'content-type': 'image/jpeg', 'content-length': bytes.length, 'cache-control': 'no-store' });
       return res.end(bytes);
@@ -431,6 +432,7 @@ async function admin(req, res, pathname) {
     case 'draft/publish': engine.publishDraft(); break;
     case 'draft/rewrite': job = engine.rewriteDraft(body.note); break;
     case 'repaint': job = engine.repaint(body.chapter, body.panel, body.note); break;
+    case 'trial': job = engine.trial(body.chapter, body.panel, body.setups, body.stage || null); break;
     case 'level': engine.saveLevel(body.id, body.level); break;
     case 'letters': engine.setLetters(body.chapter, body.panel, body.spots); break;
     case 'effect': engine.setEffect(body.chapter, body.panel, body.effect, body.at, body.wind, body.sfx); break;

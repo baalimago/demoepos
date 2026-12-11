@@ -427,12 +427,19 @@ function go(n, push = true) {
 let behindOpen = (() => { try { return localStorage.getItem('behind') === '1'; } catch { return false; } })();
 // One effect from the library over one picture, aimed at the spot it comes from
 // and blown the way the picture check saw.
-function addFx(figure, art, fx, keep = null, ground = null, ledges = null) {
+// Weather that belongs to the place, not to the moment: it keeps falling in a panel whose own
+// effect is a spark, a glare or a jolt (Lorentz, 2026-12-11: no snow in chapter 4's middle panel,
+// whose effect was the sparks from Trundle's hatch).
+const AIR = ['snow', 'rain', 'sand', 'ash', 'fog', 'dust'];
+const ambientOf = panels => { const kinds = panels.map(panel => panel.fx?.kind).filter(kind => AIR.includes(kind)); return kinds.sort((a, b) => kinds.filter(k => k === b).length - kinds.filter(k => k === a).length)[0] || null; };
+function addFx(figure, art, fx, keep = null, ground = null, ledges = null, ambient = null) {
   art.querySelectorAll('.fx').forEach(old => old.remove());
   figure.classList.remove('hit-shake', 'hit-flash');
   // The glow of the picture's lights, and weather and particles, are drawn live on a canvas (fx.js);
   // strong light and impact stay in the style sheet.
-  if (weather(art, fx, art.querySelector('img'), keep, ground, ledges) || !fx?.kind) return;
+  const drawn = weather(art, fx, art.querySelector('img'), keep, ground, ledges);
+  if (ambient && fx?.kind && !AIR.includes(fx.kind) && fx.kind !== 'frost' && fx.kind !== 'wet') weather(art, { kind: ambient, at: null, wind: fx.wind || null }, art.querySelector('img'), keep, ground, ledges, { extra: true });
+  if (drawn || !fx?.kind) return;
   const layer = el('i', `fx fx-${fx.kind}${fx.at ? ' spot' : ''}${fx.wind ? ` wind-${fx.wind}` : ''}`);
   if (fx.at) { layer.style.setProperty('--x', `${fx.at[0] * 100}%`); layer.style.setProperty('--y', `${fx.at[1] * 100}%`); }
   art.append(layer);
@@ -485,6 +492,7 @@ function drawChapter(chapter) {
   // is on the page and its size is known.
   const strip = el('div', `panels lay-${chapter.layout || 'wide-top'}`);
   const beside = chapter.layout === 'tall-left' || chapter.layout === 'tall-right'; // strips at half the page's width
+  const ambient = ambientOf(chapter.panels);
   chapter.panels.forEach((panel, index) => {
     const shape = panel.shape || (index === 0 ? 'wide' : 'tall');
     const figure = el('figure', `panel ${shape}${shape === 'wide' && beside ? ' half' : ''}`);
@@ -507,7 +515,7 @@ function drawChapter(chapter) {
       figure.classList.add(`energy-${panel.energy || 'calm'}`);
       figure.addEventListener('click', event => { if (figure.classList.contains('later')) { event.stopPropagation(); stepPanel(1); } }, true);
       art.append(img);
-      if (!calm) addFx(figure, art, panel.fx, panel.keep, panel.ground, panel.ledges);
+      if (!calm) addFx(figure, art, panel.fx, panel.keep, panel.ground, panel.ledges, ambient);
       frame.append(art);
       if (director) {
         // The director picks the moving effect per panel while arranging; saved for all readers.
@@ -518,7 +526,7 @@ function drawChapter(chapter) {
           const response = await fetch('/api/admin/effect', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ chapter: chapter.n, panel: index, effect: pick.value }) });
           if (!response.ok) return;
           panel.fx = pick.value === 'none' ? null : { kind: pick.value, at: panel.fx?.at || null, wind: panel.fx?.wind || null };
-          void figure.offsetWidth; addFx(figure, art, panel.fx, panel.keep, panel.ground, panel.ledges);
+          void figure.offsetWidth; addFx(figure, art, panel.fx, panel.keep, panel.ground, panel.ledges, ambient);
         };
         frame.append(pick);
       }

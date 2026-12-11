@@ -40,13 +40,38 @@ export function createLevels({ h, act, mark }) {
         h('select', { 'aria-label': 'Chapter', onchange: event => { chosen = Number(event.target.value); panel = 0; redraw(); } }, staged.map(item => h('option', { value: String(item.n), selected: item.n === chapter.n }, `Chapter ${item.n}: ${item.script.title}`))),
         chapter.script.panels.map((_, at) => h('button', { type: 'button', class: at === index ? 'tab on' : 'tab', 'aria-pressed': String(at === index), onclick: () => { panel = at; redraw(); } }, `Panel ${at + 1}`))),
       h('div', { class: 'level-view' },
-        h('div', {}, planImage(`chapter=${chapter.n}&panel=${index}`, `Floor plan for panel ${index + 1}, with the camera and everyone marked`), !shown.stage && h('p', { class: 'muted' }, 'This panel has no usable staging; it was painted from its description alone.'), legend(chapter.level, shown.stage?.who || [])),
+        h('div', {}, planImage(`chapter=${chapter.n}&panel=${index}`, `Floor plan for panel ${index + 1}, with the camera and everyone marked`),
+          h('p', { class: 'muted' }, 'The same staging as the camera sees it (the 3D layout sketch the painter gets):'),
+          h('img', { class: 'plan', src: `/api/admin/sketch.jpg?chapter=${chapter.n}&panel=${index}&v=${Date.now() >> 14}`, alt: `Layout sketch for panel ${index + 1}`, loading: 'lazy' }), !shown.stage && h('p', { class: 'muted' }, 'This panel has no usable staging; it was painted from its description alone.'), legend(chapter.level, shown.stage?.who || [])),
         h('div', {},
           chapter.images[index] && h('img', { class: 'art', src: chapter.images[index], alt: `Panel ${index + 1} as painted`, loading: 'lazy' }),
           h('p', {}, shown.picture),
           shown.caption && h('p', { class: 'muted' }, `Caption: ${shown.caption}`),
           told.length ? h('details', { class: 'words' }, h('summary', {}, 'What the painter was told about positions, in words'), h('ul', { class: 'told' }, told.slice(1).map(line => h('li', {}, line.replace(/^- /, ''))))) : null,
           (chapter.script.changes || []).length ? h('p', { class: 'muted' }, `Left behind by this chapter: ${chapter.script.changes.map(change => change.what).join('; ')}.`) : null)));
+  }
+
+  // Side-by-side trials: one panel painted several ways, none of them replacing the chapter's art.
+  let trials = null, loading = false;
+  const pick = { chapter: null, panel: 1 };
+  function trialsCard(S) {
+    if (!trials && !loading) { loading = true; fetch('/api/admin/trials').then(r => r.json()).then(data => { trials = data.trials || []; loading = false; redraw(); }).catch(() => { loading = false; }); }
+    const latest = S.chapters.filter(chapter => chapter.level && chapter.script).at(-1);
+    if (pick.chapter == null && latest) pick.chapter = latest.n;
+    return h('section', { class: 'card' }, h('h2', {}, 'Side-by-side trials'),
+      h('p', { class: 'muted' }, 'Paint one panel again with several set-ups (sketch, plan, another painter). The chapter keeps its own pictures; each trial goes through the same picture check. About $0.05 to $0.20 a picture.'),
+      latest && h('div', { class: 'row' },
+        h('label', {}, 'Chapter ', h('input', { type: 'number', min: 1, value: String(pick.chapter), style: 'width:5em', oninput: event => { pick.chapter = Number(event.target.value); } })),
+        h('label', {}, ' Panel ', h('input', { type: 'number', min: 1, max: 3, value: String(pick.panel), style: 'width:4em', oninput: event => { pick.panel = Number(event.target.value); } })),
+        h('button', { type: 'button', onclick: () => { trials = null; act('trial', { chapter: pick.chapter, panel: pick.panel, setups: [{ guide: 'plan' }, { guide: 'sketch' }, { guide: 'sketch', model: 'openai/gpt-image-2' }] }, 'Trial started: plan, sketch, and sketch with gpt-image-2.'); } }, 'Paint: plan · sketch · sketch with gpt-image-2')),
+      (trials || []).slice(0, 4).map(item => h('div', { class: 'trial' },
+        h('h3', {}, `Chapter ${item.chapter}, panel ${item.panel} · ${new Date(item.at).toLocaleString()}`),
+        h('div', { style: 'display:grid;grid-template-columns:repeat(auto-fill,minmax(260px,1fr));gap:8px' },
+          item.current && h('figure', {}, h('img', { src: `${item.media}${item.current}`, alt: 'In the chapter now', style: 'width:100%' }), h('figcaption', {}, 'In the chapter now')),
+          item.results.map(result => h('figure', {},
+            result.file ? h('img', { src: `${item.media}${result.file}`, alt: result.guide, style: 'width:100%' }) : h('p', { class: 'muted' }, 'Painting failed.'),
+            h('figcaption', {}, `${result.guide}${result.model ? ` · ${result.model}` : ''}${result.costUsd != null ? ` · $${Number(result.costUsd).toFixed(3)}` : ''}`,
+              result.flaws?.length ? h('ul', { class: 'muted' }, result.flaws.map(flaw => h('li', {}, flaw))) : result.flaws ? h('p', { class: 'muted' }, 'Check: nothing wrong.') : null)))))));
   }
 
   function planCard(S, level) {
@@ -77,6 +102,10 @@ export function createLevels({ h, act, mark }) {
         h('section', { class: 'card' }, h('h2', {}, 'The painter\'s plan'),
           h('label', { class: 'switch' }, h('input', { type: 'checkbox', checked: Boolean(S.planCamera), onchange: event => act('dials', { planCamera: event.target.checked }, event.target.checked ? 'The camera is marked on the plan from the next picture.' : 'The plan shows the place and the people only, from the next picture.') }), ' Mark the camera and its field of view on the plan the painter gets'),
           h('p', { class: 'muted' }, 'Off: the painter gets the rooms, doors, windows, things and people, and is told in words where the camera stands, so it reads the plan as a map and frames the shot itself. On: the camera and its field of view are drawn on the plan too. Either way the writer still chooses each camera, and each room keeps its camera side.')),
+        h('section', { class: 'card' }, h('h2', {}, 'What shows the painter the layout'),
+          h('div', { class: 'row' }, ['sketch', 'plan', 'both'].map(value => h('button', { type: 'button', class: (S.painterGuide || 'sketch') === value ? 'tab on' : 'tab', 'aria-pressed': String((S.painterGuide || 'sketch') === value), onclick: () => act('dials', { painterGuide: value }, `From the next picture the painter gets ${value === 'both' ? 'the plan and the 3D sketch' : value === 'plan' ? 'the top-down plan' : 'the 3D sketch'}.`) }, { sketch: '3D sketch from the camera', plan: 'Top-down plan', both: 'Both' }[value]))),
+          h('p', { class: 'muted' }, 'The 3D sketch is the staging rendered from the camera at eye height: grey walls, doorways with coloured frames, a coloured mannequin per person. The painter paints over its composition instead of turning a map round in its head. Close-ups and details get neither.')),
+        trialsCard(S),
         chapterCard(S),
         ...levels.map(level => planCard(S, level)),
       ];

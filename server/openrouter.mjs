@@ -133,8 +133,9 @@ export function painterKnobs(model, can) {
 }
 
 // references: [{ bytes: Buffer, mediaType }]. Returns { bytes, ext, cost, model }.
-export async function paint({ prompt, references = [], aspectRatio = '16:9', step = null, tag = null }) {
-  const model = pick('image');
+export async function paint({ prompt, references = [], aspectRatio = '16:9', step = null, tag = null, model: chosen = '' }) {
+  // `model`: a one-off painter for a side-by-side trial; otherwise the story's painter.
+  const model = chosen || pick('image');
   const can = await painterAbilities(model);
   const sent = can ? references.slice(0, can.references) : references;
   const json = await post('/images', {

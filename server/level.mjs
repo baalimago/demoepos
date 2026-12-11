@@ -60,6 +60,20 @@ export function viewSide(level, areaId) {
   const behind = side => level.exits.filter(exit => (exit.a === area.id && exit.side === OPPOSITE[side]) || (exit.b === area.id && exit.side === side)).length;
   return ['n', 'w', 'e', 's'].reduce((best, side) => (behind(side) < behind(best) ? side : best), 'n');
 }
+// A place too shallow to stand back in (an alley 2 m deep) may also be seen along its length,
+// in one direction: looking across it, the camera faces a wall at arm's length, and people
+// walking down it can only be framed from the end (chapter 4 of "Gnome Alone on Ice").
+const MIN_DEPTH = 4;
+export function viewSides(level, areaId) {
+  const area = areaOf(level, areaId), main = viewSide(level, areaId);
+  if (!area) return [main];
+  const deep = side => (side === 'n' || side === 's' ? area.h : area.w) * level.cell;
+  if (deep(main) >= MIN_DEPTH) return [main];
+  const along = (main === 'n' || main === 's' ? ['e', 'w'] : ['n', 's']).filter(side => deep(side) >= MIN_DEPTH);
+  if (!along.length) return [main];
+  const behind = side => level.exits.filter(exit => (exit.a === area.id && exit.side === OPPOSITE[side]) || (exit.b === area.id && exit.side === side)).length;
+  return [main, along.reduce((best, side) => (behind(side) < behind(best) ? side : best), along[0])];
+}
 export const facingsFor = view => Object.keys(DIRS).filter(dir => { const [x, y] = DIRS[dir], [vx, vy] = DIRS[view]; return (x * vx + y * vy) / Math.hypot(x, y) > 0.6; });
 
 // A point on the grid for "this area, this part of it".
@@ -202,9 +216,10 @@ export function checkStaging(level, stages, { start = [], heroes = [], pictures 
     if (full.camera) {
       // A close-up or a detail has next to no room in it and may look back the other way.
       const side = viewSide(level, full.camera.area), tight = sizes[index] === 'close' || sizes[index] === 'detail';
-      if (!tight && !facingsFor(side).includes(full.camera.facing)) problems.push(`panel ${index + 1}: in "${full.camera.area}" the camera always looks ${DIR_WORDS[side]} (it may turn to ${facingsFor(side).filter(dir => dir !== side).map(dir => DIR_WORDS[dir]).join(' or ')}), or the room comes out mirrored; it looks ${DIR_WORDS[full.camera.facing]} here. Stand it on the ${DIR_WORDS[OPPOSITE[side]]} side looking ${DIR_WORDS[side]}, and turn the people so their faces show`);
+      const along = viewSides(level, full.camera.area)[1];
+      if (!tight && !facingsFor(side).includes(full.camera.facing) && !(along && facingsFor(along).includes(full.camera.facing))) problems.push(`panel ${index + 1}: in "${full.camera.area}" the camera always looks ${DIR_WORDS[side]} (it may turn to ${facingsFor(side).filter(dir => dir !== side).map(dir => DIR_WORDS[dir]).join(' or ')}), or the room comes out mirrored; it looks ${DIR_WORDS[full.camera.facing]} here. Stand it on the ${DIR_WORDS[OPPOSITE[side]]} side looking ${DIR_WORDS[side]}${along ? ` (or, since this place is narrow, at its ${DIR_WORDS[OPPOSITE[along]]} end looking ${DIR_WORDS[along]} along it)` : ''}, and turn the people so their faces show`);
       const view = viewOf(level, full);
-      for (const hidden of view.unseen) if (picture.includes(lastWord(hidden.name)) && heroes.some(hero => same(hero, hidden.name))) problems.push(`panel ${index + 1}: the picture shows ${hidden.name}, but the camera in "${full.camera.area}" looking ${DIR_WORDS[full.camera.facing]} cannot see them (${hidden.why}); move or turn the camera, or move ${hidden.name}`);
+      for (const hidden of view.unseen) if (picture.includes(lastWord(hidden.name)) && !tight) problems.push(`panel ${index + 1}: the picture shows ${hidden.name}, but the camera in "${full.camera.area}" looking ${DIR_WORDS[full.camera.facing]} cannot see them (${hidden.why}); move or turn the camera, or move ${hidden.name}`);
     }
     before = full.who;
     return full;
@@ -221,8 +236,12 @@ export function viewOf(level, stage) {
     const vx = point.x - eye.x, vy = point.y - eye.y, dist = Math.hypot(vx, vy);
     const forward = vx * f[0] + vy * f[1], side = vx * right[0] + vy * right[1];
     const angle = Math.atan2(side, forward) * 180 / Math.PI, metres = Math.round(dist * level.cell);
-    const inView = dist < 0.8 || (forward > 0 && Math.abs(angle) <= 62);
-    return { inView, metres, depth: metres < 4 ? 'foreground' : metres < 10 ? 'middle distance' : 'background', side: dist < 0.8 || Math.abs(angle) <= 15 ? 'centre' : angle < 0 ? 'left' : 'right' };
+    // Someone on the camera's own spot, or beside it, is not in the picture: the camera needs
+    // room in front of it (the old rule counted anyone within 0.8 squares as seen, which let a
+    // staging put the heroes on top of the camera).
+    const close = forward * level.cell < 1.2;
+    const inView = !close && Math.abs(angle) <= 62;
+    return { inView, close, metres, depth: metres < 4 ? 'foreground' : metres < 10 ? 'middle distance' : 'background', side: Math.abs(angle) <= 15 ? 'centre' : angle < 0 ? 'left' : 'right' };
   };
   const seen = [], unseen = [];
   for (const one of stage.who) {
@@ -236,7 +255,7 @@ export function viewOf(level, stage) {
       if (!gap) { unseen.push({ name: one.name, why: 'a wall is between them' }); continue; }
       through = gap.name;
     }
-    if (!at.inView) { unseen.push({ name: one.name, why: 'they are behind or beside the camera' }); continue; }
+    if (!at.inView) { unseen.push({ name: one.name, why: at.close && at.metres < 2 ? 'they stand on the camera\'s own spot; put the camera a few metres away from them' : 'they are behind or beside the camera' }); continue; }
     let turned = '';
     if (one.facing) {
       const [gx, gy] = DIRS[one.facing], glen = Math.hypot(gx, gy), toEye = [eye.x - point.x, eye.y - point.y], elen = Math.hypot(...toEye) || 1;
@@ -279,7 +298,7 @@ export function levelBrief(level, { start = null, before = Infinity } = {}) {
     `Seen from above on a grid ${GRID.w} squares wide (x, west to east) and ${GRID.h} deep (y, north to south). North is up. One square is about ${level.cell} m.`,
     rows.map(row => `  ${row}`).join('\n'),
     'Areas:',
-    ...level.areas.map((area, index) => `- ${letters[index]} = "${area.id}" (${area.name}; ${area.kind === 'outside' ? 'outdoors' : 'indoors'}; ${area.w * level.cell} m west to east, ${area.h * level.cell} m north to south; camera side: always seen from the ${DIR_WORDS[OPPOSITE[viewSide(level, area.id)]]}, looking ${DIR_WORDS[viewSide(level, area.id)]})${area.look ? `: ${area.look}` : ''}`),
+    ...level.areas.map((area, index) => `- ${letters[index]} = "${area.id}" (${area.name}; ${area.kind === 'outside' ? 'outdoors' : 'indoors'}; ${area.w * level.cell} m west to east, ${area.h * level.cell} m north to south; camera side: always seen from the ${DIR_WORDS[OPPOSITE[viewSide(level, area.id)]]}, looking ${DIR_WORDS[viewSide(level, area.id)]}${viewSides(level, area.id)[1] ? `; being narrow, it may also be seen along its length from the ${DIR_WORDS[OPPOSITE[viewSides(level, area.id)[1]]]} end, looking ${DIR_WORDS[viewSides(level, area.id)[1]]}` : ''})${area.look ? `: ${area.look}` : ''}`),
     'Ways through (the ONLY ones; a wall without one of these cannot be passed):',
     ...(level.exits.length ? level.exits.map(exit => `- "${exit.id}" (${exit.name}; ${exit.kind}${exit.passable ? '' : ', cannot be walked through'}) in the ${wallWords[exit.side]} wall of "${exit.a}", ${exit.b ? `leading to "${exit.b}"` : `leading off the plan${exit.to ? ` to ${exit.to}` : ''}`}${exit.look ? `: ${exit.look}` : ''}`) : ['- none']),
     ...(level.areas.some(area => area.kind === 'outside') ? ['Outdoor areas that touch are open to each other.'] : []),

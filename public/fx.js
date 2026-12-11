@@ -884,8 +884,10 @@ function tick(now) {
     if (kind) for (const p of layer.parts) kind.move(layer, p, dt, layer.t);
     g.setTransform(layer.ratio, 0, 0, layer.ratio, 0, 0); g.globalCompositeOperation = 'source-over'; g.globalAlpha = 1;
     g.clearRect(0, 0, layer.w, layer.h);
-    paintShadows(layer, g); g.globalAlpha = 1;
-    if (kind?.under) { kind.paint(layer, g); g.globalAlpha = 1; paintLights(layer, g); }
+    // A second layer (the weather under a spark or a flash) leaves the shadows and the lights to the first.
+    if (!layer.extra) { paintShadows(layer, g); g.globalAlpha = 1; }
+    if (layer.extra) kind?.paint(layer, g);
+    else if (kind?.under) { kind.paint(layer, g); g.globalAlpha = 1; paintLights(layer, g); }
     else { paintLights(layer, g); g.globalAlpha = 1; kind?.paint(layer, g); }
     // A phone that cannot keep up carries fewer particles; it never stutters to keep them all.
     // It thins once or twice at most, and a steady 30 frames a second (a phone saving power) is not slow.
@@ -900,11 +902,11 @@ document.addEventListener('visibilitychange', wake);
 // Put a live layer over a picture: the glow of its lights always, and the weather when the
 // effect is one drawn here. Returns false when the kind is one the style sheet draws
 // (glare, flicker, flash, shake), so the caller adds that layer too.
-export function weather(art, fx, img, keep = null, ground = null, ledges = null) {
+export function weather(art, fx, img, keep = null, ground = null, ledges = null, { extra = false } = {}) {
   const drawn = CANVAS_KINDS.includes(fx?.kind);
   fx = drawn ? fx : { kind: null, at: null, wind: null };
   const canvas = document.createElement('canvas'); canvas.className = `fx fx-canvas fx-live-${fx.kind || 'lights'}`; canvas.setAttribute('aria-hidden', 'true');
-  const layer = { canvas, g: canvas.getContext('2d'), kind: fx.kind, fx, img, art, keep, groundBoxes: ground, ledgeLines: ledges, panel: art.closest('.panel'), w: 0, h: 0, u: 1, t: rnd(50), dt: 0.016, seed: rnd(TAU), parts: [], air: makeAir(), seen: false, slow: 0, thin: 1, map: null, tried: false };
+  const layer = { canvas, g: canvas.getContext('2d'), kind: fx.kind, fx, img, art, keep, groundBoxes: ground, ledgeLines: ledges, panel: art.closest('.panel'), w: 0, h: 0, u: 1, t: rnd(50), dt: 0.016, seed: rnd(TAU), parts: [], air: makeAir(), seen: false, slow: 0, thin: 1, map: null, tried: false, extra };
   if (fx.kind === 'frost') { // the clouded pane itself: it blurs and whitens what is behind it, least in the middle
     layer.glass = document.createElement('i'); layer.glass.className = 'fx fx-glass'; layer.glass.setAttribute('aria-hidden', 'true'); art.append(layer.glass);
   }

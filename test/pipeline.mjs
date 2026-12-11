@@ -104,7 +104,7 @@ try {
   assert.match(paints[0].marks.find(mark => mark.flaws).flaws.join(' '), /3 arms/);
   assert.equal(paints[0].request.pictures.length, 2);
   assert.equal(paints[0].request.pictures[0].what, 'the cast sheet');
-  assert.equal(paints[0].request.pictures[1].what, 'the floor plan of this panel');
+  assert.equal(paints[0].request.pictures[1].what, 'the 3D layout sketch of this shot');
   assert.equal((await fetch(base + run.run.media + paints[0].request.pictures[1].file)).status, 200); // the plan the painter got can be looked at
   assert.match(paints[0].request.pictures[0].file, /^sheet-[0-9a-f]{6}\.png$/); // never the same address as another story's sheet: pictures are cached for a year
   assert.match(paints[1].request.prompt, /thrown away for: /);

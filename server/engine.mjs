@@ -17,6 +17,7 @@ import * as trace from './trace.mjs';
 import { makeCopy, makeVariants } from './images.mjs';
 import { cleanLevel, cleanStage, cleanChanges, checkStaging, levelBrief, stageBrief, stageLine, designerPrompt, STAGING_RULES, slug, cleanSpot, viewSide } from './level.mjs';
 import { planPicture, planIndex, planKey, tagsOf } from './plan-image.mjs';
+import { previzPicture, previzKey } from './previz.mjs';
 import { ROLES, QUALITIES, modelOf, setChooser, catalogue, checkChoices, painterAbilities } from './models.mjs';
 import {
   admitVoter, appendCost, appendCostNote, readCostNotes, castVote, claim, loadChapter, readCosts, loadStory, readJson, readVote, saveChapter, saveStory, storyDir, tally, writeBytes, writeJson, clearVotes,
@@ -1140,6 +1141,30 @@ function planReference(chapter, index) {
     return { bytes, mediaType: 'image/jpeg', file, what: 'the floor plan of this panel' };
   } catch (error) { console.error('plan picture failed', error); return null; }
 }
+// The 3D layout sketch of one panel, seen from its camera, saved beside the art like the plan.
+// Null for close-ups and details, and when the staging cannot be drawn.
+function previzReference(chapter, index, size, wide) {
+  try {
+    const sketch = previzPicture(chapter.level, chapter.script.panels[index].stage, { size, wide });
+    if (!sketch) return null;
+    const file = `sketch-c${String(chapter.n).padStart(4, '0')}-p${index + 1}-${randomBytes(3).toString('hex')}.jpg`;
+    writeBytes(join(storyDir(STORY_ID), 'img', file), sketch.bytes);
+    return { bytes: sketch.bytes, mediaType: 'image/jpeg', file, what: 'the 3D layout sketch of this shot', sketch };
+  } catch (error) { console.error('layout sketch failed', error); return null; }
+}
+// What the painter is given to place things: the top-down plan, the 3D sketch from the camera, or
+// both. The director's choice on the Levels tab; the sketch unless chosen otherwise.
+export const GUIDES = ['sketch', 'plan', 'both'];
+const guideOf = story => (GUIDES.includes(story?.painterGuide) ? story.painterGuide : 'sketch');
+
+// For the desk: the 3D layout sketch of one panel, as the painter gets it.
+export function sketchImage({ chapter: n, panel }) {
+  const chapter = loadChapter(STORY_ID, Number(n)), index = Number(panel) || 0, script = chapter?.script;
+  const item = script?.panels?.[index];
+  if (!chapter?.level || !item?.stage) return null;
+  const size = cleanShot(item.shot, index).size;
+  return previzPicture(chapter.level, item.stage, { size: size === 'close' || size === 'detail' ? 'medium' : size, wide: shapesOf(script)[index] === 'wide' })?.bytes || null;
+}
 // For the desk: a plan as the painter gets it, for one panel of a chapter or for a level alone.
 export function planImage({ chapter: n, panel, level: id }) {
   const story = loadStory(STORY_ID);
@@ -1154,7 +1179,8 @@ export function planImage({ chapter: n, panel, level: id }) {
 }
 
 // One panel's picture: with references first, then a plainer prompt without them. Null if both fail.
-async function paintOne(story, chapter, index, first, fail, complaint = [], step = 'paint', round = 0, wish = '') {
+const HARMLESS = 'This is a light-hearted, harmless comic moment for all ages: nobody is hurt, in danger or distressed beyond comic exaggeration.';
+async function paintOne(story, chapter, index, first, fail, complaint = [], step = 'paint', round = 0, wish = '', options = {}) {
   const wide = shapesOf(chapter.script)[index] === 'wide';
   // A painter that takes no reference images is not sent any, and is not told about them.
   const can = await painterAbilities();
@@ -1176,18 +1202,34 @@ async function paintOne(story, chapter, index, first, fail, complaint = [], step
   // The floor plan of this panel (camera and everyone marked), as the last reference picture,
   // with an index in words saying what each tag on it is and how to read it.
   // A close-up or a detail shows next to nothing of the place, so it gets the words only.
-  const plan = staging.length && shot.size !== 'close' && shot.size !== 'detail' && room > sheet.length + scene.length + models.length ? planReference(chapter, index) : null;
+  const nearShot = shot.size === 'close' || shot.size === 'detail';
+  const guide = options.guide || guideOf(story);
+  const free = room - sheet.length - models.length;
+  const sketchRef = staging.length && !nearShot && guide !== 'plan' && free > 0 ? previzReference(chapter, index, shot.size, wide) : null;
+  const plan = staging.length && !nearShot && (guide !== 'sketch' || !sketchRef) && free > (sketchRef ? 1 : 0) ? planReference(chapter, index) : null;
   const id = artId(chapter.n, index);
-  const tag = { panel: index + 1, art: id, round: round + 1, ...(complaint.length ? { why: complaint.join(' ').slice(0, 300) } : {}) };
+  const tag = { panel: index + 1, art: id, round: round + 1, ...(complaint.length ? { why: complaint.join(' ').slice(0, 300) } : {}), ...(options.model ? { model: options.model } : {}), ...(options.trial ? { trial: true } : {}) };
+  const guides = [...(plan ? [plan] : []), ...(sketchRef ? [sketchRef] : [])];
+  const at = sheet.length + models.length + 1;
+  const guideLines = [
+    ...(plan ? (planCamera(story) ? planKey(chapter.level, panel.stage, at) : planIndex(chapter.level, panel.stage, at, { camera: false })) : []),
+    ...(sketchRef ? previzKey(sketchRef.sketch, at + (plan ? 1 : 0)) : []),
+  ];
+  const lean = (note = '') => paint({ step, model: options.model, tag: { ...tag, refs: sheet.length + models.length + guides.length, lean: true, guide: sketchRef && plan ? 'both' : sketchRef ? 'sketch' : 'plan', ...(note ? { softened: true } : {}) }, prompt: leanPrompt(story, picture, { wide, sheet: sheet.length > 0, complaint, shot, lettered, extras, wish: [wish, note].filter(Boolean).join(' '), must: panel.must || [], plan: guideLines, sketch: Boolean(sketchRef), models: models.map((model, i) => ({ name: model.name, at: sheet.length + i + 1 })) }), references: [...sheet, ...models.map(model => model.ref), ...guides], aspectRatio: wide ? '16:9' : '4:5' });
+  let refused = false;
   const tries = [
     // With a plan: the lean brief, and no earlier panel as a reference (its layout competed with the plan's).
-    () => (plan
-      ? paint({ step, tag: { ...tag, refs: sheet.length + models.length + 1, lean: true }, prompt: leanPrompt(story, picture, { wide, sheet: sheet.length > 0, complaint, shot, lettered, extras, wish, must: panel.must || [], plan: planCamera(story) ? planKey(chapter.level, panel.stage, sheet.length + models.length + 1) : planIndex(chapter.level, panel.stage, sheet.length + models.length + 1, { camera: false }), models: models.map((model, i) => ({ name: model.name, at: sheet.length + i + 1 })) }), references: [...sheet, ...models.map(model => model.ref), plan], aspectRatio: wide ? '16:9' : '4:5' })
-      : paint({ step, tag: { ...tag, refs: sheet.length + scene.length + models.length }, prompt: panelPrompt(story, picture, { wide, sheet: sheet.length > 0, scene: scene.length > 0, complaint, shot, lettered, extras, wish, must: panel.must || [], staging, models: models.map((model, i) => ({ name: model.name, at: sheet.length + scene.length + i + 1 })) }), references: [...sheet, ...scene, ...models.map(model => model.ref)], aspectRatio: wide ? '16:9' : '4:5' })),
-    () => paint({ step, tag: { ...tag, refs: 0, plain: true }, prompt: panelPrompt(story, picture, { wide, simple: true, complaint, shot, lettered, extras, wish, staging, must: panel.must || [] }), aspectRatio: wide ? '16:9' : '4:5' }),
+    () => (guides.length
+      ? lean().catch(error => { refused = /moderation|blocked|safety|refus/i.test(String(error?.message || error)); throw error; })
+      : paint({ step, model: options.model, tag: { ...tag, refs: sheet.length + scene.length + models.length }, prompt: panelPrompt(story, picture, { wide, sheet: sheet.length > 0, scene: scene.length > 0, complaint, shot, lettered, extras, wish, must: panel.must || [], staging, models: models.map((model, i) => ({ name: model.name, at: sheet.length + scene.length + i + 1 })) }), references: [...sheet, ...scene, ...models.map(model => model.ref)], aspectRatio: wide ? '16:9' : '4:5' })),
+    // Refused by the painter's moderation: the same brief and references once more, with the moment
+    // said to be harmless, before falling back to words alone (chapter 4 panel 1 lost its plan, sheet
+    // and references to that fallback).
+    ...(guides.length ? [() => (refused ? lean(HARMLESS) : Promise.reject(new Error('skipped: not a moderation refusal')))] : []),
+    () => paint({ step, model: options.model, tag: { ...tag, refs: 0, plain: true }, prompt: panelPrompt(story, picture, { wide, simple: true, complaint, shot, lettered, extras, wish, staging, must: panel.must || [] }), aspectRatio: wide ? '16:9' : '4:5' }),
   ];
   for (const attempt of tries) {
-    try { return { ...(await attempt()), id }; } catch (error) { fail('paint', error); }
+    try { return { ...(await attempt()), id, guides: guides.map(ref => ref.file) }; } catch (error) { if (!/^skipped:/.test(String(error?.message))) fail('paint', error); }
   }
   return null;
 }
@@ -1381,7 +1423,7 @@ function panelPrompt(story, picture, { wide, sheet = false, scene = false, simpl
     ...(inScene.length ? ['Characters:', ...inScene.map(c => `- ${c.name}: ${c.look}`)] : []),
     ...(() => {
       const last = name => name.toLowerCase().replace(/^(the|a|an)\s+/, '').split(/\s+/).at(-1);
-      const others = extras.filter(extra => picture.toLowerCase().includes(last(extra.name)));
+      const others = [...new Map(extras.filter(extra => picture.toLowerCase().includes(last(extra.name))).map(extra => [extra.name.toLowerCase(), extra])).values()];
       return others.length ? ['Other people in the picture, who are NOT on the model sheet:', ...others.map(extra => `- ${extra.name}: ${extra.look}`)] : [];
     })(),
     'Who is who matters more than anything else in this picture. Each named person appears exactly once. Each keeps their own face, hair and clothes: nobody wears another person\'s coat, hat or colours, and no two people look alike. Anyone named who is not on the model sheet is a different person from all of the sheet\'s characters, with different hair and differently coloured clothes. Do exactly who-does-what as described: the one said to hold a weapon holds it, the one said to raise their hands raises them. Do not add people the description does not mention, and do not leave out anyone it names.',
@@ -1409,11 +1451,12 @@ function panelPrompt(story, picture, { wide, sheet = false, scene = false, simpl
 // from the grid, and the plan), plus rules on restraint, acting and spectacle; where they
 // disagreed the painter picked one at random. This one says only: the style, who the people
 // are, what happens, and the plan with the camera on it, which is binding.
-function leanPrompt(story, picture, { wide, sheet = false, complaint = [], shot = null, lettered = true, extras = [], models = [], wish = '', must = [], plan = [] }) {
+function leanPrompt(story, picture, { wide, sheet = false, complaint = [], shot = null, lettered = true, extras = [], models = [], wish = '', must = [], plan = [], sketch = false }) {
   const inScene = story.cast.filter(c => picture.toLowerCase().includes(c.name.split(' ')[0].toLowerCase()));
   const framing = cleanShot(shot, wide ? 0 : 1);
   const last = name => name.toLowerCase().replace(/^(the|a|an)\s+/, '').split(/\s+/).at(-1);
-  const others = extras.filter(extra => picture.toLowerCase().includes(last(extra.name)));
+  // The same extra can come both from the story's list and from this chapter's: name them once.
+  const others = [...new Map(extras.filter(extra => picture.toLowerCase().includes(last(extra.name))).map(extra => [extra.name.toLowerCase(), extra])).values()];
   return [
     `One panel of a comic, a single ${wide ? 'landscape-format' : 'portrait-format'} illustration.`,
     `STYLE: ${story.look}`,
@@ -1426,9 +1469,11 @@ function leanPrompt(story, picture, { wide, sheet = false, complaint = [], shot 
     ...(must.length ? ['It must read at a glance that:', ...must.map(item => `- ${item}`)] : []),
     ...(physicsOf(story) && /cartoon|bouncy|slapstick|rubber|toon/i.test(physicsOf(story)) ? ['Physical comedy is drawn broadly, like a cartoon: big exaggerated reactions, stuck is plainly stuck, snow sprays big.'] : []),
     ...(framing.mood ? [`MOOD: ${framing.mood}; faces and bodies show it plainly.`] : []),
-    `FRAMING: ${SHOT_SIZES[framing.size].split(':')[0]}, from the camera on the plan.`,
+    `FRAMING: ${SHOT_SIZES[framing.size].split(':')[0]}, from the camera ${sketch ? 'of the layout sketch' : 'on the plan'}.`,
     ...plan,
-    'The floor plan wins over anything else: where each person stands, which way the camera looks, which wall each door is in and who is inside which room all come from the plan. Someone in another room or outdoors is seen only through a door or window, or not at all.',
+    sketch
+      ? 'The layout sketch wins over anything else: where each person stands, which way the camera looks, where the walls and doorways are and who is inside which room all come from it. Someone in another room or outdoors is seen only through a doorway or window, or not at all.'
+      : 'The floor plan wins over anything else: where each person stands, which way the camera looks, which wall each door is in and who is inside which room all come from the plan. Someone in another room or outdoors is seen only through a door or window, or not at all.',
     ...(wish ? [`The director asks for this change, which comes first: ${wish}`] : []),
     ...(complaint.length ? [`An earlier attempt was thrown away for: ${complaint.join('; ')}. Fix that.`] : []),
     lettered ? 'Leave a calm, plain area at the top for speech bubbles that are added later.' : '',
@@ -2304,16 +2349,17 @@ export function directorView() {
       totalChapters: story.totalChapters, pollMinutes: story.pollMinutes, pollStyle: styleOf(story), review: Boolean(story.review), direction: story.direction || '',
       nextNote: story.nextNote || '', facts: story.facts, spendUsd: costSummary().totalUsd, sheet: story.sheet ? `${media(story.sheet)}?v=${Date.parse(story.createdAt)}` : null, createdAt: story.createdAt, audio: story.audio ? { ...story.audio, src: media(story.audio) } : null, state: story.state || null, audioError: story.audioError || null, soundNote: story.soundNote || '',
     },
-    planCamera: planCamera(story), levels: Object.values(story.levels || {}).map(withViews), scene: story.scene || null,
+    planCamera: planCamera(story), painterGuide: guideOf(story), levels: Object.values(story.levels || {}).map(withViews), scene: story.scene || null,
     chapters, costs: costSummary(25), jobRunning: leaseAlive(), models: Object.fromEntries(ROLES.map(role => [role.id, modelOf(role.id).id])), modelRoles: rolesView(story), time: iso(),
   };
 }
 
-export function setDials({ review, direction, nextNote, pollMinutes, budgetUsd, chapters, look, pollStyle, planCamera }) {
+export function setDials({ review, direction, nextNote, pollMinutes, budgetUsd, chapters, look, pollStyle, planCamera, painterGuide }) {
   const story = loadStory(STORY_ID);
   if (!story) throw bad('There is no story yet.');
   if (typeof review === 'boolean') story.review = review;
   if (typeof planCamera === 'boolean') story.planCamera = planCamera; // whether the painter's plan picture marks the camera
+  if (GUIDES.includes(painterGuide)) story.painterGuide = painterGuide; // what shows the painter the layout: the 3D sketch, the plan, or both
   if (pollStyle === 'questions' || pollStyle === 'decision') story.pollStyle = pollStyle; // applies from the next chapter written
   if (typeof direction === 'string') story.direction = text(direction, 2000);
   if (typeof nextNote === 'string') story.nextNote = text(nextNote, 1000);
@@ -2624,6 +2670,43 @@ export function repaint(n = null, panel = null, note = '') {
   return dispatch('repaint', { chapter: chapter.n, by: 'director', ...(only != null ? { panel: only + 1 } : {}), ...(wish ? { note: wish } : {}) }, job => runRepaint(job, chapter.n, only, wish));
 }
 
+// Side-by-side trials (Lorentz, 2026-12-11: "perhaps we need to iterate a bit on this"): one panel
+// painted again with each of a few painter set-ups (what guides the layout, which painter), each
+// picture put through the same check as the real ones. The chapter's own art is never touched;
+// the results are listed on the Levels tab. Kept in trials.json beside the story, newest first.
+const trialsFile = () => join(storyDir(STORY_ID), 'trials.json');
+export const trialsView = () => ({ trials: (readJson(trialsFile()) || []).map(item => ({ ...item, media: `/media/${STORY_ID}/` })) });
+export function trial(n, panel, setups = [], stage = null) {
+  idle();
+  const saved = loadChapter(STORY_ID, Number(n));
+  const index = Number(panel) - 1;
+  if (!saved?.script?.panels?.[index]) throw bad('That chapter has no such panel.', 400);
+  // The director may try the panel with another staging (a camera that can see the people).
+  let chapter = saved;
+  if (stage && saved.level) {
+    const problems = [], clean = cleanStage(stage, saved.level, problems);
+    if (!clean?.camera || problems.length) throw bad(`That staging does not fit the plan: ${problems.join('; ') || 'it needs a camera'}.`, 400);
+    chapter = { ...saved, script: { ...saved.script, panels: saved.script.panels.map((item, i) => (i === index ? { ...item, stage: clean } : item)) } };
+  }
+  const runs = (Array.isArray(setups) ? setups : []).slice(0, 4).map(setup => ({ guide: GUIDES.includes(setup?.guide) ? setup.guide : 'sketch', model: /^[a-z0-9][\w.-]*\/[\w.:-]+$/i.test(String(setup?.model || '')) ? String(setup.model) : '' }));
+  if (!runs.length) throw bad('Name at least one set-up: { guide: sketch | plan | both, model }.', 400);
+  return dispatch('trial', { chapter: chapter.n, panel: index + 1, by: 'director', setups: runs, ...(chapter !== saved ? { stage: chapter.script.panels[index].stage } : {}) }, async ({ owner, log }) => {
+    const story = await ensureSheet(owner, log);
+    const fail = (step, error) => log({ step, ok: false, error: String(error.message || error) });
+    traceNote(`Side-by-side trial of panel ${index + 1}`, `The same panel painted ${runs.length} way(s): ${runs.map(run => `${run.guide}${run.model ? ` with ${run.model}` : ''}`).join('; ')}. The chapter's own pictures are not changed.`);
+    const results = await Promise.all(runs.map(async run => {
+      const art = await paintOne(story, chapter, index, chapter.images?.[0] || null, fail, [], 'paint', 0, '', { guide: run.guide, model: run.model, trial: true });
+      if (!art) return { ...run, failed: true };
+      const image = saveArt(chapter.n, index, { ...art, id: `trial-${art.id}` }, shapesOf(chapter.script)[index] === 'wide');
+      const vision = await look(story, { ...chapter, images: chapter.script.panels.map((_, i) => (i === index ? image : null)) }, index, log, art.id);
+      return { ...run, model: art.model || run.model, file: image.variants?.find(variant => variant.w >= 1200)?.file || image.file, guides: art.guides || [], costUsd: art.cost ?? null, flaws: vision.failed ? null : vision.anatomy, softened: false };
+    }));
+    const entry = { at: iso(), chapter: chapter.n, panel: index + 1, ...(chapter !== saved ? { stage: chapter.script.panels[index].stage } : {}), current: chapter.images?.[index]?.variants?.find(variant => variant.w >= 1200)?.file || chapter.images?.[index]?.file || null, results };
+    writeJson(trialsFile(), [entry, ...(readJson(trialsFile()) || [])].slice(0, 20));
+    return { chapter: chapter.n, panel: index + 1, painted: results.filter(item => !item.failed).length };
+  });
+}
+
 // Director: write (or rewrite) the heroes' character sheets for a story that is already under
 // way, and their looks from the sheets. The cast's model sheet is painted again afterwards.
 async function runCast({ owner, log }, note) {
@@ -2897,7 +2980,7 @@ export function costReport() {
 // transcripts; older ones are rebuilt from the cost ledger, which knows the calls but not the words.
 // Covers the running story and every archived one.
 const PIPELINE_STAGES = [['tally', 'Votes and dice', 'code'], ...STAGES, ['publish', 'Publish', 'code']];
-const RUN_KINDS = { founding: 'Founding vote options', genesis: 'World and pitch', setup: 'Cast and chapter 1', chapter: 'Chapter', repaint: 'Repaint', soundtrack: 'Soundtrack', cast: 'Character sheets', relayout: 'Lettering check' };
+const RUN_KINDS = { trial: 'Side-by-side trial', founding: 'Founding vote options', genesis: 'World and pitch', setup: 'Cast and chapter 1', chapter: 'Chapter', repaint: 'Repaint', soundtrack: 'Soundtrack', cast: 'Character sheets', relayout: 'Lettering check' };
 
 function storiesByStart() {
   const current = loadStory(STORY_ID);
