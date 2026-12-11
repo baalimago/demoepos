@@ -204,6 +204,8 @@ try {
   state = await until(s => currentOf(s)?.state === 'open' && !s.jobRunning && currentOf(s).script, 'chapter 2 again');
   assert.deepEqual(state.levels[0].marks.map(item => item.n), [1, 2]);
   assert.doesNotMatch(system(/You are the narrator/).at(-1).body.messages[1].content, /spilled on the water in chapter 2/);
+  assert.match(system(/You are the narrator/).at(-1).body.messages[1].content, /- When: dusk, day 1\n/); // the state of the world is chapter 1's again
+  assert.match(system(/You are the level designer/).at(-1).body.messages[1].content, /THE DIRECTOR'S NOTE FOR THIS CHAPTER[^\n]*\nagain/);
   console.log('ok: levels');
 } finally {
   server.close();

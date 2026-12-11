@@ -1756,6 +1756,7 @@ async function designLevel(story, chapter, course, scene) {
     world: story.world, place: story.state?.place || '', heroes, chapterN: chapter.n, current, start: scene?.who || null,
     known: Object.values(levels).filter(level => level.id !== current?.id),
     earlier: previous?.script ? previous.script.panels.map((panel, index) => `${index + 1}. ${panel.picture}${panel.caption ? ` Caption: ${panel.caption}` : ''}${panel.lines.map(line => ` ${line.speaker}: ${line.text}`).join('')}`).join('\n') : '',
+    note: [story.nextNote, chapter.directorNote].filter(Boolean).join(' '),
     course: course || (chapter.chosen ? (chapter.chosen.picks?.length ? chapter.chosen.picks.map(pick => pick.label).join(' ') : chapter.chosen.label) : story.opening),
   });
   let cost = 0, complaint = '';
@@ -2333,9 +2334,10 @@ export function rewriteChapter(note, force = false) {
     for (const key of [chapter.n, ...[0, 1, 2].map(index => askKey(chapter.n, index))]) { clearVotes(STORY_ID, key); tallyCache.delete(key); }
   }
   const facts = new Set(chapter.script.facts || []);
-  // The place goes back to how the chapter found it: its own plan and its changes are dropped.
+  // The place goes back to how the chapter found it: its own plan and its changes are dropped,
+  // and the state of the world is the one the chapter before left (not this chapter's own ending).
   const levels = Object.fromEntries(Object.entries(story.levels || {}).filter(([, level]) => level.madeIn !== chapter.n).map(([id, level]) => [id, { ...level, marks: (level.marks || []).filter(mark => mark.n !== chapter.n) }]));
-  saveStory({ ...story, facts: story.facts.filter(fact => !facts.has(fact)), marks: (story.marks || []).filter(mark => mark.n !== chapter.n), levels, scene: chapter.sceneStart !== undefined ? chapter.sceneStart : story.scene || null });
+  saveStory({ ...story, facts: story.facts.filter(fact => !facts.has(fact)), marks: (story.marks || []).filter(mark => mark.n !== chapter.n), state: chapter.n > 1 ? loadChapter(STORY_ID, chapter.n - 1)?.script?.state || story.state || null : null, levels, scene: chapter.sceneStart !== undefined ? chapter.sceneStart : story.scene || null });
   saveChapter(STORY_ID, { ...chapter, state: 'generating', script: null, level: null, images: null, visions: null, artDone: false, artLate: false, attempts: 0, errors: [], closesAt: null, publishedAt: null, directorNote: text(note, 1000) });
   return dispatch('chapter', { chapter: chapter.n, by: 'director', rewrite: true }, runChapter);
 }

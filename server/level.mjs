@@ -299,7 +299,7 @@ export function stageBrief(level, stage, { size = 'wide', picture = '' } = {}) {
 }
 
 // The level designer's brief: draw the plan for where this chapter happens, or keep the one in use.
-export function designerPrompt({ world, place, earlier, course, current, known = [], start = null, heroes = [], chapterN = 1 }) {
+export function designerPrompt({ world, place, earlier, course, current, known = [], start = null, heroes = [], chapterN = 1, note = '' }) {
   const system = [
     'You are the level designer of a comic that is written one chapter at a time. Like a game master drawing a battle map before a session, you draw the floor plan of the place where the next chapter happens. The writer must then move the characters through your doors, and the painter draws every panel from your plan, so that readers always know where everyone is and how they got there. Readers never see the plan itself.',
     `The plan is a top-down grid ${GRID.w} squares wide (x from 0 in the west) and ${GRID.h} deep (y from 0 in the north). North is up. You choose how many metres one square is ("cell", 1 to 100) so that the whole place fits: a diner is about 2, a village street about 5, a stretch of valley about 50.`,
@@ -323,6 +323,7 @@ export function designerPrompt({ world, place, earlier, course, current, known =
     current ? `THE PLAN IN USE:\n${levelBrief(current, { start, before: chapterN })}` : 'There is no plan in use yet.',
     known.length ? `EARLIER PLANS (reusable by id): ${known.map(level => `"${level.id}" (${level.name})`).join(', ')}` : '',
     course ? `WHAT HAPPENS IN THE NEXT CHAPTER:\n${course}` : '',
+    note ? `THE DIRECTOR'S NOTE FOR THIS CHAPTER (follow what it says about the place):\n${note}` : '',
   ].filter(Boolean).join('\n\n');
   return { system, user };
 }
