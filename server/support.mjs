@@ -68,7 +68,7 @@ export async function spend({ chapter, question, option, label, votes }, { user 
   if (!user) throw fail('Sign in to add votes.', 401);
   const count = Number(votes);
   if (!Number.isInteger(count) || count < 1 || count > 1_000_000) throw fail('Say how many votes to add, as a whole number.');
-  const { closesAt, ...target } = engine.superTarget(chapter, question, option, typeof label === 'string' ? label : undefined);
+  const { closesAt, ...target } = engine.superTarget(chapter, question, option, typeof label === 'string' ? label : undefined, user.reader);
   const id = randomUUID();
   const left = await db.tx(async t => {
     const row = await t.one('update users set credits = credits - $2, updated_at = now() where id = $1 and credits >= $2 returning credits', [user.uid, count]);

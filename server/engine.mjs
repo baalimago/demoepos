@@ -2052,11 +2052,13 @@ function openPollFor(n, question, option) {
   if (!options || !Number.isInteger(option) || option < 0 || option >= options.length) return null;
   return { story, chapter, key: asks ? askKey(n, question) : n, label: options[option].label };
 }
-export function superTarget(n, question, option, label) {
+// Extra votes only back the option the reader voted for (Lorentz, 2026-12-11: design B).
+export function superTarget(n, question, option, label, reader = null) {
   if (typeof n !== 'number' || typeof option !== 'number') throw Object.assign(new Error('Send the chapter and option as numbers.'), { status: 400 });
   const found = openPollFor(n, question ?? null, option);
   if (!found) throw Object.assign(new Error('This poll is closed.'), { status: 409 });
   if (label !== undefined && label !== found.label) throw Object.assign(new Error('The options changed. Have another look and try again.'), { status: 409 });
+  if (!reader || readVote(STORY_ID, found.key, reader) !== option) throw Object.assign(new Error('Vote for this option first. Extra votes back the option you picked.'), { status: 409 });
   return { story: storyKey(found.story), chapter: n, question: question ?? null, option, label: found.label, closesAt: found.chapter.closesAt };
 }
 export function addSuperVote(payment, target, votes) {

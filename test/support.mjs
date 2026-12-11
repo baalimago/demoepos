@@ -148,7 +148,11 @@ try {
   assert.equal(await balance(a), 60);
   assert.equal(verifySignature(Buffer.from('{}'), sign('{}'), ''), false);
 
-  // Adding votes to an option: any number, as often as you like, never more than you have.
+  // Adding votes to an option: only the one you voted for; any number, as often as you like, never more than you have.
+  assert.equal((await call('/api/votes/spend', { chapter: 1, question: 0, option: 1, label: LABEL, votes: 5 }, a)).status, 409); // not voted yet
+  assert.equal((await call('/api/vote', { chapter: 1, question: 0, option: 1 }, a)).status, 200);
+  assert.equal((await call('/api/vote', { chapter: 1, question: 1, option: 2 }, a)).status, 200);
+  assert.equal((await call('/api/votes/spend', { chapter: 1, question: 0, option: 2, votes: 5 }, a)).status, 409); // not the option you picked
   for (const votes of [0, -3, 2.5, 'ten']) assert.equal((await call('/api/votes/spend', { chapter: 1, question: 0, option: 1, votes }, a)).status, 400);
   assert.equal((await call('/api/votes/spend', { chapter: 1, question: 0, option: 1, votes: 61 }, a)).status, 409);
   assert.equal((await call('/api/votes/spend', { chapter: 1, question: 0, option: 1, label: 'Not what the page showed', votes: 5 }, a)).status, 409);
@@ -158,7 +162,7 @@ try {
   let spent = await call('/api/votes/spend', { chapter: 1, question: 0, option: 1, label: LABEL, votes: 25 }, a);
   assert.equal(spent.status, 200);
   assert.deepEqual({ balance: spent.body.balance, added: spent.body.added }, { balance: 35, added: 25 });
-  assert.deepEqual(spent.body.story.ballot.questions[0].options.map(option => [option.votes, option.superVotes, option.supers]), [[0, 0, 0], [25, 25, 1], [0, 0, 0]]);
+  assert.deepEqual(spent.body.story.ballot.questions[0].options.map(option => [option.votes, option.superVotes, option.supers]), [[0, 0, 0], [26, 25, 1], [0, 0, 0]]); // your own vote plus 25 added
   for (let i = 0; i < 12; i += 1) assert.equal((await call('/api/votes/spend', { chapter: 1, question: 1, option: 2, votes: 1 }, a)).status, 200); // no limit on how often
   assert.equal(await balance(a), 23);
   // The free vote sits on top, and everyone sees the same numbers without a name on them.
@@ -166,7 +170,7 @@ try {
   assert.equal((await call('/api/vote', { chapter: 1, question: 2, option: 0 }, a)).status, 200);
   const b = await call('/api/vote', { chapter: 1, question: 0, option: 0 });
   story = (await call('/api/story', undefined, b.cookie)).body;
-  assert.deepEqual(story.ballot.questions.map(question => question.options.map(option => [option.votes, option.superVotes])), [[[1, 0], [26, 25], [0, 0]], [[0, 0], [0, 0], [12, 12]], [[1, 0], [0, 0], [0, 0]]]);
+  assert.deepEqual(story.ballot.questions.map(question => question.options.map(option => [option.votes, option.superVotes])), [[[1, 0], [26, 25], [0, 0]], [[0, 0], [0, 0], [13, 12]], [[1, 0], [0, 0], [0, 0]]]);
   assert.ok(!JSON.stringify(story).includes('Jonas'));
 
   // A full refund takes the pack's votes back out of the balance, as far as they are still there.
@@ -194,22 +198,22 @@ try {
   assert.deepEqual(story.chapters[0].poll.questions[0].options.map(option => [option.votes, option.superVotes]), [[1, 0], [26, 25], [0, 0]]);
   assert.equal((await call('/api/votes/spend', { chapter: 1, question: 0, option: 1, votes: 1 }, a)).status, 409);
 
-  // Earning: Jonas voted for the winner of two questions, so two votes for each, once. The
+  // Earning: Jonas voted for the winner of all three questions, so two votes for each, once. The
   // anonymous reader has no account and earns nothing.
   await fetch(`${base}/api/tick`, { method: 'POST' });
-  for (let i = 0; i < 100 && await balance(a) !== 4; i += 1) await sleep(20);
-  assert.equal(await balance(a), 4);
+  for (let i = 0; i < 100 && await balance(a) !== 6; i += 1) await sleep(20);
+  assert.equal(await balance(a), 6);
   await fetch(`${base}/api/tick`, { method: 'POST' });
   await sleep(150);
-  assert.equal(await balance(a), 4);
+  assert.equal(await balance(a), 6);
 
   // The desk: needs a desk session; lists payments, months, the ledger and what is held.
   assert.equal((await call('/api/admin/support', undefined, a)).status, 403);
   assert.equal((await call('/api/admin/support')).status, 401);
   const desk = (await call('/api/admin/support', undefined, admin)).body;
   assert.deepEqual(desk.payments.map(item => [item.amount, item.votes, item.status, item.country, item.userName]).sort(), [[1, 10, 'refunded', 'SE', 'Jonas'], [5, 50, 'disputed', 'FI', 'Jonas']].sort());
-  assert.deepEqual(desk.held, { votes: 4, accounts: 1 });
-  assert.deepEqual(Object.fromEntries(desk.ledger.map(row => [row.reason, row.votes])), { bought: 60, refunded: -60, spent: -37, won: 4 });
+  assert.deepEqual(desk.held, { votes: 6, accounts: 1 });
+  assert.deepEqual(Object.fromEntries(desk.ledger.map(row => [row.reason, row.votes])), { bought: 60, refunded: -60, spent: -37, won: 6 });
   assert.equal(desk.status.testMode, true);
 
   // Test payments never count once the server runs on a live key.
