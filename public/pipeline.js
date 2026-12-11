@@ -243,16 +243,55 @@ export function createPipeline({ h, api, act, toast, usd, when, isOpen }) {
   }
 
   // ---- one step in detail --------------------------------------------------------------------------
-  // Any JSON value as labelled, readable text.
-  function pretty(value) {
-    if (value == null || value === '') return h('span', { class: 'nil' }, 'none');
-    if (typeof value !== 'object') return h('span', {}, String(value));
+  // Any JSON value as readable text. A list of records (panels, courses, people) becomes a stack of
+  // cards titled by their number or name; short facts sit together on one line, long text gets its
+  // own labelled paragraph, problems stand out, and empty fields are named once at the end instead of
+  // each taking a row.
+  const label = key => String(key).replace(/_/g, ' ');
+  const isEmpty = value => value == null || value === '' || (Array.isArray(value) && !value.length) || (typeof value === 'object' && !Array.isArray(value) && !Object.keys(value).length);
+  // A fact fits on a chip: a number, yes/no, or a word or two. A sentence is text, even a short one.
+  const isWord = item => typeof item === 'number' || typeof item === 'boolean' || (typeof item === 'string' && item.length <= 28 && item.trim().split(/\s+/).length <= 3 && !/[.!?]$/.test(item.trim()));
+  const isShort = value => isWord(value) || (Array.isArray(value) && value.every(isWord) && value.join(', ').length <= 40);
+  const TROUBLE = /^(problems?|flaws?|issues?|errors?|mistakes?|warnings?|objections?|complaints?)$/i;
+  const NAMES = ['n', 'panel', 'number', 'index', 'id', 'name', 'title', 'label', 'who'];
+  const one = key => { const word = label(key); return /ies$/.test(word) ? word.replace(/ies$/, 'y') : /(ss|us)$/.test(word) ? word : word.replace(/s$/, ''); };
+  const cap = word => word.charAt(0).toUpperCase() + word.slice(1);
+  // The title of one record in a list: "Panel 1", "Course: Hide in the barn", or "Panel 2 of 3".
+  function cardTitle(item, parentKey, at) {
+    const noun = parentKey ? cap(one(parentKey)) : 'Item';
+    const key = NAMES.find(name => item[name] != null && item[name] !== '' && typeof item[name] !== 'object' && String(item[name]).length <= 60);
+    if (key == null) return { title: `${noun} ${at + 1}`, skip: null };
+    const value = String(item[key]);
+    return { title: /^\d+$/.test(value) ? `${noun} ${value}` : `${noun} ${at + 1}: ${value}`, skip: key };
+  }
+  function prettyObject(value, skip = null) {
+    const entries = Object.entries(value).filter(([key]) => key !== skip);
+    const empty = entries.filter(([, item]) => isEmpty(item)).map(([key]) => label(key));
+    const full = entries.filter(([, item]) => !isEmpty(item));
+    const facts = full.filter(([key, item]) => isShort(item) && !TROUBLE.test(key));
+    const rest = full.filter(entry => !facts.includes(entry));
+    return h('div', { class: 'pj' },
+      facts.length ? h('dl', { class: 'pj-facts' }, facts.map(([key, item]) => h('div', {}, h('dt', {}, label(key)), h('dd', {}, Array.isArray(item) ? item.join(', ') : String(item))))) : null,
+      rest.map(([key, item]) => h('section', { class: `pj-field${TROUBLE.test(key) ? ' trouble' : ''}` },
+        h('h5', {}, label(key), Array.isArray(item) && item.length > 1 ? h('small', {}, ` ${item.length}`) : null),
+        pretty(item, key))),
+      empty.length ? h('p', { class: 'pj-empty' }, `Empty: ${empty.join(', ')}`) : null);
+  }
+  function pretty(value, parentKey = null) {
+    if (isEmpty(value)) return h('span', { class: 'nil' }, 'none');
+    if (typeof value !== 'object') return h('p', { class: 'pj-text' }, String(value));
     if (Array.isArray(value)) {
-      if (!value.length) return h('span', { class: 'nil' }, 'none');
-      if (value.every(item => typeof item !== 'object') && value.join(', ').length < 70) return h('span', {}, value.join(', '));
-      return h('ol', { class: 'pj-list' }, value.map(item => h('li', {}, pretty(item))));
+      if (value.every(item => item == null || typeof item !== 'object')) {
+        if (value.join(', ').length < 70 && !TROUBLE.test(parentKey || '')) return h('p', { class: 'pj-text' }, value.join(', '));
+        return h('ul', { class: 'pj-list' }, value.map(item => h('li', {}, String(item ?? ''))));
+      }
+      return h('div', { class: 'pj-cards' }, value.map((item, at) => {
+        if (item == null || typeof item !== 'object' || Array.isArray(item)) return h('div', { class: 'pj-card' }, pretty(item));
+        const { title, skip } = cardTitle(item, parentKey, at);
+        return h('article', { class: 'pj-card' }, h('h6', {}, title), prettyObject(item, skip));
+      }));
     }
-    return h('dl', { class: 'pj' }, Object.entries(value).map(([key, item]) => h('div', {}, h('dt', {}, key.replace(/_/g, ' ')), h('dd', {}, pretty(item)))));
+    return prettyObject(value);
   }
   const copy = words => h('button', { class: 'link', type: 'button', onclick: () => navigator.clipboard?.writeText(words).then(() => toast('Copied.'), () => toast('Could not copy.', true)) }, 'Copy');
   // A long text that opens and closes. Which ones are open is remembered per step.
