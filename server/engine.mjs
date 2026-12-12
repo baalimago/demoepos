@@ -1364,7 +1364,7 @@ function planReference(chapter, index) {
 // v3: the low-poly layout render of one panel (server/blockout.mjs), from the panel's own camera,
 // with everyone exactly where the plan picture puts them. Saved beside the art like the plan.
 // On unless the story's `blockout` dial is false (the benchmark compares both).
-const blockoutOn = story => pipelineOf(story) === 'v3' && story?.blockout !== false;
+const blockoutOn = story => pipelineOf(story) === 'v3' && story?.blockout === true;
 function blockoutReference(story, chapter, index, size, wide) {
   try {
     const stage = chapter.script.panels[index].stage;
@@ -2796,7 +2796,7 @@ export function directorView() {
       totalChapters: story.totalChapters, pollMinutes: story.pollMinutes, pollStyle: styleOf(story), pipeline: pipelineOf(story), review: Boolean(story.review), direction: story.direction || '',
       nextNote: story.nextNote || '', facts: story.facts, spendUsd: costSummary().totalUsd, sheet: story.sheet ? `${media(story.sheet)}?v=${Date.parse(story.createdAt)}` : null, createdAt: story.createdAt, audio: story.audio ? { ...story.audio, src: media(story.audio) } : null, state: story.state || null, audioError: story.audioError || null, soundNote: story.soundNote || '',
     },
-    planCamera: planCamera(story), pipeline: pipelineOf(story), blockout: story.blockout !== false, levels: Object.values(story.levels || {}).map(withViews), scene: story.scene || null,
+    planCamera: planCamera(story), pipeline: pipelineOf(story), blockout: story.blockout === true, levels: Object.values(story.levels || {}).map(withViews), scene: story.scene || null,
     chapters, costs: costSummary(25), jobRunning: leaseAlive(), models: Object.fromEntries(ROLES.map(role => [role.id, modelOf(role.id).id])), modelRoles: rolesView(story), time: iso(),
   };
 }
@@ -3188,7 +3188,7 @@ export function benchView() {
 // after chapter 1), so the next tick picks the run up where it stopped, finished pictures kept.
 const benchPendingFile = () => join(storyDir(BENCH_ID), 'pending.json');
 export const benchPending = () => readJson(benchPendingFile());
-export function bench({ chapters = null, models = {}, freshSheet = false, pipeline = 'v3', blockout = true } = {}) {
+export function bench({ chapters = null, models = {}, freshSheet = false, pipeline = 'v3', blockout = false } = {}) {
   idle();
   const costs = costSummary();
   if (costs.monthUsd >= costs.budgetUsd) throw bad(`This month's budget of $${costs.budgetUsd.toFixed(2)} is used up.`, 400);
@@ -3203,7 +3203,7 @@ export function bench({ chapters = null, models = {}, freshSheet = false, pipeli
   saveStory({
     id: BENCH_ID, key: benchKey(), createdAt: keep ? old.createdAt : iso(), title: `Benchmark: ${BENCH_STORY.title}`, tagline: BENCH_STORY.tagline,
     look: BENCH_STORY.look, cast: BENCH_STORY.cast, extras: {}, facts: [], marks: [], levels: {}, scene: null, state: null,
-    status: 'bench', review: true, pipeline: pipeline === 'lean' ? 'lean' : 'v3', blockout: blockout !== false, current: pick[0], plates: keep ? old.plates || {} : {}, pollMinutes: 60, totalChapters: null,
+    status: 'bench', review: true, pipeline: pipeline === 'lean' ? 'lean' : 'v3', blockout: blockout === true, current: pick[0], plates: keep ? old.plates || {} : {}, pollMinutes: 60, totalChapters: null,
     sheet: keep ? old.sheet || null : null, sheetWanted: !(keep && old.sheet), ai,
   });
   writeJson(benchPendingFile(), { at: iso(), pick, ai, jobs: [], chapters: [], tries: 0 });
@@ -3277,7 +3277,7 @@ async function runBench({ owner, log }) {
   const costUsd = Math.round(readCosts(BENCH_ID).filter(entry => jobs.has(entry.job)).reduce((sum, entry) => sum + (entry.costUsd || 0), 0) * 1e4) / 1e4;
   const story = loadStory(BENCH_ID);
   const chapters = pick.map(n => pending.chapters.find(chapter => chapter.n === n)).filter(Boolean);
-  const record = { id: pending.jobs[0], jobs: pending.jobs, at: pending.at, endedAt: iso(), version: BENCH_VERSION, pipeline: pipelineOf(story0), blockout: story0?.blockout !== false && pipelineOf(story0) === 'v3', chapters, score: benchScore(chapters), costUsd, models: { painter: modelOf('image').id, check: modelOf('vision').id }, overrides: ai, sheet: story.sheet?.file || null };
+  const record = { id: pending.jobs[0], jobs: pending.jobs, at: pending.at, endedAt: iso(), version: BENCH_VERSION, pipeline: pipelineOf(story0), blockout: story0?.blockout === true && pipelineOf(story0) === 'v3', chapters, score: benchScore(chapters), costUsd, models: { painter: modelOf('image').id, check: modelOf('vision').id }, overrides: ai, sheet: story.sheet?.file || null };
   writeJson(join(benchRunsDir(), `${pending.at.replace(/[^0-9]/g, '').slice(0, 14)}-${pending.jobs[0]}.json`), record);
   rmSync(benchPendingFile(), { force: true });
   pruneBench();

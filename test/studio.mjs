@@ -39,12 +39,10 @@ try {
   assert.equal(panels.length, 3);
   const withSet = panels.filter(item => /is the SET: this same place, empty/.test(item.body.prompt));
   assert.ok(withSet.length >= 1, 'a panel is painted against its set');
-  // The low-poly layout render goes with the plan and the set: plan, render, then set.
-  const rendered = withSet.filter(item => /LAYOUT RENDER: attached image number \d+ is a low-poly 3D render/.test(item.body.prompt));
-  assert.ok(rendered.length >= 1, 'a panel gets the layout render');
-  const n = Number(rendered[0].body.prompt.match(/LAYOUT RENDER: attached image number (\d+)/)[1]);
-  assert.match(rendered[0].body.prompt, new RegExp(`Attached image number ${n + 1} is the SET`));
-  assert.equal(rendered[0].body.input_references.length, n + 1);
+  // The low-poly layout render is off by default since 0.59.1 (benchmark: no gain over the set alone).
+  assert.equal(withSet.filter(item => /LAYOUT RENDER/.test(item.body.prompt)).length, 0, 'no layout render unless the dial is on');
+  const n = Number(withSet[0].body.prompt.match(/Attached image number (\d+) is the SET/)[1]);
+  assert.equal(withSet[0].body.input_references.length, n);
   // Panel 1's ledger fact reaches its painter and its check.
   assert.match(panels.find(item => /STILL TRUE FROM EARLIER/.test(item.body.prompt))?.body.prompt || '', /Odo's left hand is bandaged/);
   const looks = system(/inspect one comic illustration/);
