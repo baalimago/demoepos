@@ -128,7 +128,12 @@ try {
   assert.equal((await call('/api/admin/run?id=20200101-0badc0de')).status, 404);
 
   // Chapter 2 starts from a vote: the decision and the dice are the run's first step.
-  assert.equal((await call('/api/admin/generate', {})).status, 200);
+  // Nobody voted: the desk may not let the narrator write a chapter for no one (Lorentz, 2026-12-12).
+  const empty = await call('/api/admin/generate', {});
+  assert.equal(empty.status, 409);
+  assert.match(empty.body.error, /Nobody has voted/);
+  assert.equal((await call('/api/admin/generate', { picks: [null, null, null] })).status, 409);
+  assert.equal((await call('/api/admin/generate', { picks: [0, null, null] })).status, 200);
   state = await until(s => s.story.current === 2 && currentOf(s)?.state === 'open' && !s.jobRunning, 'chapter 2 poll');
   list = (await call('/api/admin/runs')).body;
   assert.deepEqual(list.runs.map(item => [item.label, item.by]), [['Chapter 2', 'director'], ['Cast and chapter 1', 'clock']]);

@@ -552,7 +552,7 @@ async function runGenesis({ owner, log }) {
 // What the world-builder made is an offer. Readers vote to run with it or to roll again (same
 // founding choices, a different story). So that a story cannot be stuck at its start, rolling
 // again gets harder each time: it needs more than half the votes on the first pitch, more
-// than 60% on the second, 70%, 80%, and the fifth pitch is final. No votes means run with it.
+// than 60% on the second, 70%, 80%, and the fifth pitch is final. No votes keeps it open another round (nothing is painted for nobody).
 const PITCH_MINUTES = 15;
 const REROLL_NEEDS = [0.5, 0.6, 0.7, 0.8];
 const rerollNeeds = n => REROLL_NEEDS[n - 1] ?? null; // null: this pitch cannot be rolled again
@@ -563,6 +563,13 @@ function decidePitch(story, forced = null) {
   const { pitch } = story;
   const [keep, roll] = tally(SID(), pitchKey(pitch.n), 2);
   const total = keep + roll, needs = rerollNeeds(pitch.n);
+  if (!total && !forced) {
+    // Nobody voted on the pitch: keep it open another round. Proceeding would paint the cast and
+    // write chapter 1 for no one; the director can still proceed from the desk.
+    story = { ...story, pitch: { ...pitch, closesAt: iso(now() + (pitch.minutes || PITCH_MINUTES) * 60_000), extended: (pitch.extended || 0) + 1 } };
+    saveStory(story);
+    return story;
+  }
   const byVotes = needs != null && total > 0 && roll / total > needs ? 'reroll' : 'proceed';
   const decision = forced || byVotes;
   const record = { n: pitch.n, title: story.title, tagline: story.tagline, keep, roll, needs, decision, by: forced ? 'director' : total ? 'readers' : 'nobody', at: iso() };
@@ -595,7 +602,12 @@ export function pitchVote(reader, choice, address = null) {
   if (choice !== 'proceed' && choice !== 'reroll') throw Object.assign(new Error('Send "proceed" or "reroll".'), { status: 400 });
   if (story?.status !== 'pitch' || story.pitch.rebuilding) throw refuse('There is no pitch to vote on right now.');
   if (choice === 'reroll' && rerollNeeds(story.pitch.n) == null) throw refuse('This is the last pitch; it cannot be rolled again.');
-  if (now() >= Date.parse(story.pitch.closesAt)) throw refuse('The vote on this pitch has just closed.');
+  if (now() >= Date.parse(story.pitch.closesAt)) {
+    // Past the deadline with votes in, the count is about to happen; with none, the pitch only
+    // gets another round, so give it that here and let this vote in.
+    if (tally(SID(), pitchKey(story.pitch.n), 2).some(count => count > 0)) throw refuse('The vote on this pitch has just closed.');
+    saveStory({ ...story, pitch: { ...story.pitch, closesAt: iso(now() + (story.pitch.minutes || PITCH_MINUTES) * 60_000), extended: (story.pitch.extended || 0) + 1 } });
+  }
   admit(story, pitchKey(story.pitch.n), reader, address);
   castVote(SID(), pitchKey(story.pitch.n), reader, choice === 'reroll' ? 1 : 0);
 }
@@ -665,6 +677,7 @@ export function settlePitch(choice = null) {
   if (story?.status !== 'pitch' || story.pitch.rebuilding) throw bad('There is no pitch open.');
   if (choice === 'reroll' && rerollNeeds(story.pitch.n) == null) throw bad('This is the last pitch; it cannot be rolled again.');
   const next = decidePitch(story, choice === 'proceed' || choice === 'reroll' ? choice : null);
+  if (next.status === 'pitch' && !next.pitch.rebuilding) throw bad('Nobody has voted on this pitch yet, so it stays open. Proceed or roll again to call it yourself.');
   return next.status === 'pitch' ? dispatch('genesis', { pitch: next.pitch.n + 1 }, runGenesis) : dispatch('setup', {}, runSetup);
 }
 
@@ -2828,9 +2841,15 @@ export function setDials({ review, direction, nextNote, pollMinutes, budgetUsd, 
   if (!story.review && chapter?.state === 'review' && !leaseAlive()) publish(loadStory(SID()), chapter);
 }
 
+// Votes on the open poll (for three questions: the most answered question).
+function pollTotal(chapter) {
+  if (asksOf(chapter)) return Math.max(0, ...chapter.script.questions.map((ask, index) => tally(SID(), askKey(chapter.n, index), ask.options.length).reduce((a, b) => a + b, 0)));
+  return tally(SID(), chapter.n, chapter.script.options.length).reduce((a, b) => a + b, 0);
+}
+
 // Manual generation: close the open poll now and write the next chapter. `choice` is
 // { option: index } to pick an option, { custom: { label, detail } } for the director's own
-// storyline, or empty to go with the leading vote (the narrator's pick when nobody voted).
+// storyline, or empty to go with the leading vote (refused when nobody voted).
 export function generateNow(choice = {}) {
   idle();
   const story = loadStory(SID());
@@ -2848,6 +2867,11 @@ export function generateNow(choice = {}) {
     if (typeof option !== 'number' || !Number.isInteger(option) || option < 0 || option >= chapter.script.options.length) throw bad('Unknown option.', 400);
     forced = { option };
   }
+  // No chapter for nobody (Lorentz, 2026-12-12): with no votes in, the director must make the
+  // call themselves (an option, picks or their own storyline); "the narrator picks" spends
+  // credits on a chapter no person asked for.
+  const nobody = forced.leading || (forced.picks && forced.picks.every(pick => pick == null));
+  if (nobody && pollTotal(chapter) === 0) throw bad('Nobody has voted on this poll yet, so no chapter is written. Pick an option or write your own storyline to call it yourself.');
   const next = closePoll(story, chapter, forced);
   if (typeof choice.note === 'string' && choice.note.trim()) saveChapter(SID(), { ...next, directorNote: text(choice.note, 1000) });
   return dispatch('chapter', { chapter: next.n, by: 'director' }, runChapter); // null: the next tick starts it

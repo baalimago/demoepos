@@ -105,7 +105,7 @@ try {
   assert.equal(saved.status, 200);
   assert.equal(saved.body.modelRoles.list.find(role => role.id === 'judge').from, 'story');
   assert.equal(saved.body.models.image, 'recraft/recraft-v2');
-  assert.equal((await call('/api/admin/generate', {})).status, 200);
+  assert.equal((await call('/api/admin/generate', { option: 0 })).status, 200);
   state = await until(s => s.story.current === 2 && currentOf(s)?.state === 'open', 'chapter 2 poll');
   const later = stub.calls.slice(before);
   const judged = later.filter(c => /judge of realism/.test(c.body.messages?.[0]?.content || ''));
