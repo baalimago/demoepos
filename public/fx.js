@@ -674,7 +674,7 @@ const KINDS = {
     init(layer) { layer.next = 0.4; },
     birth(layer, p) { p.life = 9; p.span = 1; }, // asleep until a burst wakes it
     tick(layer) { // now and then the source spits a handful
-      if (layer.t < layer.next) return;
+      if (layer.t < layer.next || !layer.fx.at) return; // no spot, no sparks: never from the middle of the picture by default
       layer.next = layer.t + rnd(0.35, 1.9); // a steady spitting, never a long silence
       const { w, h, u, fx } = layer, ox = (fx.at ? fx.at[0] : 0.5) * w, oy = (fx.at ? fx.at[1] : 0.62) * h, lean = rnd(-0.5, 0.5);
       // Up and out, or, when the picture check saw the burst spray one way (out of a mouth), that way.
