@@ -41,14 +41,14 @@ try {
   assert.equal(new Set(plates.map(item => item.body.prompt)).size, plates.length, 'each set is painted once');
   const panels = images.filter(item => /One panel of a comic/.test(item.body.prompt));
   assert.equal(panels.length, 3);
-  const withSet = panels.filter(item => /is this place, empty, from this side/.test(item.body.prompt));
+  const withSet = panels.filter(item => /is the SET: this same place, empty/.test(item.body.prompt));
   assert.ok(withSet.length >= 1, 'a panel is painted against its set');
   // The low-poly layout render is off by default since 0.59.1 (benchmark: no gain over the set alone).
   assert.equal(withSet.filter(item => /LAYOUT RENDER/.test(item.body.prompt)).length, 0, 'no layout render unless the dial is on');
-  const n = Number(withSet[0].body.prompt.match(/Image (\d+) is this place, empty/)[1]);
+  const n = Number(withSet[0].body.prompt.match(/Attached image number (\d+) is the SET/)[1]);
   assert.equal(withSet[0].body.input_references.length, n);
   // Panel 1's ledger fact reaches its painter and its check.
-  assert.match(panels.find(item => /Still true: /.test(item.body.prompt))?.body.prompt || '', /Odo's left hand is bandaged/);
+  assert.match(panels.find(item => /STILL TRUE FROM EARLIER/.test(item.body.prompt))?.body.prompt || '', /Odo's left hand is bandaged/);
   const looks = system(/inspect one comic illustration/);
   assert.ok(looks.some(look => /Odo's left hand is bandaged/.test(look.body.messages[1].content[0].text)));
 

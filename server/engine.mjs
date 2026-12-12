@@ -17,7 +17,7 @@ import { chatJson, paint, setMeter, compose, setTracer, markCall } from './openr
 import * as trace from './trace.mjs';
 import { makeCopy, makeVariants } from './images.mjs';
 import { cleanLevel, cleanStage, cleanChanges, checkStaging, levelBrief, stageBrief, stageLine, designerPrompt, STAGING_RULES, slug, cleanSpot, viewSide, leavingOf, layoutChecks, cameraFacts } from './level.mjs';
-import { planPicture, planIndex, tagsOf } from './plan-image.mjs';
+import { planPicture, planIndex, planKey, tagsOf } from './plan-image.mjs';
 import { CHEAP_MODEL, LEAN_EDITS, PIPELINES, pipelineOf, coursePrompt, cleanCourse, editorPrompt, applyEdits, editPrompt } from './lean.mjs';
 import { plateChecks, plateCheckPrompt, cleanPlateCheck, STUDIO_EDITS, PLATES_KEPT, plateSide, plateKey, plateBase, plateStage, platePrompt, castLock, keeperPrompt, cleanKeeper, studioChecks, chiefPrompt, cleanChief } from './studio.mjs';
 import { BENCH_ID, BENCH_VERSION, BENCH_STORY, BENCH_CHAPTERS, benchLevel, benchRaw, judgePrompt, readJudge, benchScore } from './bench.mjs';
@@ -1440,7 +1440,7 @@ async function paintOne(story, chapter, index, first, fail, complaint = [], step
   const sets = set ? [set] : [];
   const at = sheet.length + models.length + 1;
   const guideLines = [
-    ...(plan ? (planCamera(story) ? planLine(panel.stage, at) : planIndex(chapter.level, panel.stage, at, { camera: false })) : []),
+    ...(plan ? (planCamera(story) ? planKey(chapter.level, panel.stage, at) : planIndex(chapter.level, panel.stage, at, { camera: false })) : []),
   ];
   const lean = (note = '') => paint({ step, model: options.model, tag: { ...tag, refs: sheet.length + models.length + guides.length + sets.length, lean: true, guide: [plan ? 'plan' : '', sets.length ? 'set' : ''].filter(Boolean).join('+'), ...(note ? { softened: true } : {}) }, prompt: leanPrompt(story, picture, { wide, sheet: sheet.length > 0, complaint, shot, lettered, extras, wish: [wish, note].filter(Boolean).join(' '), must: panel.must || [], plan: guideLines, models: models.map((model, i) => ({ name: model.name, at: sheet.length + i + 1 })), setAt: sets.length ? at + guides.length : 0, still: panel.continuity || [] }), references: [...sheet, ...models.map(model => model.ref), ...guides, ...sets], aspectRatio: wide ? '16:9' : '4:5' });
   let refused = false;
@@ -1688,40 +1688,39 @@ function panelPrompt(story, picture, { wide, sheet = false, scene = false, simpl
   ].join('\n');
 }
 
-// The painter's brief when the panel has a floor plan (Lorentz, 2026-12-11 and 2026-12-12: "less
-// is more... one definite, clear, concise description of what is happening and what is to be
-// rendered"). The pictures carry the look: the cast sheet the people, the plan where everyone
-// stands and where the camera looks, the set what the place looks like. The words only say what
-// each picture is, what happens, and what must be plain. Nothing is said twice.
+// The painter's brief when the panel has a floor plan (Lorentz, 2026-12-11: "less is more").
+// The long brief repeated positions three ways (the picture text, a STAGING list worked out
+// from the grid, and the plan), plus rules on restraint, acting and spectacle; where they
+// disagreed the painter picked one at random. This one says only: the style, who the people
+// are, what happens, and the plan with the camera on it, which is binding.
 function leanPrompt(story, picture, { wide, sheet = false, complaint = [], shot = null, lettered = true, extras = [], models = [], wish = '', must = [], plan = [], setAt = 0, still = [] }) {
+  const inScene = story.cast.filter(c => picture.toLowerCase().includes(c.name.split(' ')[0].toLowerCase()));
   const framing = cleanShot(shot, wide ? 0 : 1);
   const last = name => name.toLowerCase().replace(/^(the|a|an)\s+/, '').split(/\s+/).at(-1);
-  const inScene = story.cast.filter(c => picture.toLowerCase().includes(c.name.split(' ')[0].toLowerCase()));
-  const modelled = new Set(models.map(model => model.name.toLowerCase()));
-  // People without a picture of their own need their look in words; the sheet carries the rest.
-  const others = [...new Map(extras.filter(extra => picture.toLowerCase().includes(last(extra.name)) && !modelled.has(extra.name.toLowerCase())).map(extra => [extra.name.toLowerCase(), extra])).values()];
-  const described = [...(sheet ? [] : inScene), ...others];
+  // The same extra can come both from the story's list and from this chapter's: name them once.
+  const others = [...new Map(extras.filter(extra => picture.toLowerCase().includes(last(extra.name))).map(extra => [extra.name.toLowerCase(), extra])).values()];
   return [
-    `One panel of a comic, ${wide ? "landscape" : "portrait"}. Style: ${story.look}`,
-    ...(sheet ? ['Image 1 is the cast sheet: everyone on it looks exactly like that.'] : []),
-    ...models.map(model => `Image ${model.at} is ${model.name}, beside a grey grown person for scale: same shape, colours and size. Do not draw the grey figure.`),
+    `One panel of a comic, a single ${wide ? 'landscape-format' : 'portrait-format'} illustration.`,
+    `STYLE: ${story.look}`,
+    'CHARACTERS:',
+    ...inScene.map(c => `- ${c.name}: ${c.look}`),
+    ...others.map(extra => `- ${extra.name} (not on the model sheet): ${extra.look}`),
+    ...(sheet ? ['Attached image number 1 is the character model sheet: match faces, hair, clothes and colours to it exactly. Each named character appears once; add nobody who is not named.'] : []),
+    ...models.map(model => `Attached image number ${model.at} is the model sheet of ${model.name}, beside a grey figure of a grown person for scale: match its shape, colours and size. Do not draw the grey figure.`),
+    `WHAT HAPPENS: ${picture}`,
+    ...(must.length ? ['It must read at a glance that:', ...must.map(item => `- ${item}`)] : []),
+    ...(physicsOf(story) && /cartoon|bouncy|slapstick|rubber|toon/i.test(physicsOf(story)) ? ['Physical comedy is drawn broadly, like a cartoon: big exaggerated reactions, stuck is plainly stuck, snow sprays big.'] : []),
+    ...(framing.mood ? [`MOOD: ${framing.mood}; faces and bodies show it plainly.`] : []),
+    `FRAMING: ${SHOT_SIZES[framing.size].split(':')[0]}, from the camera on the plan.`,
     ...plan,
-    ...(setAt ? [`Image ${setAt} is this place, empty, from this side: keep its walls, doors, windows, colours and fixtures.`] : []),
-    ...(described.length ? [`Not on the sheet: ${described.map(one => `${one.name}, ${one.look}`).join(' ')}`] : []),
-    `Shot: ${SHOT_SIZES[framing.size].split(':')[0]}${framing.mood ? `, ${framing.mood}` : ''}.`,
-    `Scene: ${picture}`,
-    ...(still.length ? [`Still true: ${still.map(item => item.replace(/[.\s]+$/, '')).join('; ')}.`] : []),
-    ...(must.length ? [`Must be plain at a glance: ${must.map(item => item.replace(/[.\s]+$/, '')).join('; ')}.`] : []),
-    ...(wish ? [`Change asked for: ${wish}`] : []),
-    ...(complaint.length ? [`Fix from the last try: ${complaint.map(item => item.replace(/[.\s]+$/, '')).join('; ')}.`] : []),
-    `${lettered ? 'Keep the top plain for speech bubbles. ' : ''}No text, borders or watermark; nobody who is not named.`,
-  ].join('\n');
-}
-
-// The plan in one line: what it is, the camera, who each disc is.
-function planLine(stage, at) {
-  const who = stage?.who?.length ? ` Discs: ${stage.who.map((one, index) => `${index + 1} ${one.name}`).join(', ')}.` : '';
-  return [`Image ${at} is the floor plan from above: paint what the camera (black wedge) sees at eye level, with everyone and every door where the plan puts them.${who} Do not draw the plan.`];
+    ...(setAt ? [`Attached image number ${setAt} is the SET: this same place, empty, as it was designed, seen from this camera side. Paint the place exactly as it is there (walls, floor, doors, windows, signs, colours, materials, fixtures); only the people and what they do are new. A closer shot shows only the part of it the camera takes in.`] : []),
+    ...(still.length ? ['STILL TRUE FROM EARLIER CHAPTERS (draw it this way):', ...still.map(item => `- ${item}`)] : []),
+    'The floor plan wins over anything else: where each person stands, which way the camera looks, which wall each door is in and who is inside which room all come from the plan. Someone in another room or outdoors is seen only through a door or window, or not at all.',
+    ...(wish ? [`The director asks for this change, which comes first: ${wish}`] : []),
+    ...(complaint.length ? [`An earlier attempt was thrown away for: ${complaint.join('; ')}. Fix that.`] : []),
+    lettered ? 'Leave a calm, plain area at the top for speech bubbles that are added later.' : '',
+    'A single continuous picture: no text, lettering, speech bubbles, panel borders or watermark.',
+  ].filter(Boolean).join('\n');
 }
 
 // Whether the plan picture marks the camera. On unless the desk switched it off (Lorentz, 2026-12-11:
