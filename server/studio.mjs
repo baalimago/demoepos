@@ -52,6 +52,12 @@ export const plateKey = (level, area, side) => `${plateBase(level, area, side)}:
 export const plateStage = (area, side) => ({ camera: { area, spot: OPPOSITE[side], facing: side }, who: [] });
 
 // What the plate shows, worked out from the plan the same way as a panel's staging.
+// A thing that is the building the camera stands in (a "lighthouse tower" placed in the "Tower
+// base" room) cannot be seen from inside it: its head noun is in the area's own name. Left out of
+// the set's brief and its check (run C dropped the tower room's set twice for "no tower in view").
+const selfThing = (thing, area) => area && new RegExp(`\\b${String(thing.name).toLowerCase().trim().split(/\s+/).at(-1).replace(/[^a-z0-9]/g, '')}\\b`).test(String(area.name).toLowerCase());
+const seenThings = (level, areaId, things) => things.filter(thing => !((thing.area || level.things.find(one => one.name === thing.name)?.area) === areaId && selfThing(thing, level.areas.find(one => one.id === areaId))));
+
 export function platePrompt(story, level, areaId, side, { planAt = 0, edit = false } = {}) {
   const area = level.areas.find(one => one.id === areaId);
   const view = viewOf(level, plateStage(areaId, side));
@@ -60,7 +66,7 @@ export function platePrompt(story, level, areaId, side, { planAt = 0, edit = fal
   const edges = area.edges ? Object.entries(area.edges).filter(([dir]) => dir !== OPPOSITE[side]).map(([dir, what]) => `- ${sideWords[dir]}: ${what}`) : [];
   const frame = one => `${one.depth}, ${one.side === 'centre' ? 'centre of the frame' : `${one.side} of the frame`}`;
   const marks = marksIn(level, areaId);
-  view.things = view.things.filter(thing => !marks.includes(thing.name));
+  view.things = seenThings(level, areaId, view.things).filter(thing => !marks.includes(thing.name));
   if (edit) {
     return [
       'Edit the FIRST attached image, the empty set of one place in a comic. Keep everything exactly as it is (walls, floor, doors, windows, colours, materials, light, camera, style) and add only these lasting changes, where they are:',
@@ -91,7 +97,9 @@ export function plateChecks(level, areaId, side) {
   const frame = one => `${one.side === 'centre' ? 'in the centre of the frame' : `on the ${one.side} of the frame`}, ${one.depth}`;
   const items = [
     ...view.exits.map(exit => `the ${exit.name} (${exit.kind}) is ${exit.wall ? `in the ${exit.wall}, ` : ''}${frame(exit)}`),
-    ...view.things.map(thing => `the ${thing.name} is ${frame(thing)}`),
+    ...seenThings(level, areaId, view.things).map(thing => `the ${thing.name} is ${frame(thing)}`),
+    // A landmark seen from another area must also look right (run C's yard set drew the tall white tower as a shed).
+    ...seenThings(level, areaId, view.things).map(thing => level.things.find(one => one.name === thing.name)).filter(thing => thing?.note && thing.area !== areaId).map(thing => `the ${thing.name} looks as described: ${thing.note}`),
   ];
   const kinds = view.exits.map(exit => exit.kind);
   const count = word => kinds.filter(kind => kind === word).length;
