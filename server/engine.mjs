@@ -3205,7 +3205,7 @@ export function benchView() {
 // after chapter 1), so the next tick picks the run up where it stopped, finished pictures kept.
 const benchPendingFile = () => join(storyDir(BENCH_ID), 'pending.json');
 export const benchPending = () => readJson(benchPendingFile());
-export function bench({ chapters = null, models = {}, freshSheet = false, pipeline = 'v3' } = {}) {
+export function bench({ chapters = null, models = {}, freshSheet = false, freshPlates = false, pipeline = 'v3' } = {}) {
   idle();
   const costs = costSummary();
   if (costs.monthUsd >= costs.budgetUsd) throw bad(`This month's budget of $${costs.budgetUsd.toFixed(2)} is used up.`, 400);
@@ -3220,7 +3220,7 @@ export function bench({ chapters = null, models = {}, freshSheet = false, pipeli
   saveStory({
     id: BENCH_ID, key: benchKey(), createdAt: keep ? old.createdAt : iso(), title: `Benchmark: ${BENCH_STORY.title}`, tagline: BENCH_STORY.tagline,
     look: BENCH_STORY.look, cast: BENCH_STORY.cast, extras: {}, facts: [], marks: [], levels: {}, scene: null, state: null,
-    status: 'bench', review: true, pipeline: pipeline === 'lean' ? 'lean' : 'v3', current: pick[0], plates: keep ? old.plates || {} : {}, pollMinutes: 60, totalChapters: null,
+    status: 'bench', review: true, pipeline: pipeline === 'lean' ? 'lean' : 'v3', current: pick[0], plates: keep && freshPlates !== true ? old.plates || {} : {}, pollMinutes: 60, totalChapters: null,
     sheet: keep ? old.sheet || null : null, sheetWanted: !(keep && old.sheet), ai,
   });
   writeJson(benchPendingFile(), { at: iso(), pick, ai, jobs: [], chapters: [], tries: 0 });
