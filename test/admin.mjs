@@ -374,6 +374,9 @@ try {
     // magic sparks keep the colour they are painted in and the way they burst
     assert.equal((await call('/api/admin/effect', { chapter: n, panel: 0, effect: 'sparks', at: [0.6, 0.4], color: '#B060FF', to: [0.3, 0.3] })).status, 200);
     assert.deepEqual((await (await fetch(`${base}/api/story`)).json()).chapters.find(item => item.n === n).panels[0].fx, { kind: 'sparks', at: [0.6, 0.4], wind: null, color: '#b060ff', to: [0.3, 0.3] });
+    // sparks with no spot to come from are never drawn from the middle of the picture
+    assert.equal((await call('/api/admin/effect', { chapter: n, panel: 0, effect: 'sparks' })).status, 200);
+    assert.notEqual((await (await fetch(`${base}/api/story`)).json()).chapters.find(item => item.n === n).panels[0].fx?.kind, 'sparks');
     assert.equal((await call('/api/admin/effect', { chapter: n, panel: 0, effect: 'rain', color: 'purple' })).status, 200);
     assert.equal((await (await fetch(`${base}/api/story`)).json()).chapters.find(item => item.n === n).panels[0].fx.color, undefined);
     const shown = (await call('/api/admin/state')).body.chapters.find(chapter => chapter.n === n).script.panels[0].placed;
