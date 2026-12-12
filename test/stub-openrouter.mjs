@@ -95,6 +95,14 @@ export function startStub({ fail = () => false, anatomy = () => false, creature 
         const verdict = { panels: [{ n: 1, breaks: [] }, { n: 2, breaks: chiefs === 1 ? ['The tower is grey stone here but whitewashed in its set; make it whitewashed.'] : [] }, { n: 3, breaks: [] }] };
         return reply(200, { id: 'gen-chief', model: body.model, choices: [{ message: { content: JSON.stringify(verdict) } }], usage: { prompt_tokens: 3000, completion_tokens: 80, total_tokens: 3080, cost: 0.004 } });
       }
+      if (/You check a background plate for a comic against its floor plan/.test(body.messages[0].content)) {
+        // The first set ever checked fails its first statement once; every later check passes.
+        const tries = calls.filter(c => /You check a background plate/.test(c.body.messages?.[0]?.content || '')).length;
+        const text = typeof body.messages[1].content === 'string' ? body.messages[1].content : body.messages[1].content.map(part => part.text || '').join('\n');
+        const count = (text.match(/^\d+\. /gm) || []).length;
+        const verdict = { results: Array.from({ length: count }, (_, i) => ({ n: i + 1, shown: !(tries === 1 && i === 0), why: tries === 1 && i === 0 ? 'stub: on the wrong wall' : 'stub: seen' })) };
+        return reply(200, { id: 'gen-platecheck', model: body.model, choices: [{ message: { content: JSON.stringify(verdict) } }], usage: { prompt_tokens: 900, completion_tokens: 60, total_tokens: 960, cost: 0.002 } });
+      }
       if (/strict continuity checker of a comic/.test(body.messages[0].content)) {
         // The benchmark judge: every statement holds but the second, and one break between panels.
         const count = (body.messages[1].content[0].text.match(/^\d+\. /gm) || []).length;

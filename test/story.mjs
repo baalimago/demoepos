@@ -63,7 +63,7 @@ try {
   assert.deepEqual(view.chapters[0].consequences, ["Odo's oar hand is burned in chapter 1; he rows badly."]);
   assert.throws(() => validateScript({ title: 't', recap: 'r', tempo: 'peak', panels: [] }, { strict: true, tempo: 'quiet' }), /must be "tempo": "quiet"/);
   assert.match(secondPanel.prompt, /Medium shot/); // the narrator's shot plan reaches the painter
-  assert.match(firstPanel.prompt, /MOOD: quiet, uneasy[^]*FRAMING: Wide shot, from the camera on the plan/);
+  assert.match(firstPanel.prompt, /Shot: Wide shot, quiet, uneasy\./);
   assert.doesNotMatch(firstPanel.prompt, /Camera high/); // the plan's camera sets the angle
   assert.equal(stub.calls.filter(call => call.path.endsWith('/images')).at(-1).body.input_references.length, 1); // a detail shot is painted from the cast sheet alone
   assert.equal(view.ballot.dilemma, 'Something huge is rising under the skiff. What do Mara and Odo do with the lantern?');
@@ -117,9 +117,9 @@ try {
   // the second, clean picture was kept. The other panels were painted once.
   const paints = stub.calls.filter(call => call.path.endsWith('/images') && /One panel of a comic/.test(call.body.prompt));
   assert.equal(paints.length, 4);
-  assert.match(paints[1].body.prompt, /thrown away for: .*Mara Venn is drawn with 3 arms/);
-  assert.doesNotMatch(paints[0].body.prompt, /thrown away/);
-  assert.match(paints[0].body.prompt, /STYLE: [^]*CHARACTERS:[^]*WHAT HAPPENS: [^]*FLOOR PLAN: attached image number 2[^]*The floor plan wins[^]*Leave a calm, plain area at the top/);
+  assert.match(paints[1].body.prompt, /Fix from the last try: .*Mara Venn is drawn with 3 arms/);
+  assert.doesNotMatch(paints[0].body.prompt, /Fix from the last try/);
+  assert.match(paints[0].body.prompt, /Style: [^]*Image 1 is the cast sheet[^]*Image 2 is the floor plan from above[^]*Scene: [^]*Keep the top plain for speech bubbles/);
   assert.doesNotMatch(paints[0].body.prompt, /not a poster|STAGING\.|Ways through/); // the lean brief: no rules on restraint, no positions in words
   const ledger = costSummary(20).recent.map(entry => entry.step);
   assert.equal(ledger.filter(step => step === 'repaint').length, 1);

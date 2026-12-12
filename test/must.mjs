@@ -28,12 +28,12 @@ try {
   for (let i = 0; i < 400 && !(await (await fetch(`${base}/api/story`)).json()).ballot; i += 1) await new Promise(resolve => setTimeout(resolve, 25));
   assert.match(system(/You are the narrator/)[0].body.messages[0].content, /WHAT EACH PICTURE MUST SHOW[^]*NOT visible[^]*being chased, they look it[^]*Traces that show where someone came from/);
   const paints = stub.calls.filter(item => item.path.endsWith('/images') && /One panel of a comic/.test(item.body.prompt)).map(item => item.body.prompt);
-  assert.match(paints[0], /It must read at a glance that:\n- Mara and Odo sit in one small skiff beside the bell tower\.\n- The lantern glows blue in Mara's lap\./);
+  assert.match(paints[0], /Must be plain at a glance: Mara and Odo sit in one small skiff beside the bell tower; The lantern glows blue in Mara's lap\./);
   // The check is asked about each item; the miss sends panel 1 back, with the reason and no talk of hands.
   const looks = stub.calls.filter(item => /inspect one comic illustration/.test(item.body.messages?.[0]?.content || ''));
   assert.match(looks[0].body.messages[1].content[0].text, /It MUST plainly show \(check each\): \n1\. Mara and Odo sit in one small skiff/);
   assert.equal(paints.length, 4); // panel 1 twice, panels 2 and 3 once
-  assert.match(paints[1], /thrown away for: Not shown: Mara and Odo sit in one small skiff beside the bell tower\. \(the picture shows: Odo stands on the tower steps\)\. Fix that\./);
+  assert.match(paints[1], /Fix from the last try: Not shown: Mara and Odo sit in one small skiff beside the bell tower\. \(the picture shows: Odo stands on the tower steps\)\./);
   assert.doesNotMatch(paints[1], /both hands of each person/);
   console.log('ok: must');
 } finally {

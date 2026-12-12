@@ -64,7 +64,7 @@ try {
   assert.deepEqual([view.chapters[1].layout, view.chapters[1].panels.map(panel => panel.shape)], ['tall-left', ['tall', 'wide', 'wide']]);
   const paints = stub.calls.filter(item => item.path.endsWith('/images') && /One panel of a comic/.test(item.body.prompt)).slice(-3).map(item => item.body);
   assert.deepEqual(paints.map(body => body.aspect_ratio).sort(), ['16:9', '16:9', '4:5']);
-  assert.match(paints.find(body => body.aspect_ratio === '4:5').prompt, /portrait-format/);
+  assert.match(paints.find(body => body.aspect_ratio === '4:5').prompt, /portrait-format|comic, portrait\./);
   const chosen = view.chapters[1].chosen;
   assert.deepEqual(chosen.picks, [{ about: 'The lantern', label: 'Mara throws the lantern overboard.' }, { about: 'The water', label: 'A cutter comes round the bell tower.' }, { about: 'Odo', label: 'Odo laughs at the whole thing.' }]);
   assert.equal(chosen.by, 'director');

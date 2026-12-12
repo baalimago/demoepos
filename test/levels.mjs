@@ -197,11 +197,11 @@ try {
   // the camera marked, read from the picture; no positions in words. The detail shot has no plan
   // and keeps the long brief with its staging words.
   assert.deepEqual(painted.map(item => item.body.input_references.length), [2, 2, 1]);
-  assert.match(painted[0].body.prompt, /FLOOR PLAN: attached image number 2 is a floor plan[^]*The black wedge is the camera[^]*Areas: A = the open water; B = the bell tower\.\nNumbered discs: 1 = Mara; 2 = Odo; 3 = the shape below\.[^]*The floor plan wins/);
+  assert.match(painted[0].body.prompt, /Image 2 is the floor plan from above: paint what the camera \(black wedge\) sees[^\n]*Discs: 1 Mara, 2 Odo, 3 the shape below\./);
   assert.doesNotMatch(painted[0].body.prompt, /LAYOUT SKETCH/); // the 3D sketch was removed
   for (const item of painted.slice(0, 2)) assert.doesNotMatch(item.body.prompt, /STAGING\.|Ways through|cutter|m from the camera/);
   assert.match(painted[2].body.prompt, /STAGING\.[^]*The camera stands in the middle of the open water and looks west\.[^\n]*\n- the shape below: nearest the camera/);
-  assert.doesNotMatch(painted[2].body.prompt, /FLOOR PLAN|On the walls|At the edge|This place:|Add no door/);
+  assert.doesNotMatch(painted[2].body.prompt, /FLOOR PLAN|floor plan from above|On the walls|At the edge|This place:|Add no door/);
   assert.deepEqual(chapter.staging.map(lines => lines[0].slice(0, 8)), ['STAGING.', 'STAGING.', 'STAGING.']); // the desk shows what the painter was told
   // The desk can look at each panel's plan, and at a level's own plan, as the painter got it.
   const planned = await fetch(`${base}/api/admin/plan.jpg?chapter=1&panel=0`, { headers: { cookie } });
@@ -228,8 +228,8 @@ try {
   assert.equal(trials.length, 1);
   assert.deepEqual(trials[0].results.map(item => [item.guide, item.failed || false, Boolean(item.file)]), [['plan', false, true], ['plan', false, true]]);
   const trialPaints = stub.calls.filter(item => item.path.endsWith('/images')).slice(-2);
-  assert.match(trialPaints[0].body.prompt, /FLOOR PLAN: attached image number 2[^]*The floor plan wins/);
-  assert.match(trialPaints[1].body.prompt, /FLOOR PLAN/); // the other painter gets the same plan
+  assert.match(trialPaints[0].body.prompt, /Image 2 is the floor plan from above/);
+  assert.match(trialPaints[1].body.prompt, /floor plan from above/); // the other painter gets the same plan
   assert.equal(trialPaints[1].body.model, 'openai/gpt-image-2');
   assert.equal(JSON.stringify((await call('/api/admin/state')).body.chapters.find(item => item.n === 1).images), artBefore);
   assert.deepEqual([plan.areas.map(area => area.tag), plan.exits.map(exit => exit.tag), plan.things.map(thing => thing.tag)], [['A', 'B'], ['D1', 'W1', 'P1'], ['T1']]);

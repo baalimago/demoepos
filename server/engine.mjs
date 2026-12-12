@@ -17,10 +17,9 @@ import { chatJson, paint, setMeter, compose, setTracer, markCall } from './openr
 import * as trace from './trace.mjs';
 import { makeCopy, makeVariants } from './images.mjs';
 import { cleanLevel, cleanStage, cleanChanges, checkStaging, levelBrief, stageBrief, stageLine, designerPrompt, STAGING_RULES, slug, cleanSpot, viewSide, leavingOf, layoutChecks, cameraFacts } from './level.mjs';
-import { planPicture, planIndex, planKey, tagsOf } from './plan-image.mjs';
-import { blockoutPicture, blockoutKey } from './blockout.mjs';
+import { planPicture, planIndex, tagsOf } from './plan-image.mjs';
 import { CHEAP_MODEL, LEAN_EDITS, PIPELINES, pipelineOf, coursePrompt, cleanCourse, editorPrompt, applyEdits, editPrompt } from './lean.mjs';
-import { STUDIO_EDITS, PLATES_KEPT, plateSide, plateKey, plateBase, plateStage, platePrompt, castLock, keeperPrompt, cleanKeeper, studioChecks, chiefPrompt, cleanChief } from './studio.mjs';
+import { plateChecks, plateCheckPrompt, cleanPlateCheck, STUDIO_EDITS, PLATES_KEPT, plateSide, plateKey, plateBase, plateStage, platePrompt, castLock, keeperPrompt, cleanKeeper, studioChecks, chiefPrompt, cleanChief } from './studio.mjs';
 import { BENCH_ID, BENCH_VERSION, BENCH_STORY, BENCH_CHAPTERS, benchLevel, benchRaw, judgePrompt, readJudge, benchScore } from './bench.mjs';
 import { ROLES, QUALITIES, modelOf, setChooser, catalogue, checkChoices, painterAbilities } from './models.mjs';
 import {
@@ -1204,6 +1203,21 @@ async function paintLean(story, chapter, index, first, fail, log, budget) {
 // EDITING the old one so the place keeps its look. Null when it cannot be painted.
 const plateJobs = new Map();
 const plateRef = item => { try { return { bytes: readFileSync(join(storyDir(SID()), 'img', item.file)), mediaType: item.mediaType, file: item.file, what: `the set: ${item.name}` }; } catch { return null; } };
+// Checks a painted set against its plan (the story's vision model, one call). Returns the
+// statements that failed, [] when it matches, or null when the check itself failed (the set is kept).
+async function checkPlate(level, area, side, plan, art, name) {
+  const items = plateChecks(level, area, side);
+  try {
+    const reply = await chatJson({ step: 'look', ...plateCheckPrompt(items), images: [plan, { bytes: art.bytes, mediaType: art.mediaType, what: `the set: ${name}` }], temperature: 0, maxTokens: 2000, reasoning: 'low', tag: { plate: true, check: true } });
+    const results = cleanPlateCheck(reply.value, items);
+    const misses = results.filter(one => !one.shown).map(one => `${one.item}${one.why ? ` (the set shows: ${one.why})` : ''}`);
+    markCall(reply.span, misses.length ? { verdict: 'flawed', why: `The set of ${name} does not match its plan: ${misses.join('; ').slice(0, 600)}`, flaws: misses.slice(0, 6) } : { verdict: 'clean', why: `The set of ${name} matches its plan on all ${items.length} points.` });
+    return misses;
+  } catch (error) {
+    traceNote('Set not checked', `The check of the set of ${name} against its plan failed (${String(error.message || error).slice(0, 200)}); the set is used unchecked.`, null, 'paint');
+    return null;
+  }
+}
 async function plateFor(story, level, stage) {
   const side = plateSide(level, stage);
   if (!side) return null;
@@ -1223,7 +1237,21 @@ async function plateFor(story, level, stage) {
         else {
           let plan = null;
           try { plan = { bytes: planPicture(level, plateStage(area, side), { camera: true }), mediaType: 'image/jpeg', file: null, what: 'the floor plan of this place' }; } catch {}
-          art = await paint({ step: 'plate', prompt: platePrompt(story, level, area, side, { planAt: plan ? 1 : 0 }), references: plan ? [plan] : [], aspectRatio: '16:9', tag: { plate: key } });
+          const prompt = platePrompt(story, level, area, side, { planAt: plan ? 1 : 0 });
+          art = await paint({ step: 'plate', prompt, references: plan ? [plan] : [], aspectRatio: '16:9', tag: { plate: key } });
+          // A set is only used if it matches its plan: checked once, painted again once with what
+          // was wrong, and dropped (the panel goes on with the plan alone) if it is still wrong.
+          if (plan) {
+            let misses = await checkPlate(level, area, side, plan, art, name);
+            if (misses?.length) {
+              art = await paint({ step: 'plate', prompt: `${prompt}\nAn earlier try was thrown away because the set did not match the plan: ${misses.join('; ')}. Get these right.`, references: [plan], aspectRatio: '16:9', tag: { plate: key, retry: true } });
+              misses = await checkPlate(level, area, side, plan, art, name);
+              if (misses?.length) {
+                traceNote('Set dropped', `The set of ${name} still did not match its floor plan after a second try, so panels there are painted from the plan alone.`, { misses }, 'paint');
+                return null;
+              }
+            }
+          }
         }
         const file = `plate-${slug(level.id).slice(0, 20)}-${slug(area).slice(0, 20)}-${side}-${randomBytes(3).toString('hex')}.${art.ext}`;
         writeBytes(join(storyDir(SID()), 'img', file), art.bytes);
@@ -1361,24 +1389,9 @@ function planReference(chapter, index) {
     return { bytes, mediaType: 'image/jpeg', file, what: 'the floor plan of this panel' };
   } catch (error) { console.error('plan picture failed', error); return null; }
 }
-// v3: the low-poly layout render of one panel (server/blockout.mjs), from the panel's own camera,
-// with everyone exactly where the plan picture puts them. Saved beside the art like the plan.
-// On unless the story's `blockout` dial is false (the benchmark compares both).
-const blockoutOn = story => pipelineOf(story) === 'v3' && story?.blockout === true;
-function blockoutReference(story, chapter, index, size, wide) {
-  try {
-    const stage = chapter.script.panels[index].stage;
-    const placed = planPicture(chapter.level, stage, { camera: planCamera(story), positions: true });
-    const cast = [...(story.cast || []), ...Object.entries(story.extras || {}).map(([name, look]) => ({ name, look })), ...(chapter.script.extras || [])];
-    const sketch = blockoutPicture(chapter.level, stage, { size, wide, cast, placed });
-    if (!sketch) return null;
-    const file = `blockout-c${String(chapter.n).padStart(4, '0')}-p${index + 1}-${randomBytes(3).toString('hex')}.jpg`;
-    writeBytes(join(storyDir(SID()), 'img', file), sketch.bytes);
-    return { bytes: sketch.bytes, mediaType: 'image/jpeg', file, what: 'the low-poly layout render of this shot', sketch };
-  } catch (error) { console.error('layout render failed', error); return null; }
-}
 // The painter places things from the top-down plan alone. A 3D layout sketch from the camera was
-// tried and removed (Lorentz, 2026-12-11: plan, sketch and painting disagreed; "it might just serve to confuse").
+// tried twice and removed (2026-12-11: plan, sketch and painting disagreed; 2026-12-12: the
+// low-poly render per panel scored no better than the set alone on the benchmark).
 // For the desk: a plan as the painter gets it, for one panel of a chapter or for a level alone.
 export function planImage({ chapter: n, panel, level: id }) {
   const story = loadStory(SID());
@@ -1421,17 +1434,15 @@ async function paintOne(story, chapter, index, first, fail, complaint = [], step
   const plan = staging.length && !nearShot && free > 0 ? planReference(chapter, index) : null;
   // v3: the set of this place, painted once and reused, after the plan.
   const set = plan && pipelineOf(story) === 'v3' && free > 1 ? await plateFor(story, chapter.level, panel.stage) : null;
-  const render = plan && blockoutOn(story) && free > 2 ? blockoutReference(story, chapter, index, shot.size, wide) : null;
   const id = artId(chapter.n, index);
   const tag = { panel: index + 1, art: id, round: round + 1, ...(complaint.length ? { why: complaint.join(' ').slice(0, 300) } : {}), ...(options.model ? { model: options.model } : {}), ...(options.trial ? { trial: true } : {}) };
-  const guides = [...(plan ? [plan] : []), ...(render ? [render] : [])];
+  const guides = plan ? [plan] : [];
   const sets = set ? [set] : [];
   const at = sheet.length + models.length + 1;
   const guideLines = [
-    ...(plan ? (planCamera(story) ? planKey(chapter.level, panel.stage, at) : planIndex(chapter.level, panel.stage, at, { camera: false })) : []),
-    ...(render ? blockoutKey(render.sketch, at + 1, { set: Boolean(set) }) : []),
+    ...(plan ? (planCamera(story) ? planLine(panel.stage, at) : planIndex(chapter.level, panel.stage, at, { camera: false })) : []),
   ];
-  const lean = (note = '') => paint({ step, model: options.model, tag: { ...tag, refs: sheet.length + models.length + guides.length + sets.length, lean: true, guide: [plan ? 'plan' : '', render ? 'render' : '', sets.length ? 'set' : ''].filter(Boolean).join('+'), ...(note ? { softened: true } : {}) }, prompt: leanPrompt(story, picture, { wide, sheet: sheet.length > 0, complaint, shot, lettered, extras, wish: [wish, note].filter(Boolean).join(' '), must: panel.must || [], plan: guideLines, models: models.map((model, i) => ({ name: model.name, at: sheet.length + i + 1 })), setAt: sets.length ? at + guides.length : 0, still: panel.continuity || [], render: Boolean(render) }), references: [...sheet, ...models.map(model => model.ref), ...guides, ...sets], aspectRatio: wide ? '16:9' : '4:5' });
+  const lean = (note = '') => paint({ step, model: options.model, tag: { ...tag, refs: sheet.length + models.length + guides.length + sets.length, lean: true, guide: [plan ? 'plan' : '', sets.length ? 'set' : ''].filter(Boolean).join('+'), ...(note ? { softened: true } : {}) }, prompt: leanPrompt(story, picture, { wide, sheet: sheet.length > 0, complaint, shot, lettered, extras, wish: [wish, note].filter(Boolean).join(' '), must: panel.must || [], plan: guideLines, models: models.map((model, i) => ({ name: model.name, at: sheet.length + i + 1 })), setAt: sets.length ? at + guides.length : 0, still: panel.continuity || [] }), references: [...sheet, ...models.map(model => model.ref), ...guides, ...sets], aspectRatio: wide ? '16:9' : '4:5' });
   let refused = false;
   const tries = [
     // With a plan: the lean brief, and no earlier panel as a reference (its layout competed with the plan's).
@@ -1677,41 +1688,40 @@ function panelPrompt(story, picture, { wide, sheet = false, scene = false, simpl
   ].join('\n');
 }
 
-// The painter's brief when the panel has a floor plan (Lorentz, 2026-12-11: "less is more").
-// The long brief repeated positions three ways (the picture text, a STAGING list worked out
-// from the grid, and the plan), plus rules on restraint, acting and spectacle; where they
-// disagreed the painter picked one at random. This one says only: the style, who the people
-// are, what happens, and the plan with the camera on it, which is binding.
-function leanPrompt(story, picture, { wide, sheet = false, complaint = [], shot = null, lettered = true, extras = [], models = [], wish = '', must = [], plan = [], setAt = 0, still = [], render = false }) {
-  const inScene = story.cast.filter(c => picture.toLowerCase().includes(c.name.split(' ')[0].toLowerCase()));
+// The painter's brief when the panel has a floor plan (Lorentz, 2026-12-11 and 2026-12-12: "less
+// is more... one definite, clear, concise description of what is happening and what is to be
+// rendered"). The pictures carry the look: the cast sheet the people, the plan where everyone
+// stands and where the camera looks, the set what the place looks like. The words only say what
+// each picture is, what happens, and what must be plain. Nothing is said twice.
+function leanPrompt(story, picture, { wide, sheet = false, complaint = [], shot = null, lettered = true, extras = [], models = [], wish = '', must = [], plan = [], setAt = 0, still = [] }) {
   const framing = cleanShot(shot, wide ? 0 : 1);
   const last = name => name.toLowerCase().replace(/^(the|a|an)\s+/, '').split(/\s+/).at(-1);
-  // The same extra can come both from the story's list and from this chapter's: name them once.
-  const others = [...new Map(extras.filter(extra => picture.toLowerCase().includes(last(extra.name))).map(extra => [extra.name.toLowerCase(), extra])).values()];
+  const inScene = story.cast.filter(c => picture.toLowerCase().includes(c.name.split(' ')[0].toLowerCase()));
+  const modelled = new Set(models.map(model => model.name.toLowerCase()));
+  // People without a picture of their own need their look in words; the sheet carries the rest.
+  const others = [...new Map(extras.filter(extra => picture.toLowerCase().includes(last(extra.name)) && !modelled.has(extra.name.toLowerCase())).map(extra => [extra.name.toLowerCase(), extra])).values()];
+  const described = [...(sheet ? [] : inScene), ...others];
   return [
-    `One panel of a comic, a single ${wide ? 'landscape-format' : 'portrait-format'} illustration.`,
-    `STYLE: ${story.look}`,
-    'CHARACTERS:',
-    ...inScene.map(c => `- ${c.name}: ${c.look}`),
-    ...others.map(extra => `- ${extra.name} (not on the model sheet): ${extra.look}`),
-    ...(sheet ? ['Attached image number 1 is the character model sheet: match faces, hair, clothes and colours to it exactly. Each named character appears once; add nobody who is not named.'] : []),
-    ...models.map(model => `Attached image number ${model.at} is the model sheet of ${model.name}, beside a grey figure of a grown person for scale: match its shape, colours and size. Do not draw the grey figure.`),
-    `WHAT HAPPENS: ${picture}`,
-    ...(must.length ? ['It must read at a glance that:', ...must.map(item => `- ${item}`)] : []),
-    ...(physicsOf(story) && /cartoon|bouncy|slapstick|rubber|toon/i.test(physicsOf(story)) ? ['Physical comedy is drawn broadly, like a cartoon: big exaggerated reactions, stuck is plainly stuck, snow sprays big.'] : []),
-    ...(framing.mood ? [`MOOD: ${framing.mood}; faces and bodies show it plainly.`] : []),
-    `FRAMING: ${SHOT_SIZES[framing.size].split(':')[0]}, from the camera on the plan.`,
+    `One panel of a comic, ${wide ? "landscape" : "portrait"}. Style: ${story.look}`,
+    ...(sheet ? ['Image 1 is the cast sheet: everyone on it looks exactly like that.'] : []),
+    ...models.map(model => `Image ${model.at} is ${model.name}, beside a grey grown person for scale: same shape, colours and size. Do not draw the grey figure.`),
     ...plan,
-    ...(setAt ? [`Attached image number ${setAt} is the SET: this same place, empty, as it was designed, seen from this camera side. Paint the place exactly as it is there (walls, floor, doors, windows, signs, colours, materials, fixtures); only the people and what they do are new. A closer shot shows only the part of it the camera takes in.`] : []),
-    ...(still.length ? ['STILL TRUE FROM EARLIER CHAPTERS (draw it this way):', ...still.map(item => `- ${item}`)] : []),
-    render
-      ? 'The floor plan and the layout render show the same layout, from above and from the camera; together they win over anything else: where each person stands, which way the camera looks, where each wall and door is and who is inside which room. Someone in another room or outdoors is seen only through a door or window, or not at all.'
-      : 'The floor plan wins over anything else: where each person stands, which way the camera looks, which wall each door is in and who is inside which room all come from the plan. Someone in another room or outdoors is seen only through a door or window, or not at all.',
-    ...(wish ? [`The director asks for this change, which comes first: ${wish}`] : []),
-    ...(complaint.length ? [`An earlier attempt was thrown away for: ${complaint.join('; ')}. Fix that.`] : []),
-    lettered ? 'Leave a calm, plain area at the top for speech bubbles that are added later.' : '',
-    'A single continuous picture: no text, lettering, speech bubbles, panel borders or watermark.',
-  ].filter(Boolean).join('\n');
+    ...(setAt ? [`Image ${setAt} is this place, empty, from this side: keep its walls, doors, windows, colours and fixtures.`] : []),
+    ...(described.length ? [`Not on the sheet: ${described.map(one => `${one.name}, ${one.look}`).join(' ')}`] : []),
+    `Shot: ${SHOT_SIZES[framing.size].split(':')[0]}${framing.mood ? `, ${framing.mood}` : ''}.`,
+    `Scene: ${picture}`,
+    ...(still.length ? [`Still true: ${still.map(item => item.replace(/[.\s]+$/, '')).join('; ')}.`] : []),
+    ...(must.length ? [`Must be plain at a glance: ${must.map(item => item.replace(/[.\s]+$/, '')).join('; ')}.`] : []),
+    ...(wish ? [`Change asked for: ${wish}`] : []),
+    ...(complaint.length ? [`Fix from the last try: ${complaint.map(item => item.replace(/[.\s]+$/, '')).join('; ')}.`] : []),
+    `${lettered ? 'Keep the top plain for speech bubbles. ' : ''}No text, borders or watermark; nobody who is not named.`,
+  ].join('\n');
+}
+
+// The plan in one line: what it is, the camera, who each disc is.
+function planLine(stage, at) {
+  const who = stage?.who?.length ? ` Discs: ${stage.who.map((one, index) => `${index + 1} ${one.name}`).join(', ')}.` : '';
+  return [`Image ${at} is the floor plan from above: paint what the camera (black wedge) sees at eye level, with everyone and every door where the plan puts them.${who} Do not draw the plan.`];
 }
 
 // Whether the plan picture marks the camera. On unless the desk switched it off (Lorentz, 2026-12-11:
@@ -2804,17 +2814,16 @@ export function directorView() {
       totalChapters: story.totalChapters, pollMinutes: story.pollMinutes, pollStyle: styleOf(story), pipeline: pipelineOf(story), review: Boolean(story.review), direction: story.direction || '',
       nextNote: story.nextNote || '', facts: story.facts, spendUsd: costSummary().totalUsd, sheet: story.sheet ? `${media(story.sheet)}?v=${Date.parse(story.createdAt)}` : null, createdAt: story.createdAt, audio: story.audio ? { ...story.audio, src: media(story.audio) } : null, state: story.state || null, audioError: story.audioError || null, soundNote: story.soundNote || '',
     },
-    planCamera: planCamera(story), pipeline: pipelineOf(story), blockout: story.blockout === true, levels: Object.values(story.levels || {}).map(withViews), scene: story.scene || null,
+    planCamera: planCamera(story), pipeline: pipelineOf(story), levels: Object.values(story.levels || {}).map(withViews), scene: story.scene || null,
     chapters, costs: costSummary(25), jobRunning: leaseAlive(), models: Object.fromEntries(ROLES.map(role => [role.id, modelOf(role.id).id])), modelRoles: rolesView(story), time: iso(),
   };
 }
 
-export function setDials({ review, direction, nextNote, pollMinutes, budgetUsd, chapters, look, pollStyle, planCamera, painterGuide, pipeline, blockout }) {
+export function setDials({ review, direction, nextNote, pollMinutes, budgetUsd, chapters, look, pollStyle, planCamera, painterGuide, pipeline }) {
   const story = loadStory(SID());
   if (!story) throw bad('There is no story yet.');
   if (typeof review === 'boolean') story.review = review;
   if (typeof planCamera === 'boolean') story.planCamera = planCamera; // whether the painter's plan picture marks the camera
-  if (typeof blockout === 'boolean') story.blockout = blockout; // v3: the low-poly layout render per panel (on unless false)
   if (PIPELINES.includes(pipeline)) story.pipeline = pipeline; // v3 (studio, default), lean (v2) or the full chain of checks
   if (painterGuide !== undefined) delete story.painterGuide; // the 3D sketch is gone; an old setting is cleared
   if (pollStyle === 'questions' || pollStyle === 'decision') story.pollStyle = pollStyle; // applies from the next chapter written
@@ -3196,7 +3205,7 @@ export function benchView() {
 // after chapter 1), so the next tick picks the run up where it stopped, finished pictures kept.
 const benchPendingFile = () => join(storyDir(BENCH_ID), 'pending.json');
 export const benchPending = () => readJson(benchPendingFile());
-export function bench({ chapters = null, models = {}, freshSheet = false, pipeline = 'v3', blockout = false } = {}) {
+export function bench({ chapters = null, models = {}, freshSheet = false, pipeline = 'v3' } = {}) {
   idle();
   const costs = costSummary();
   if (costs.monthUsd >= costs.budgetUsd) throw bad(`This month's budget of $${costs.budgetUsd.toFixed(2)} is used up.`, 400);
@@ -3211,7 +3220,7 @@ export function bench({ chapters = null, models = {}, freshSheet = false, pipeli
   saveStory({
     id: BENCH_ID, key: benchKey(), createdAt: keep ? old.createdAt : iso(), title: `Benchmark: ${BENCH_STORY.title}`, tagline: BENCH_STORY.tagline,
     look: BENCH_STORY.look, cast: BENCH_STORY.cast, extras: {}, facts: [], marks: [], levels: {}, scene: null, state: null,
-    status: 'bench', review: true, pipeline: pipeline === 'lean' ? 'lean' : 'v3', blockout: blockout === true, current: pick[0], plates: keep ? old.plates || {} : {}, pollMinutes: 60, totalChapters: null,
+    status: 'bench', review: true, pipeline: pipeline === 'lean' ? 'lean' : 'v3', current: pick[0], plates: keep ? old.plates || {} : {}, pollMinutes: 60, totalChapters: null,
     sheet: keep ? old.sheet || null : null, sheetWanted: !(keep && old.sheet), ai,
   });
   writeJson(benchPendingFile(), { at: iso(), pick, ai, jobs: [], chapters: [], tries: 0 });
@@ -3285,7 +3294,7 @@ async function runBench({ owner, log }) {
   const costUsd = Math.round(readCosts(BENCH_ID).filter(entry => jobs.has(entry.job)).reduce((sum, entry) => sum + (entry.costUsd || 0), 0) * 1e4) / 1e4;
   const story = loadStory(BENCH_ID);
   const chapters = pick.map(n => pending.chapters.find(chapter => chapter.n === n)).filter(Boolean);
-  const record = { id: pending.jobs[0], jobs: pending.jobs, at: pending.at, endedAt: iso(), version: BENCH_VERSION, pipeline: pipelineOf(story0), blockout: story0?.blockout === true && pipelineOf(story0) === 'v3', chapters, score: benchScore(chapters), costUsd, models: { painter: modelOf('image').id, check: modelOf('vision').id }, overrides: ai, sheet: story.sheet?.file || null };
+  const record = { id: pending.jobs[0], jobs: pending.jobs, at: pending.at, endedAt: iso(), version: BENCH_VERSION, pipeline: pipelineOf(story0), chapters, score: benchScore(chapters), costUsd, models: { painter: modelOf('image').id, check: modelOf('vision').id }, overrides: ai, sheet: story.sheet?.file || null };
   writeJson(join(benchRunsDir(), `${pending.at.replace(/[^0-9]/g, '').slice(0, 14)}-${pending.jobs[0]}.json`), record);
   rmSync(benchPendingFile(), { force: true });
   pruneBench();

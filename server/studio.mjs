@@ -83,6 +83,42 @@ export function platePrompt(story, level, areaId, side, { planAt = 0, edit = fal
   ].filter(Boolean).join('\n');
 }
 
+// What a set must show to be used: each door, window and fixed thing the camera sees, where the
+// plan puts it, and nothing the plan does not have (Lorentz, 2026-12-12: "it's really important
+// that the set is accurate").
+export function plateChecks(level, areaId, side) {
+  const view = viewOf(level, plateStage(areaId, side));
+  const frame = one => `${one.side === 'centre' ? 'in the centre of the frame' : `on the ${one.side} of the frame`}, ${one.depth}`;
+  const items = [
+    ...view.exits.map(exit => `the ${exit.name} (${exit.kind}) is ${exit.wall ? `in the ${exit.wall}, ` : ''}${frame(exit)}`),
+    ...view.things.map(thing => `the ${thing.name} is ${frame(thing)}`),
+  ];
+  const kinds = view.exits.map(exit => exit.kind);
+  const count = word => kinds.filter(kind => kind === word).length;
+  items.push(`there are exactly ${count('door')} door(s) and ${count('window')} window(s) in view, no more`);
+  items.push('there are no people or animals');
+  return items.slice(0, 10);
+}
+
+export function plateCheckPrompt(items) {
+  return {
+    system: [
+      'You check a background plate for a comic against its floor plan. Image 1 is the floor plan seen from above (north up; the black wedge is the camera and the way it looks). Image 2 is the painted set, seen from that camera at eye level.',
+      'For each statement, say whether the painted set shows it. Judge positions as the camera sees them: left and right of the frame, near or far. Be strict: something on the wrong wall or the wrong side fails; something missing fails; an extra door or window fails the count.',
+      'Reply with JSON only: { "results": [ { "n": 1, "shown": true or false, "why": "short, what the set shows" } ] }, one entry per statement, in order.',
+    ].join('\n'),
+    user: items.map((item, index) => `${index + 1}. ${item}`).join('\n'),
+  };
+}
+
+export function cleanPlateCheck(raw, items) {
+  const results = Array.isArray(raw?.results) ? raw.results : [];
+  return items.map((item, index) => {
+    const one = results.find(result => Number(result?.n) === index + 1) || results[index] || {};
+    return { item, shown: one.shown === true, why: String(one.why || '').slice(0, 200) };
+  });
+}
+
 // ---- the lead sheet: who the caption names is in the picture -----------------------------------
 
 const firstName = name => String(name).trim().split(/\s+/)[0].toLowerCase();

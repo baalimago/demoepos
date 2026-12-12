@@ -85,8 +85,7 @@ export function tagsOf(level) {
 // the camera only with `camera` (the director's choice on the Levels tab; the words of the
 // brief say where the camera is either way). Returns JPEG bytes.
 // With `positions`, also where the picture put the camera, each person and each fixed thing, in
-// grid squares: the low-poly layout render (blockout.mjs) stands everything exactly there, so the
-// plan and the render can never disagree (the 3D sketch of 0.47 spread people its own way).
+// grid squares (for tools that need to stand things where the picture put them).
 export function planPicture(level, stage = null, { camera = true, positions = false } = {}) {
   let eyeAt = null;
   const thingsAt = [];
@@ -219,19 +218,6 @@ export function planPicture(level, stage = null, { camera = true, positions = fa
 }
 
 // What every tag in the picture stands for, in words, for the painter's brief.
-// The short key for the lean brief: the picture speaks for itself, so only what it cannot say
-// (who each numbered disc is, what each area letter is) and how to stand in it.
-export function planKey(level, stage, at) {
-  const tags = tagsOf(level);
-  return [
-    `FLOOR PLAN: attached image number ${at} is a floor plan seen from above (north up, ruler in metres). Read it, never copy it. The black wedge is the camera: paint the scene as seen from there at eye level, looking along the wedge, inside its dashed lines. Doors, windows, walls and people appear in the picture where the plan puts them.`,
-    `Areas: ${tags.areas.map(({ tag, area }) => `${tag} = ${area.name}`).join('; ')}.`,
-    tags.areas.some(({ area }) => area.edges) ? `Hatched bands are what bounds outdoor ground; draw exactly that there and nothing else: ${tags.areas.filter(({ area }) => area.edges).map(({ tag, area }) => `${tag}: ${Object.entries(area.edges).map(([side, what]) => `${{ n: 'north', e: 'east', s: 'south', w: 'west' }[side]} ${what}`).join(', ')}`).join('; ')}. Where the plan shows no band and no area, keep it plain: snow, sky or distance.` : '',
-    stage?.who?.length ? `Numbered discs: ${stage.who.map((one, index) => `${index + 1} = ${one.name}`).join('; ')}. The arrowhead on a disc is the way it faces.` : '',
-    'Nothing of the plan itself goes into the picture: no top-down view, grid, tags, numbers or discs.',
-  ].filter(Boolean);
-}
-
 export function planIndex(level, stage, at, { camera: marked = true } = {}) {
   const tags = tagsOf(level), name = id => tags.areas.find(item => item.area.id === id)?.tag || '?';
   const camera = stage?.camera ? tags.areas.find(item => item.area.id === stage.camera.area) : null;
