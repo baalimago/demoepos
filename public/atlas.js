@@ -193,85 +193,13 @@ const readAt = key => { try { const at = JSON.parse(localStorage.getItem(placeKe
 const later = (a, b) => !b || a.n > b.n || (a.n === b.n && a.page > b.page);
 
 export function makeAtlas({ getView, getShown }) {
-  let atlasSig = '', atlas = null, key = null, at = null, here = null, who = [], mapId = null, picked = null, seen = new Set(), focus = null, newSince = false;
-  const button = document.getElementById('map-button'), sheet = document.getElementById('map-sheet'), aside = document.getElementById('map-aside');
-  const boxes = [aside.querySelector('.atlas-box'), sheet.querySelector('.atlas-box')];
-  const wide = matchMedia('(min-width: 1440px)');
-  const notice = aside.querySelector('.atlas-notice'), toast = document.getElementById('map-toast');
+  // The map lives behind a small rolled-up scroll in the corner, closed unless the reader opens it
+  // (Lorentz 2026-12-13: "a scroll icon, which is always closed... when we have discovered a new
+  // area, or if the character has moved to a new area, we can have the scroll shake a little").
+  let atlasSig = '', atlas = null, key = null, at = null, here = null, who = [], mapId = null, picked = null, seen = new Set(), focus = null, first = true;
+  const button = document.getElementById('map-scroll'), sheet = document.getElementById('map-sheet'), box = sheet.querySelector('.atlas-box');
 
-  function maps() { return atlas ? atlas.maps.filter(map => map.id === 'region' || atlas.places.some(place => place.id === map.id && before(place, at))) .filter(map => atlas.places.some(place => place.map === map.id && before(place, at))) : []; }
-  let drawn = '';
-  function draw(force = false) {
-    const visible = Boolean(atlas && at && maps().length);
-    const state = JSON.stringify([visible, at, here, who, picked, focus, mapId, sheet.open, wide.matches, document.body.classList.contains('reading'), atlas?.places.length, atlas?.lines.length, atlas?.areas.length]);
-    if (!force && state === drawn) return;
-    drawn = state;
-    button.hidden = !visible;
-    aside.hidden = !visible || !wide.matches || !document.body.classList.contains('reading');
-    if (!visible) return;
-    const choices = maps();
-    const herePlace = atlas.places.find(place => place.id === here);
-    const auto = herePlace ? (choices.some(map => map.id === herePlace.map) ? herePlace.map : null) : null;
-    mapId = picked && choices.some(map => map.id === picked) ? picked : auto || (choices.some(map => map.id === mapId) ? mapId : choices.at(-1).id);
-    let shownSomewhere = false;
-    for (const box of boxes) {
-      if (box.closest('dialog') === sheet ? !sheet.open : aside.hidden) continue;
-      shownSomewhere = true;
-      const svg = drawMap(atlas, mapId, at, { here, who, seen, focus, onPick: place => { focus = place.id; draw(); } });
-      const tabs = h('div', 'atlas-tabs');
-      for (const map of choices) {
-        const tab = h('button', map.id === mapId ? 'on' : '', map.id === 'region' ? 'The region' : atlas.places.find(place => place.id === map.id)?.name || map.name);
-        tab.type = 'button';
-        tab.onclick = () => { picked = map.id; focus = null; draw(); };
-        tabs.append(tab);
-      }
-      const caption = h('p', 'atlas-note');
-      const focused = atlas.places.find(place => place.id === focus && before(place, at));
-      caption.textContent = focused ? `${focused.name}${focused.note ? `: ${focused.note}` : ''}` : whereNow();
-      box.replaceChildren(svg, ...(choices.length > 1 ? [tabs] : []), caption);
-    }
-    // Everything drawn now is old news on the next draw; what nobody saw drawn stays news.
-    if (shownSomewhere) for (const list of [atlas.places, atlas.lines, atlas.areas]) for (const item of list) if (before(item, at)) seen.add(item.id);
-  }
-
-  // Called after every redraw of the page and on scroll: which page is the reader on?
-  function tick() {
-    const view = getView();
-    const next = view?.atlas || null;
-    if (!next) { atlas = null; draw(); return; }
-    const story = view.story?.key;
-    if (story !== key) { key = story; at = readAt(key); seen = new Set(); first = true; }
-    const sig = JSON.stringify(next);
-    if (sig !== atlasSig) { atlas = next; atlasSig = sig; drawn = ''; }
-    const shown = getShown();
-    const pages = [...document.querySelectorAll('#chapter .panel.page')];
-    let page = -1, current = null;
-    pages.forEach((node, index) => {
-      if (node.classList.contains('later')) return;
-      const box = node.getBoundingClientRect();
-      if (box.top < innerHeight * 0.75 && box.bottom > 0) { page = Math.max(page, index); }
-      if (box.top < innerHeight * 0.5) current = index;
-    });
-    const now = pages.find(node => node.classList.contains('now'));
-    if (now) current = pages.indexOf(now);
-    if (current != null) page = Math.max(page, current); // the page being read has been reached
-    // On first sight of the story the fog over what was already read is not lifted again.
-    if (first) { if (at) for (const list of [atlas.places, atlas.lines, atlas.areas]) for (const item of list) if (before(item, at)) seen.add(item.id); first = false; }
-    if (page >= 0) {
-      const reached = { n: shown, page };
-      if (later(reached, at)) { const was = at; at = reached; try { localStorage.setItem(placeKey(key), JSON.stringify(at)); } catch {} if (was && hasNew(was, at)) flag(); }
-    }
-    const chapter = view.chapters?.find(item => item.n === shown);
-    const panel = chapter?.panels?.[current ?? 0];
-    const nextHere = panel?.at || null, nextWho = panel?.at ? panel.who || [] : who;
-    if (nextHere && (nextHere !== here || nextWho.join() !== who.join())) {
-      const moved = here !== null;
-      here = nextHere; who = nextWho; picked = null; focus = null;
-      if (moved) tell();
-    }
-    draw();
-  }
-  let first = true;
+  const maps = () => (atlas ? atlas.maps.filter(map => atlas.places.some(place => place.map === map.id && before(place, at))) : []);
   // "Nol and Sera, at Mera's Salt-House": where the page being read happens, in words.
   function whereNow() {
     const place = atlas?.places.find(item => item.id === here);
@@ -279,38 +207,88 @@ export function makeAtlas({ getView, getShown }) {
     const names = who.map(name => name.split(/\s+/)[0]);
     return names.length ? `${names.length > 1 ? `${names.slice(0, -1).join(', ')} and ${names.at(-1)}` : names[0]}, at ${place.name}` : `At ${place.name}`;
   }
-  // The place changed under the reader: say so in the small notice (beside the page while the
-  // map is folded during scrolling; at the bottom of a phone screen, for a few seconds).
-  let toastTimer = 0;
-  function tell() {
-    const words = whereNow();
-    notice.textContent = words;
-    if (!words || !aside.hidden || sheet.open) return;
-    toast.textContent = words;
-    toast.hidden = false;
-    toast.classList.remove('gone');
-    clearTimeout(toastTimer);
-    toastTimer = setTimeout(() => { toast.classList.add('gone'); toastTimer = setTimeout(() => { toast.hidden = true; }, 600); }, 3200);
+  let drawn = '';
+  function draw(force = false) {
+    const visible = Boolean(atlas && at && maps().length);
+    button.hidden = !visible || !document.body.classList.contains('reading');
+    button.setAttribute('aria-label', visible ? `Map${whereNow() ? `: ${whereNow()}` : ''}` : 'Map');
+    button.title = whereNow() || 'Map';
+    if (!visible || !sheet.open) return;
+    const state = JSON.stringify([at, here, who, picked, focus, mapId, atlasSig.length]);
+    if (!force && state === drawn) return;
+    drawn = state;
+    const choices = maps();
+    const herePlace = atlas.places.find(place => place.id === here);
+    const auto = herePlace && choices.some(map => map.id === herePlace.map) ? herePlace.map : null;
+    mapId = picked && choices.some(map => map.id === picked) ? picked : auto || (choices.some(map => map.id === mapId) ? mapId : choices.at(-1).id);
+    const svg = drawMap(atlas, mapId, at, { here, who, seen, focus, onPick: place => { focus = place.id; draw(); } });
+    const tabs = h('div', 'atlas-tabs');
+    for (const map of choices) {
+      const tab = h('button', map.id === mapId ? 'on' : '', map.id === 'region' ? 'The region' : atlas.places.find(place => place.id === map.id)?.name || map.name);
+      tab.type = 'button';
+      tab.onclick = () => { picked = map.id; focus = null; draw(); };
+      tabs.append(tab);
+    }
+    const caption = h('p', 'atlas-note');
+    const focused = atlas.places.find(place => place.id === focus && before(place, at));
+    caption.textContent = focused ? `${focused.name}${focused.note ? `: ${focused.note}` : ''}` : whereNow();
+    box.replaceChildren(svg, ...(choices.length > 1 ? [tabs] : []), caption);
+    // What the reader has now seen drawn fades in no more; what they never opened the map for still does.
+    for (const list of [atlas.places, atlas.lines, atlas.areas]) for (const item of list) if (before(item, at)) seen.add(item.id);
   }
-  // While the page is moving the map folds to that notice, and opens again once it rests.
-  let restTimer = 0;
-  function moving() {
-    if (aside.hidden) return;
-    notice.textContent = whereNow();
-    aside.classList.add('compact');
-    clearTimeout(restTimer);
-    restTimer = setTimeout(() => aside.classList.remove('compact'), 900);
+  // A new place on the map, or the people moved: the scroll gives one small shake, and keeps a
+  // dot until it is opened. Nothing repeats.
+  function nudge() {
+    if (sheet.open || button.hidden) return;
+    button.classList.add('news');
+    if (calm) return;
+    button.classList.remove('wiggle'); void button.offsetWidth; button.classList.add('wiggle');
+  }
+  button.addEventListener('animationend', () => button.classList.remove('wiggle'));
+
+  // Called after every redraw of the page, on each reading step and on scroll: which page is the reader on?
+  function tick() {
+    const view = getView();
+    const next = view?.atlas || null;
+    if (!next) { atlas = null; draw(); return; }
+    const story = view.story?.key;
+    if (story !== key) { key = story; at = readAt(key); seen = new Set(); first = true; here = null; }
+    const sig = JSON.stringify(next);
+    if (sig !== atlasSig) { atlas = next; atlasSig = sig; drawn = ''; }
+    const shown = getShown();
+    const pages = [...document.querySelectorAll('#chapter .panel.page')];
+    let page = -1, current = null;
+    pages.forEach((node, index) => {
+      if (node.classList.contains('later')) return;
+      const rect = node.getBoundingClientRect();
+      if (rect.top < innerHeight * 0.75 && rect.bottom > 0) page = Math.max(page, index);
+      if (rect.top < innerHeight * 0.5) current = index;
+    });
+    const now = pages.find(node => node.classList.contains('now'));
+    if (now) current = pages.indexOf(now);
+    if (current != null) page = Math.max(page, current); // the page being read has been reached
+    // On first sight of the story, what was read before is old news.
+    if (first) { if (at) for (const list of [atlas.places, atlas.lines, atlas.areas]) for (const item of list) if (before(item, at)) seen.add(item.id); first = false; }
+    let news = false;
+    if (page >= 0) {
+      const reached = { n: shown, page };
+      if (later(reached, at)) { const was = at; at = reached; try { localStorage.setItem(placeKey(key), JSON.stringify(at)); } catch {} if (was && hasNew(was, at)) news = true; }
+    }
+    const chapter = view.chapters?.find(item => item.n === shown);
+    const panel = chapter?.panels?.[current ?? 0];
+    if (panel?.at && (panel.at !== here || (panel.who || []).join() !== who.join())) {
+      if (here !== null && panel.at !== here) news = true;
+      here = panel.at; who = panel.who || []; picked = null; focus = null;
+    }
+    draw();
+    if (news) nudge();
   }
   const hasNew = (was, now) => atlas && [...atlas.places, ...atlas.lines, ...atlas.areas].some(item => !before(item, was) && before(item, now));
-  function flag() { if (sheet.open || !aside.hidden) return; newSince = true; button.classList.add('new'); button.setAttribute('aria-label', 'Map: something new on it'); }
 
-  button.onclick = () => { toast.hidden = true; newSince = false; button.classList.remove('new'); button.setAttribute('aria-label', 'Map'); sheet.showModal(); draw(true); };
-  sheet.addEventListener('close', () => { focus = null; draw(); });
-  wide.addEventListener('change', draw);
+  button.onclick = () => { button.classList.remove('news', 'wiggle'); sheet.showModal(); draw(true); };
+  sheet.addEventListener('close', () => { focus = null; picked = null; });
   let queued = false;
-  addEventListener('scroll', () => { moving(); if (queued) return; queued = true; requestAnimationFrame(() => { queued = false; tick(); }); }, { passive: true });
+  addEventListener('scroll', () => { if (queued) return; queued = true; requestAnimationFrame(() => { queued = false; tick(); }); }, { passive: true });
   document.addEventListener('reader:step', () => tick());
-  toast.onclick = () => button.onclick();
-  aside.addEventListener('click', event => { if (event.target === notice) aside.classList.remove('compact'); });
-  return { tick, open: id => { focus = id; picked = atlas?.places.find(place => place.id === id)?.map || null; if (aside.hidden) sheet.showModal(); draw(true); } };
+  return { tick };
 }

@@ -634,11 +634,6 @@ body.reading .cover { padding-top: 24px; margin-top: 28px; }
 @media (max-width: 620px) { .page-words { padding: 16px 16px 18px; } }
 
 /* ---- the world map (atlas.js) ---------------------------------------------------------------- */
-.map-button { position: relative; }
-.map-button.new::after { content: ''; position: absolute; top: 3px; right: 3px; width: 7px; height: 7px; border-radius: 50%; background: var(--lamp); }
-.masthead .map-button:not([hidden]) ~ .sound, .masthead .map-button:not([hidden]) ~ .votes-badge, .masthead .map-button:not([hidden]) ~ #account { margin-left: 8px; }
-.map-aside { position: fixed; z-index: 15; top: 76px; right: 18px; width: min(340px, calc((100vw - 980px) / 2 - 30px)); }
-.map-aside[hidden] { display: none; }
 .map-sheet { width: min(640px, 96vw); padding: 22px 18px 16px; }
 .map-sheet h2 { font-size: 24px; }
 .atlas-box { background: #efe6cf; border: 3px solid var(--ink); color: #3b3226; box-shadow: 6px 6px 0 rgba(0, 0, 0, .35); }
@@ -677,19 +672,8 @@ body.reading .cover { padding-top: 24px; margin-top: 28px; }
 .atlas-svg .fresh:not(.hole) { animation: atlas-ink 1.4s ease-out .3s 1 both; }
 .atlas-svg .here-ring { transition: none; }
 @media (prefers-reduced-motion: reduce) { .atlas-svg .fresh, .atlas-svg .hole.fresh { animation: none; } }
-.map-aside { width: max(200px, calc((100vw - 980px) / 2 - 30px)); max-width: 360px; }
-.atlas-box { transition: max-height .35s ease, opacity .35s ease; max-height: 700px; overflow: hidden; }
-.atlas-notice { display: none; margin: 0; padding: 7px 12px; border: 2px solid var(--ink); background: #efe6cf; color: #3b3226; font: italic 14px/1.35 "Iowan Old Style", Palatino, Georgia, serif; box-shadow: 4px 4px 0 rgba(0, 0, 0, .35); cursor: pointer; }
-.map-aside.compact .atlas-notice:not(:empty) { display: block; }
-.map-aside.compact .atlas-notice:not(:empty) + .atlas-box { max-height: 0; opacity: 0; border-width: 0; }
 .atlas-svg .who circle { fill: #b5432a; stroke: #efe6cf; stroke-width: .4; }
 .atlas-svg .who text { font-size: 2.2px; font-weight: 700; fill: #fff; stroke: none; }
-.map-toast { position: fixed; z-index: 26; left: 12px; bottom: 70px; max-width: min(80vw, 360px); padding: 7px 12px; border: 2px solid var(--ink); background: #efe6cf; color: #3b3226; font: italic 14px/1.35 "Iowan Old Style", Palatino, Georgia, serif; text-align: left; box-shadow: 4px 4px 0 rgba(0, 0, 0, .35); cursor: pointer; transition: opacity .5s ease; }
-.map-toast[hidden] { display: none; }
-.map-toast.gone { opacity: 0; }
-@media (prefers-reduced-motion: reduce) { .atlas-box, .map-toast { transition: none; } }
-/* Beside the page, not at the window's far edge. */
-.map-aside { left: calc(50% + 506px); right: auto; width: min(360px, calc(50vw - 530px)); }
 /* Talk pages: one line at a time in the picture, each fading as the next comes, at the speaker's side. */
 .page-art .talk { position: absolute; inset: 0; z-index: 2; pointer-events: none; }
 .page-art .say { position: absolute; top: 6%; left: 4%; margin: 0; max-width: 46%; padding: .55em .95em .6em; background: #fffdf5; color: #14110d; border: 2px solid #14110d; border-radius: 1.3em; font-weight: 600; font-size: clamp(13px, 1.7vw, 17px); line-height: 1.3; text-align: center; text-wrap: balance; box-shadow: 2px 2px 0 rgba(0,0,0,.35); opacity: 0; transform: translateY(5px) scale(.97); transition: opacity .35s ease, transform .35s ease; }
@@ -719,3 +703,17 @@ body.reading .cover { padding-top: 24px; margin-top: 28px; }
 .panels.book .panel.page.talky .frame.page-art { position: sticky; top: 12vh; z-index: 3; }
 .panels.book .talk-room { height: calc(var(--lines, 2) * 42vh); }
 @media (prefers-reduced-motion: reduce) { .panels.book .panel.page { opacity: 1; transform: none; transition: none; } }
+/* The map's scroll: closed in the corner; one small shake when there is news on the map. */
+.map-scroll { position: fixed; z-index: 24; left: 16px; bottom: 16px; width: 58px; height: 58px; padding: 4px; border: 0; background: none; cursor: pointer; filter: drop-shadow(3px 3px 0 rgba(0, 0, 0, .45)); }
+.map-scroll[hidden] { display: none; }
+.map-scroll svg { width: 100%; height: 100%; }
+.map-scroll .sheet-body { fill: #efe6cf; stroke: #3b3226; stroke-width: 1.6; }
+.map-scroll .sheet-lines { fill: none; stroke: #8a7a62; stroke-width: 1.4; stroke-linecap: round; }
+.map-scroll .sheet-route { fill: none; stroke: #b5432a; stroke-width: 1.6; stroke-dasharray: 2 2; }
+.map-scroll .roll { fill: #c9a86a; stroke: #3b3226; stroke-width: 1.6; }
+.map-scroll .roll-end { stroke: #3b3226; stroke-width: 1.2; }
+.map-scroll:hover, .map-scroll:focus-visible { transform: translateY(-2px); }
+.map-scroll.news::after { content: ''; position: absolute; top: 4px; right: 4px; width: 10px; height: 10px; border-radius: 50%; background: var(--lamp); border: 2px solid var(--ink); }
+@keyframes scroll-wiggle { 0%, 100% { transform: rotate(0); } 15% { transform: rotate(-9deg); } 35% { transform: rotate(7deg); } 55% { transform: rotate(-4deg); } 75% { transform: rotate(2deg); } }
+.map-scroll.wiggle { animation: scroll-wiggle .9s ease-in-out 1; transform-origin: 50% 80%; }
+@media (prefers-reduced-motion: reduce) { .map-scroll.wiggle { animation: none; } }
