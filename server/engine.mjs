@@ -1113,7 +1113,7 @@ async function lookSheet(art, count, cast = []) {
     const copy = makeCopy(art.bytes, 1600, 900);
     const image = copy ? { bytes: Buffer.from(copy.bytes), mediaType: 'image/jpeg', what: 'the sheet of four pictures' } : { bytes: art.bytes, mediaType: art.mediaType, what: 'the sheet of four pictures' };
     const reply = await chatJson({
-      step: 'look', model: CHEAP_MODEL, temperature: 0, maxTokens: 2500, image, tag: { grid: true, effects: true },
+      step: 'look', model: modelOf('vision').id, reasoning: 'low', temperature: 0, maxTokens: 4000, image, tag: { grid: true, effects: true }, // the story's vision model: flash-lite missed faces and mixed up places (about $0.03)
       system: [
         'This sheet holds four illustrations in a 2 by 2 grid: top left, top right, bottom left, bottom right. A web page will lay gentle moving effects over each picture to make it feel alive: atmosphere only, never distracting.',
         `For each picture choose "effect": one of ${sheetEffects().join(', ')}, or "none". Pick what the painting itself shows: falling rain or snow, mist or fog, drifting dust or ash, embers over a fire, sparks, fireflies, the glare of a strong light, a flame that flickers, frost on glass, a wet sheen, darkness. "none" when nothing in it would move.`,
