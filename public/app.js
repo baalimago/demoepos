@@ -803,7 +803,7 @@ function stepPanel(by) {
     if (box.top < 0 || box.bottom > innerHeight) next.scrollIntoView({ block: box.height > innerHeight ? 'start' : 'center', behavior: calm ? 'auto' : 'smooth' });
     return;
   }
-  if (by < 0) { if (count > 1 && all[count - 1].classList.contains('now')) { all[count - 1].classList.add('later'); setNow(all[count - 2]); stepBar(); } return; }
+  if (by < 0) { if (count > 1 && all[count - 1].classList.contains('now')) { all[count - 1].classList.add('later'); setNow(all[count - 2]); stepBar(); const box = all[count - 2].getBoundingClientRect(); if (box.top < 0 || box.bottom > innerHeight) all[count - 2].scrollIntoView({ block: box.height > innerHeight ? 'start' : 'center', behavior: calm ? 'auto' : 'smooth' }); } return; }
   // Past the last panel: on to what follows the chapter, then to the next chapter.
   const after = [$('onward'), $('ballot')].find(node => node && !node.hidden);
   if (after && after.getBoundingClientRect().top > innerHeight * 0.6) after.scrollIntoView({ block: 'center', behavior: calm ? 'auto' : 'smooth' });
@@ -1379,8 +1379,16 @@ document.addEventListener('keydown', event => {
   // The keys online comic and manga readers share: arrows or A/D to turn, Home/End for the
   // ends, F for full screen. Space and the up/down arrows scroll, as the browser does anyway.
   const last = view.chapters.length, key = event.key.length === 1 ? event.key.toLowerCase() : event.key;
-  if ((key === 'ArrowLeft' || key === 'a') && shown > 1) go(shown - 1);
-  else if ((key === 'ArrowRight' || key === 'd') && shown < last) go(shown + 1);
+  // Left and right step through the panels (pages) first, and turn the chapter only at its ends
+  // (Lorentz 2026-12-13: the left arrow should move back a panel).
+  if (key === 'ArrowLeft' || key === 'a') {
+    const all = figures(), count = all.filter(figure => !figure.classList.contains('later')).length;
+    if (!arranging && count > 1 && all[count - 1].classList.contains('now')) { event.preventDefault(); stepPanel(-1); }
+    else if (shown > 1) go(shown - 1);
+  } else if (key === 'ArrowRight' || key === 'd') {
+    if (!arranging && figures().some(figure => figure.classList.contains('later'))) { event.preventDefault(); stepPanel(1); }
+    else if (shown < last) go(shown + 1);
+  }
   else if (key === 'Home' && last && shown !== 1) { event.preventDefault(); go(1); }
   else if (key === 'End' && last && shown !== last) { event.preventDefault(); go(last); }
   else if (key === 'r' && !arranging && figures().length > 1) replayChapter();
