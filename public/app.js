@@ -1,6 +1,7 @@
 // The reader. It draws everything from GET /api/story; all story text goes in with textContent.
 import { placeLetters, tailOf, toFrame } from './layout.js';
 import { weather } from './fx.js';
+import { makeAtlas } from './atlas.js';
 
 const $ = id => document.getElementById(id);
 const el = (tag, cls, text) => {
@@ -246,6 +247,7 @@ function drawComments(chapter, ballot) {
 let talkDraft = ''; // a comment being typed survives the page's periodic redraw
 
 let view = null;        // last /api/story answer
+let worldMap = null;    // the map beside the story (atlas.js), made once the page is set up
 // A link to /chapter/3 opens on chapter 3; the plain address follows the newest chapter.
 const linked = () => Number(/^\/chapter\/(\d+)\/?$/.exec(location.pathname)?.[1] || 0);
 let shown = linked();   // chapter number on screen
@@ -295,6 +297,11 @@ function apply(next) {
 }
 
 function render() {
+  drawView();
+  if (!worldMap) worldMap = makeAtlas({ getView: () => view, getShown: () => shown });
+  worldMap.tick();
+}
+function drawView() {
   const { story, chapters, ballot, generating, genesis } = view;
   setTheme(story?.audio?.src || null);
   if (story) {
@@ -789,7 +796,7 @@ const rollWatch = new IntersectionObserver(entries => {
 const figures = () => [...document.querySelectorAll('#chapter .panel')];
 const readKey = () => `read:${view?.story.key}`;
 function readChapters() { try { const list = JSON.parse(localStorage.getItem(readKey())); return Array.isArray(list) ? list : []; } catch { return []; } }
-function setNow(figure) { for (const other of figures()) other.classList.toggle('now', other === figure); }
+function setNow(figure) { for (const other of figures()) other.classList.toggle('now', other === figure); worldMap?.tick(); }
 // Speech bubbles of a talk page that are still to come, and those already said.
 const nowFigure = () => figures().find(figure => figure.classList.contains('now')) || null;
 // A talk page plays its conversation one line at a time, each line fading out as the next comes,
