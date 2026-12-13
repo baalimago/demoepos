@@ -59,6 +59,7 @@ try {
   assert.equal(chapter.panels[0].fx.kind, 'fog');
   assert.equal(chapter.panels[2].fx.kind, 'rain'); // the talk page is the second picture
   assert.equal(chapter.panels[2].energy, 'tense');
+  assert.equal(chapter.panels[2].faces.length, 2); // faces, so bubbles keep off them
   assert.match(chapter.panels[0].caption, /^Ines weighed the saffron/);
   assert.equal(chapter.panels[0].lines[0].text, 'Light by three grains.');
   assert.equal(view.ballot.questions.length, 3);

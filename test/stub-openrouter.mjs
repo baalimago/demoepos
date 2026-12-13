@@ -137,7 +137,7 @@ export function startStub({ fail = () => false, anatomy = () => false, creature 
       }
       if (/You keep the continuity notes of a serial novel/.test(body.messages[0].content)) return reply(200, { id: 'gen-nkeep', model: body.model, choices: [{ message: { content: JSON.stringify({ chapters: [{ n: 1, title: 'The Scale', summary: 'Ines weighs saffron.' }], people: [{ name: 'Ines Var', known: 'apothecary' }], places: [], open: ['who cheats?'], when: 'dusk, day 1' }) } }], usage: { cost: 0.002 } });
       if (/This sheet holds four illustrations/.test(body.messages[0].content)) {
-        const pictures = [{ effect: 'fog', at: null, wind: 'left', color: null, water: [0.1, 0.6, 0.7, 0.98], energy: 'calm' }, { effect: 'rain', at: null, wind: null, color: null, water: null, energy: 'tense' }, { effect: 'none', water: null, energy: 'calm' }, { effect: 'embers', at: [0.2, 0.7], color: '#ff9040', water: null, energy: 'calm' }];
+        const pictures = [{ effect: 'fog', at: null, wind: 'left', color: null, water: [0.1, 0.6, 0.7, 0.98], energy: 'calm' }, { effect: 'rain', at: null, wind: null, color: null, water: null, energy: 'tense', faces: [{ name: 'Ines Var', box: [0.1, 0.08, 0.3, 0.4] }, { name: 'the merchant', box: [0.7, 0.1, 0.88, 0.42] }] }, { effect: 'none', water: null, energy: 'calm' }, { effect: 'embers', at: [0.2, 0.7], color: '#ff9040', water: null, energy: 'calm' }];
         return reply(200, { id: 'gen-sheetlook', model: body.model, choices: [{ message: { content: JSON.stringify({ pictures }) } }], usage: { cost: 0.003 } });
       }
       if (/You turn a chapter of a serial novel into the pages of an illustrated book/.test(body.messages[0].content)) {
