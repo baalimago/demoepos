@@ -279,8 +279,8 @@ export function makeAtlas({ getView, getShown }) {
   onKeyed = () => { drawn = ''; draw(); };
   // Beside the page's right edge, wherever the page column is.
   function place() {
-    const page = document.getElementById('chapter');
-    const rect = page && !page.hidden ? page.getBoundingClientRect() : null;
+    const page = document.querySelector('#chapter:not([hidden]) .panel.page') || document.querySelector('#chapter:not([hidden])');
+    const rect = page ? page.getBoundingClientRect() : null;
     button.style.left = rect && rect.width && rect.right + 14 + 62 < innerWidth ? `${Math.round(rect.right + 14)}px` : '';
   }
   addEventListener('resize', place);
