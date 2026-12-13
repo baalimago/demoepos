@@ -117,6 +117,24 @@ export async function chatJson({ system, user, maxTokens = 12000, image = null, 
   return { value, cost: Number(json.usage?.cost) || 0, model: json.model || models[0], span: json.span };
 }
 
+// Plain text back (prose), for the writers' room (novel.mjs). Returns { text, cost, model }.
+export async function chatText({ system, user, maxTokens = 9000, temperature = 0.85, reasoning = null, step = null, model = null, tag = null }) {
+  const role = roleOfStep(step);
+  const models = [model, pick(role), pick('text'), ...config.textFallbacks].filter((one, index, all) => one && all.indexOf(one) === index).slice(0, 3);
+  const json = await post('/chat/completions', {
+    model: models[0],
+    ...(models.length > 1 ? { models } : {}),
+    messages: [{ role: 'system', content: system }, { role: 'user', content: user }],
+    max_tokens: maxTokens,
+    temperature,
+    ...(reasoning ? { reasoning: { effort: reasoning } } : {}),
+  }, 300_000, step, { role, ...(tag || {}) }, { system, user, settings: { model: models[0], max_tokens: maxTokens, temperature, ...(reasoning ? { reasoning } : {}) } });
+  const answer = json.choices?.[0]?.message?.content;
+  const text = Array.isArray(answer) ? answer.map(part => part.text || '').join('') : answer;
+  if (!String(text || '').trim()) throw new Error('model returned no text');
+  return { text: String(text), cost: Number(json.usage?.cost) || 0, model: json.model || models[0], span: json.span };
+}
+
 const EXT = { 'image/png': 'png', 'image/jpeg': 'jpg', 'image/webp': 'webp' };
 
 // What a painter's request may carry. `can` is the model's entry in OpenRouter's catalogue

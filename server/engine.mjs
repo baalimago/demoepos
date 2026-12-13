@@ -22,7 +22,8 @@ import { GENRES, GENRE_IDS, genreOf, genreBrief, cleanKind } from './genres.mjs'
 import { CHEAP_MODEL, LEAN_EDITS, PIPELINES, pipelineOf, coursePrompt, cleanCourse, editorPrompt, applyEdits, editPrompt } from './lean.mjs';
 import { plateChecks, plateCheckPrompt, cleanPlateCheck, STUDIO_EDITS, PLATES_KEPT, plateSide, plateKey, plateBase, plateStage, platePrompt, castLock, keeperPrompt, cleanKeeper, studioChecks, chiefPrompt, cleanChief } from './studio.mjs';
 import { BENCH_ID, BENCH_VERSION, BENCH_STORY, BENCH_CHAPTERS, benchLevel, benchRaw, judgePrompt, readJudge, benchScore } from './bench.mjs';
-import { ROLES, QUALITIES, modelOf, setChooser, catalogue, checkChoices, painterAbilities } from './models.mjs';
+import { ROLES, QUALITIES, modelOf, setChooser, catalogue, checkChoices, painterAbilities, cleanId as cleanModelId } from './models.mjs';
+import { writeDraft, audienceOf } from './novel.mjs';
 import {
   admitVoter, appendCost, appendCostNote, readCostNotes, castVote, claim, loadChapter, readCosts, loadStory, readJson, readVote, saveChapter, saveStory, storyDir, tally, writeBytes, writeJson, clearVotes,
   castSuperVote, removeSuperVote, superTally, votersFor,
@@ -3737,6 +3738,57 @@ export function startGenrePreview({ genre, picks = {} } = {}) {
       });
     } catch (error) {
       save({ id, genre, state: 'failed', at: iso(), cost, error: String(error.message || error).slice(0, 400) });
+    }
+  })();
+  return { id };
+}
+
+// ---- the writers' room: prose drafts (server/novel.mjs) ----------------------------------------
+// A text-only draft of a story: a series bible and its first chapters as prose, written and edited
+// on the real models, saved under drafts/ and never touching the live story. Readable at /drafts.
+const draftDir = () => join(config.dataDir, 'drafts');
+const draftFile = id => join(draftDir(), `${id}.json`);
+export function novelDrafts() {
+  if (!existsSync(draftDir())) return { drafts: [] };
+  const drafts = readdirSync(draftDir()).filter(name => name.endsWith('.json')).map(name => readJson(join(draftDir(), name))).filter(Boolean)
+    .map(draft => ({ id: draft.id, state: draft.state, at: draft.at, title: draft.bible?.title || null, premise: draft.bible?.premise || null, genre: draft.genre, audience: draft.audience, model: draft.model, chapters: (draft.chapters || []).length, words: (draft.chapters || []).reduce((sum, chapter) => sum + (chapter.words || 0), 0), cost: draft.cost || 0, error: draft.error || null, from: draft.from }))
+    .sort((a, b) => String(b.at).localeCompare(String(a.at)));
+  return { drafts };
+}
+export function novelDraft(id) {
+  if (!/^[a-z0-9-]{4,60}$/.test(String(id))) throw bad('No such draft.', 404);
+  const draft = readJson(draftFile(id));
+  if (!draft) throw bad('No such draft.', 404);
+  return draft;
+}
+export function startNovelDraft({ genre = null, audience = 'adult', chapters = 3, model = null, from = 'live', note = '', choices: given = null, edit = true } = {}) {
+  const costs = costSummary();
+  if (costs.monthUsd >= costs.budgetUsd) throw bad(`This month's budget of $${costs.budgetUsd.toFixed(2)} is used up.`);
+  const count = Math.max(1, Math.min(6, Number(chapters) || 3));
+  let choices = Array.isArray(given) ? given.map(item => String(item).slice(0, 300)).filter(Boolean).slice(0, 16) : [];
+  let pickedGenre = GENRES[genre] ? genre : null;
+  if (!choices.length && from === 'live') {
+    const story = loadStory(SID());
+    choices = (story?.founding || []).map(question => { const won = question.options?.[question.winner]; return won ? `${question.title} (${question.prompt}) ${won.label}${won.detail ? `. ${won.detail}` : ''}` : null; }).filter(Boolean);
+    pickedGenre = pickedGenre || (GENRES[story?.genre] ? story.genre : null);
+  }
+  if (!choices.length) {
+    choices = QUESTIONS.filter(question => !['character', 'opening', 'style', 'genre'].includes(question.id)).map(question => { const option = question.options[Math.floor(Math.random() * question.options.length)]; return `${question.title} (${question.prompt}) ${option.label}. ${option.detail}`; });
+    from = 'random';
+  }
+  if (pickedGenre && !choices.some(line => line.startsWith('The genre'))) choices.unshift(`The genre: ${GENRES[pickedGenre].label}. ${GENRES[pickedGenre].detail}`);
+  const id = `${new Date(now()).toISOString().slice(0, 10)}-${randomBytes(3).toString('hex')}`;
+  mkdirSync(draftDir(), { recursive: true });
+  const chosenModel = cleanModelId(model) || null;
+  const base = { id, state: 'running', at: iso(), genre: pickedGenre, audience: audienceOf(audience), model: chosenModel || modelOf('text').id, from, choices, note: String(note || '').slice(0, 1000), planned: count };
+  writeJson(draftFile(id), base);
+  (async () => {
+    try {
+      const done = await writeDraft({ choices, genre: pickedGenre, audience: base.audience, note: base.note, chapters: count, model: chosenModel, cheapModel: CHEAP_MODEL, edit: edit !== false }, { save: partial => writeJson(draftFile(id), { ...base, ...partial }) });
+      writeJson(draftFile(id), { ...base, ...done, state: 'done', finishedAt: iso() });
+    } catch (error) {
+      const partial = readJson(draftFile(id)) || base;
+      writeJson(draftFile(id), { ...partial, state: 'failed', error: String(error.message || error).slice(0, 400), finishedAt: iso() });
     }
   })();
   return { id };

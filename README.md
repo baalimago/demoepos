@@ -303,3 +303,19 @@ buying on, set these Wasmer secrets:
 The Stripe account may serve other sites: events about sessions this app did not create change
 nothing. The desk's People tab has a "Votes" card: payments, months, the ledger by reason, votes held.
 `/api/status` shows `support` (what is configured, the last Stripe error), never the keys.
+
+## The writers' room: prose first (0.63.0)
+
+A chapter used to be three panels and about sixty words of caption, so the narrator could only
+announce the plot. `server/novel.mjs` writes a story the way a novelist does, text only: a series
+bible (leads with voice, want, need, wound, lie and secret; how they know each other; a home
+ground of returning people; the hidden truth; threads and parts; an outline that starts in the
+ordinary world), then chapters of 2,000 to 3,200 words under the craft rules in `CRAFT` (one point
+of view per scene, no announcing: facts reach characters through a source in the world, care
+before danger, one new person at a time, scenes not summaries, subtext). An editor reads each
+chapter as a stranger and the writer revises once; a keeper updates what the reader knows.
+Adult readers by default (`audience: young` for ten to fourteen).
+
+`POST /api/admin/novel/draft { from: 'live' | 'random', genre, audience, chapters, model, note }`
+starts a draft (the live story's founding choices by default); drafts never touch the live story
+and are read at `/drafts`. The comic is not adapted from the prose yet.

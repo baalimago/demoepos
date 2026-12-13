@@ -302,7 +302,7 @@ async function account(req, res, pathname) {
 // The director's API. What each action needs, as a permission: roles are sets of these
 // (db/migrations/001_iam.sql), so who may do what is data, not code.
 const DESK = {
-  dials: 'story.direct', 'genre/preview': 'story.direct', models: 'story.direct', 'draft/save': 'story.direct', 'draft/publish': 'story.direct', option: 'story.direct', pause: 'story.direct', resume: 'story.direct',
+  dials: 'story.direct', 'genre/preview': 'story.direct', 'novel/draft': 'story.generate', models: 'story.direct', 'draft/save': 'story.direct', 'draft/publish': 'story.direct', option: 'story.direct', pause: 'story.direct', resume: 'story.direct',
   'soundtrack/remove': 'story.direct', 'genesis/close': 'story.direct', 'pitch/count': 'story.direct', 'pitch/proceed': 'story.direct', 'pitch/reroll': 'story.direct',
   generate: 'story.generate', 'draft/rewrite': 'story.generate', repaint: 'story.generate', trial: 'story.generate', bench: 'story.generate', 'cast/sheets': 'story.generate', soundtrack: 'story.generate', 'chapter/rewrite': 'story.generate', relayout: 'story.generate',
   restart: 'story.restart', letters: 'story.letter', effect: 'story.letter', level: 'story.direct',
@@ -427,6 +427,7 @@ async function admin(req, res, pathname) {
       changed = { ...(await iam.deleteUser(user, target.id)), removed };
       break;
     }
+    case 'novel/draft': return send(res, 200, engine.startNovelDraft(body));
     case 'genre/preview': return send(res, 200, engine.startGenrePreview({ genre: body.genre, picks: body.picks || {} }));
     case 'dials': engine.setDials(body); break;
     case 'models': await engine.setModels(body); break;
@@ -536,6 +537,9 @@ export function createServer() {
         return send(res, 200, await support.webhook(await readRaw(req), req.headers['stripe-signature']));
       }
       if (pathname === '/support' && (req.method === 'GET' || req.method === 'HEAD')) return serveStatic(res, '/support.html');
+      if ((pathname === '/drafts' || pathname.startsWith('/drafts/')) && (req.method === 'GET' || req.method === 'HEAD')) return serveStatic(res, '/drafts.html');
+      if (pathname === '/api/drafts' && req.method === 'GET') return send(res, 200, engine.novelDrafts());
+      if (pathname.startsWith('/api/drafts/') && req.method === 'GET') return send(res, 200, engine.novelDraft(pathname.slice('/api/drafts/'.length)));
       if (pathname === '/api/suggest') {
         if (req.method !== 'POST') return send(res, 405, { error: 'POST only' }, { allow: 'POST' });
         const address = clientOf(req);

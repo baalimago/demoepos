@@ -1,0 +1,111 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Drafts · demoepos</title>
+<meta name="robots" content="noindex">
+<style>
+  :root { --paper: #f4efe6; --ink: #24201b; --soft: #6d645a; --line: #d9cfbf; --accent: #8a3b22; }
+  @media (prefers-color-scheme: dark) { :root { --paper: #191714; --ink: #e8e1d5; --soft: #9a9083; --line: #3a352e; --accent: #d98b63; } }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--paper); color: var(--ink); font: 19px/1.65 "Iowan Old Style", "Palatino Linotype", Palatino, Georgia, serif; }
+  main { max-width: 38rem; margin: 0 auto; padding: 3rem 1.25rem 6rem; }
+  a { color: var(--accent); }
+  .meta, nav, .note, details summary, .badge { font: 14px/1.5 system-ui, sans-serif; color: var(--soft); }
+  h1 { font-size: 2.1rem; line-height: 1.15; margin: 0 0 .5rem; font-weight: 600; letter-spacing: -.01em; }
+  h2.chapter { font-size: 1.5rem; margin: 4rem 0 .25rem; font-weight: 600; }
+  .num { font: 13px/1 system-ui, sans-serif; text-transform: uppercase; letter-spacing: .14em; color: var(--soft); margin-top: 4rem; }
+  .num + h2.chapter { margin-top: .4rem; }
+  .prose p { margin: 0; text-indent: 1.5em; }
+  .prose p.first, .prose p.after { text-indent: 0; }
+  .prose p.first::first-letter { font-size: 3.1em; float: left; line-height: .9; padding: .08em .08em 0 0; font-weight: 600; }
+  .prose .break { text-align: center; margin: 1.4rem 0; color: var(--soft); letter-spacing: .6em; }
+  .premise { font-style: italic; color: var(--soft); margin: 1rem 0 2rem; }
+  details { border-top: 1px solid var(--line); padding: .6rem 0; }
+  details summary { cursor: pointer; }
+  details .inner { font: 15px/1.55 system-ui, sans-serif; color: var(--ink); padding: .5rem 0 1rem; }
+  details .inner h4 { margin: 1rem 0 .25rem; font-size: 13px; text-transform: uppercase; letter-spacing: .08em; color: var(--soft); }
+  details .inner p { margin: .2rem 0 .6rem; }
+  .list a { display: block; text-decoration: none; color: inherit; border-bottom: 1px solid var(--line); padding: 1.1rem 0; }
+  .list a strong { display: block; font-size: 1.25rem; }
+  .list a span { display: block; font-size: 16px; color: var(--soft); }
+  .badge { display: inline-block; border: 1px solid var(--line); border-radius: 99px; padding: 0 .6em; margin-right: .3em; }
+  .toc { margin: 1rem 0 2rem; padding: 0; list-style: none; font: 15px/1.8 system-ui, sans-serif; }
+</style>
+</head>
+<body>
+<main id="root"><p class="meta">Loading…</p></main>
+<script>
+const root = document.getElementById('root');
+const esc = value => String(value ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+const id = location.pathname.split('/')[2] || '';
+
+function prose(text) {
+  let first = true, after = false;
+  return String(text || '').split(/\n\s*\n/).map(block => {
+    const t = block.trim();
+    if (!t) return '';
+    if (/^[*#\s—-]{1,9}$/.test(t)) { after = true; return '<div class="break">* * *</div>'; }
+    const cls = first ? 'first' : after ? 'after' : '';
+    first = false; after = false;
+    return `<p class="${cls}">${esc(t).replace(/\n/g, '<br>').replace(/\*([^*]+)\*/g, '<em>$1</em>')}</p>`;
+  }).join('');
+}
+
+function bibleHtml(b) {
+  if (!b) return '';
+  const people = (b.cast || []).map(m => `<p><strong>${esc(m.name)}</strong>${m.age ? `, ${esc(m.age)}` : ''}. ${esc(m.look)}<br><em>Voice:</em> ${esc(m.voice)}<br><em>Wants:</em> ${esc(m.want)} <em>Needs:</em> ${esc(m.need)}<br><em>Wound:</em> ${esc(m.wound)} <em>Lie:</em> ${esc(m.lie)}<br><em>Secret:</em> ${esc(m.secret)}</p>`).join('');
+  return `<details><summary>The writers' notes (spoilers)</summary><div class="inner">
+    <h4>Theme</h4><p>${esc(b.theme)}</p>
+    <h4>World</h4><p>${esc(b.world?.setting)}</p>
+    <h4>Home ground</h4>${(b.world?.home || []).map(p => `<p><strong>${esc(p.name)}</strong>: ${esc(p.what)}</p>`).join('')}
+    <h4>Leads</h4>${people}
+    <h4>Bonds</h4>${(b.bonds || []).map(x => `<p><strong>${esc((x.between || []).join(' & '))}</strong>: ${esc(x.history)} ${esc(x.now)}</p>`).join('')}
+    <h4>Supporting people</h4>${(b.people || []).map(p => `<p><strong>${esc(p.name)}</strong>: ${esc(p.who)}</p>`).join('')}
+    <h4>The truth</h4><p>${esc(b.truth)}</p>
+    <h4>Threads</h4>${(b.threads || []).map(t => `<p><strong>${esc(t.name)}</strong> (${esc(t.kind)}, ~${esc(t.length)}): ${esc(t.what)}</p>`).join('')}
+    <h4>Parts</h4>${(b.parts || []).map((p, i) => `<p>${i + 1}. <strong>${esc(p.title)}</strong>: ${esc(p.what)}</p>`).join('')}
+    <h4>Outline</h4>${(b.outline || []).map(o => `<p>${esc(o.n)}. <strong>${esc(o.title)}</strong> (${esc(o.pov)}): ${esc(o.beat)}</p>`).join('')}
+  </div></details>`;
+}
+
+function reviewHtml(r) {
+  if (!r) return '';
+  if (r.error) return `<details><summary>Editor's notes</summary><div class="inner"><p>The editor failed: ${esc(r.error)}</p></div></details>`;
+  return `<details><summary>Editor's notes on the first draft (${esc(r.verdict)}${r.firstDraftWords ? `, revised from ${r.firstDraftWords} words` : ''})</summary><div class="inner">
+    ${(r.strengths || []).map(s => `<p>+ ${esc(s)}</p>`).join('')}
+    ${(r.notes || []).map(n => `<p>“${esc(n.quote)}”: ${esc(n.problem)} <em>${esc(n.fix)}</em></p>`).join('')}
+  </div></details>`;
+}
+
+async function show() {
+  if (!id) {
+    const { drafts } = await (await fetch('/api/drafts')).json();
+    root.innerHTML = `<h1>Drafts</h1><p class="meta">Stories written as prose first, before any picture. Nothing here is part of the live story.</p>
+      <div class="list">${drafts.map(d => `<a href="/drafts/${esc(d.id)}"><strong>${esc(d.title || '(writing…)')}</strong><span>${esc(d.premise || d.error || '')}</span>
+      <span class="meta"><span class="badge">${esc(d.state)}</span>${esc(d.genre || 'any genre')} · ${esc(d.audience)} · ${esc(d.chapters)} chapters · ${esc(d.words.toLocaleString())} words · ${esc(d.model)} · $${Number(d.cost).toFixed(2)}</span></a>`).join('') || '<p class="meta">No drafts yet.</p>'}</div>`;
+    return;
+  }
+  const response = await fetch(`/api/drafts/${encodeURIComponent(id)}`);
+  if (!response.ok) { root.innerHTML = '<p class="meta">No such draft. <a href="/drafts">All drafts</a></p>'; return; }
+  const d = await response.json();
+  const b = d.bible;
+  const chapters = d.chapters || [];
+  const words = chapters.reduce((s, c) => s + (c.words || 0), 0);
+  document.title = `${b?.title || 'Draft'} · demoepos`;
+  root.innerHTML = `<nav><a href="/drafts">All drafts</a></nav>
+    <h1>${esc(b?.title || 'Writing…')}</h1>
+    <p class="meta">${esc(d.genre || 'any genre')} · ${esc(d.audience)} readers · ${esc(d.model)} · ${chapters.length}${d.planned ? ` of ${d.planned}` : ''} chapters · ${words.toLocaleString()} words (~${Math.max(1, Math.round(words / 250))} book pages) · $${Number(d.cost || 0).toFixed(2)}${d.state === 'running' ? ' · still writing, refresh later' : ''}${d.state === 'failed' ? ` · failed: ${esc(d.error)}` : ''}</p>
+    ${b?.premise ? `<p class="premise">${esc(b.premise)}</p>` : ''}
+    ${chapters.length > 1 ? `<ol class="toc">${chapters.map(c => `<li><a href="#ch${c.n}">${esc(c.title)}</a></li>`).join('')}</ol>` : ''}
+    ${bibleHtml(b)}
+    ${chapters.map(c => `<div class="num" id="ch${c.n}">Chapter ${c.n}</div><h2 class="chapter">${esc(c.title)}</h2><div class="prose">${prose(c.prose)}</div>${reviewHtml(c.review)}`).join('')}
+    <details><summary>Founding choices</summary><div class="inner">${(d.choices || []).map(c => `<p>${esc(c)}</p>`).join('')}</div></details>`;
+  if (location.hash) document.getElementById(location.hash.slice(1))?.scrollIntoView();
+  if (d.state === 'running') setTimeout(show, 20000);
+}
+show().catch(error => { root.innerHTML = `<p class="meta">Could not load: ${esc(error.message)}</p>`; });
+</script>
+</body>
+</html>
