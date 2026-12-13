@@ -630,7 +630,7 @@ function placeSays(page) {
   const img = frame.querySelector('img'), f = frame.getBoundingClientRect();
   let ox = 0, oy = 0, pw = W, ph = H;
   if (img?.naturalWidth) {
-    const d = (img.closest('.depth') || img).getBoundingClientRect(), s = Math.max(d.width / img.naturalWidth, d.height / img.naturalHeight);
+    const d = img.getBoundingClientRect(), s = Math.max(d.width / img.naturalWidth, d.height / img.naturalHeight); // includes the drift's zoom
     pw = img.naturalWidth * s; ph = img.naturalHeight * s;
     ox = d.left - f.left + (d.width - pw) / 2; oy = d.top - f.top + (d.height - ph) / 2;
   }

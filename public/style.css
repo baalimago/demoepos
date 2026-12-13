@@ -725,3 +725,6 @@ body.arranging .page-art .say { opacity: .95; cursor: grab; outline: 2px dashed 
 @keyframes scroll-wiggle { 0%, 100% { transform: rotate(0); } 15% { transform: rotate(-9deg); } 35% { transform: rotate(7deg); } 55% { transform: rotate(-4deg); } 75% { transform: rotate(2deg); } }
 .map-scroll.wiggle { animation: scroll-wiggle .9s ease-in-out 1; transform-origin: 50% 80%; }
 @media (prefers-reduced-motion: reduce) { .map-scroll.wiggle { animation: none; } }
+
+/* A talk page holds its picture still, so the bubbles stay by the faces. */
+.panel.page.talky .frame .art img, .panel.page.talky .frame .art .wl { animation: none; }
