@@ -3937,7 +3937,7 @@ function atlasBefore(story, n) {
 // and the chapter goes on without reveals. Returns { atlas: { map, pages } | null, cost }.
 async function drawAtlas(bible, before, panels, n) {
   const asked = cartographerPrompt({ setting: bible.world?.setting || '', home: bible.world?.home || [], atlas: before, pages: panels.map(panel => panel.caption), n });
-  const ask = { step: 'atlas', ...asked, maxTokens: 12000, temperature: 0.3, model: modelOf('plan').from === 'story' ? modelOf('plan').id : CHEAP_MODEL };
+  const ask = { step: 'atlas', ...asked, maxTokens: 12000, temperature: 0.3, reasoning: 'low', model: modelOf('plan').from === 'story' ? modelOf('plan').id : CHEAP_MODEL };
   let cost = 0;
   for (let attempt = 0; attempt < 2; attempt += 1) {
     try {

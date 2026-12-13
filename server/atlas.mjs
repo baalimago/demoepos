@@ -33,7 +33,8 @@ export function cartographerPrompt({ setting = '', home = [], atlas = null, page
     'THINGS. "places" are points: { "id", "name", "kind" (' + PLACE_KINDS.join(', ') + '), "map" (the map it is drawn on), "x", "y", "note" (one short line a reader of the pages could write: no secrets, nothing the pages have not shown) }. "lines" are roads, lanes, paths, tracks, rivers, streams, ridges, walls, cliffs: { "id", "name" (or ""), "kind" (' + LINE_KINDS.join(', ') + '), "map", "points": [[x, y], ...] (2 to 8 points, following the land), "from" and "to" (place ids it joins, or ""), "time" (how long on foot, if the text says or implies it, else "") }. "areas": { "id", "name" (or ""), "kind" (' + AREA_KINDS.join(', ') + '), "map", "x", "y", "rx", "ry" (half width and half height) }.',
     'IDS are short, lowercase, words joined by dashes, and never change. Keep everything already on the map where it is; only if the new pages contradict it, move it and say why in "moved".',
     first ? 'THIS IS THE FIRST CHAPTER WITH A MAP. Lay out the whole home ground of the bible too, also the places the pages have not shown yet (they stay under fog until a page shows them), and the region around it.' : 'Add what the new pages bring: new places, lanes and areas, and anything they make clear about the old ones. Do not repeat things that have not changed.',
-    'PAGES. For every page: "here", the id of the place where the page happens ("" if it is between places), "who", the names of the people present there on the page (as the text names them, at most 4), and "reveal", the ids of the map things this page shows or names for the first time to a reader: the place it happens in, a building entered, the lane walked, the stream knelt in, a town spoken of. Only what the page\'s own text shows or names, never what the bible knows and the pages do not.',
+    'EVERY SPOT WHERE A SCENE HAPPENS IS A PLACE: a page set on a path, at a rockslide, under a wall gets its own place (kind "spot" if nothing fits) where the text puts it, unless it is plainly inside or right at a place already on the map. A town, city or landmark that is only spoken of is a place too (beyond the edge if it is far).',
+    'PAGES. For every page: "here", the id of the place where the page\'s scene is set (standing outside or against a building counts as that building; if the page moves, where it ends; "" only for a page with no place at all), "who", the names of the people present there on the page (as the text names them, at most 4), and "reveal", the ids of the map things this page shows or names for the first time to a reader: the place it happens in, a building entered, the lane or path walked (lines too), the slope or wood crossed (areas too), the stream knelt in, a town spoken of and the road to it. Only what the page\'s own text shows or names, never what the bible knows and the pages do not.',
     'Reply with one JSON object only, no markdown: { "maps": [ { "id": "region", "name": "", "km": 30 } ], "places": [], "lines": [], "areas": [], "moved": [], "pages": [ { "page": 1, "here": "", "who": [], "reveal": [] } ] }',
   ].join('\n');
   const user = [
@@ -124,6 +125,16 @@ export function mergeAtlas(old, raw, { n, pageCount }) {
     const reveal = [...new Set([here, ...(Array.isArray(row.reveal) ? row.reveal : []).map(slug)])].filter(id => id && ids.has(id));
     const who = [...new Set((Array.isArray(row.who) ? row.who : []).map(name => text(name, 40)).filter(Boolean))].slice(0, 4);
     return { here, who, reveal };
+  });
+  // A lane between two shown places, and a wood or slope a shown place stands in, are shown with
+  // them: the reader has been at both ends, or in it (the cartographer often forgets those).
+  pages.forEach((page, index) => {
+    const shown = new Set([...atlas.places, ...atlas.lines, ...atlas.areas].filter(item => item.n != null && (item.n < n || item.page <= index)).map(item => item.id).concat(pages.slice(0, index + 1).flatMap(row => row.reveal)));
+    for (const item of atlas.lines) if (item.n == null && !page.reveal.includes(item.id) && [item.from, item.to].filter(Boolean).length && [item.from, item.to].filter(Boolean).every(id => shown.has(id)) && [item.from, item.to].includes(page.here)) page.reveal.push(item.id);
+    for (const item of atlas.areas) if (item.n == null && !page.reveal.includes(item.id)) {
+      const spot = atlas.places.find(place => place.id === page.here && place.map === item.map);
+      if (spot && ((spot.x - item.x) / item.rx) ** 2 + ((spot.y - item.y) / item.ry) ** 2 <= 1) page.reveal.push(item.id);
+    }
   });
   pages.forEach((page, index) => {
     for (const id of page.reveal) {
