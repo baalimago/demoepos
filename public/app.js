@@ -600,6 +600,23 @@ function drawChapter(chapter) {
 // A page of a picture-book chapter (novel mode): a passage of the story, its dialogue, and now
 // and then a picture. Two pictures a chapter keep a chapter within its budget. The page steps in
 // like a panel; it has no lettering on a picture, so letter() leaves it alone.
+// A box of running water: the same picture inside the box, rippled by an SVG filter (made once).
+function waterLayer(src, box) {
+  if (!document.getElementById('ripple')) {
+    const holder = document.createElement('div');
+    holder.innerHTML = '<svg width="0" height="0" style="position:absolute" aria-hidden="true"><filter id="ripple" x="-5%" y="-5%" width="110%" height="110%"><feTurbulence type="fractalNoise" baseFrequency="0.006 0.045" numOctaves="2" seed="4"><animate attributeName="baseFrequency" dur="6s" values="0.006 0.045;0.008 0.06;0.006 0.045" repeatCount="indefinite"/></feTurbulence><feDisplacementMap in="SourceGraphic" scale="6"/></filter></svg>';
+    document.body.append(holder.firstChild);
+  }
+  const [x0, y0, x1, y1] = box, w = x1 - x0, h = y1 - y0;
+  const layer = el('div', 'wl'), water = el('div', 'water');
+  Object.assign(water.style, {
+    left: `${x0 * 100}%`, top: `${y0 * 100}%`, width: `${w * 100}%`, height: `${h * 100}%`,
+    backgroundImage: `url("${src}")`, backgroundSize: `${100 / w}% ${100 / h}%`,
+    backgroundPosition: `${w < 1 ? (x0 / (1 - w)) * 100 : 0}% ${h < 1 ? (y0 / (1 - h)) * 100 : 0}%`,
+  });
+  layer.append(water);
+  return layer;
+}
 function drawPage(chapter, panel, index) {
   const page = el('figure', 'panel wide page');
   if (panel.image || panel.placeholder) {
@@ -608,16 +625,39 @@ function drawPage(chapter, panel, index) {
       const img = el('img');
       if (panel.image.srcset) { img.srcset = panel.image.srcset; img.sizes = '(max-width: 1000px) 100vw, 950px'; }
       img.src = panel.image.src; img.alt = `Chapter ${chapter.n}, picture on page ${index + 1}`; img.loading = index === 0 ? 'eager' : 'lazy';
-      frame.append(img);
+      // The comic's immersion on a book page (Lorentz 2026-12-13): the picture drifts, its lights
+      // glow, weather and particles move over it, and running water shimmers.
+      const art = el('div', `art drift-${index % 3}`);
+      page.classList.add(`energy-${panel.energy || 'calm'}`);
+      art.append(img);
+      if (!calm) {
+        if (panel.water) art.append(waterLayer(panel.image.src, panel.water));
+        addFx(page, art, panel.fx, null, panel.ground, panel.ledges, null);
+      }
+      frame.append(art);
     } else {
       frame.classList.add('blank', 'to-paint');
       frame.append(el('p', 'placeholder', panel.placeholder));
+    }
+    // A talk page: the exchange appears in the picture as speech bubbles, one reply per step
+    // (Lorentz 2026-12-13: step through the dialogue with the right arrow as they speak).
+    if (panel.talk && panel.lines?.length) {
+      const talk = el('div', 'talk');
+      panel.lines.forEach((line, n) => {
+        const say = el('p', `say ${line.side === 'left' || line.side === 'right' ? line.side : 'centre'}`, line.text);
+        say.title = line.speaker;
+        talk.append(say);
+      });
+      frame.append(talk);
+      page.classList.add('talky');
+      // A click on the picture plays the conversation again, a line at a time.
+      frame.addEventListener('click', event => { if (page.classList.contains('later')) return; event.stopPropagation(); const at = Number(page.dataset.say ?? 0), n = panel.lines.length; setTalk(page, at >= n ? 0 : at + 1); stepBar(); });
     }
     page.append(frame);
   }
   const words = el('div', 'page-words');
   for (const para of String(panel.caption || '').split(/\n\s*\n|\n/)) if (para.trim()) words.append(el('p', 'page-text', para.trim()));
-  for (const line of panel.lines || []) {
+  for (const line of panel.talk && (panel.image || panel.placeholder) ? [] : panel.lines || []) {
     // Set as a line of a book, not a comic bubble (Lorentz 2026-12-13: "speech bubbles with no image?").
     const said = el('p', 'page-text page-line');
     said.append(el('span', 'page-speaker', line.speaker), document.createTextNode(`\u201c${String(line.text).replace(/^["\u201c]+|["\u201d]+$/g, '')}\u201d`));
@@ -750,6 +790,23 @@ const figures = () => [...document.querySelectorAll('#chapter .panel')];
 const readKey = () => `read:${view?.story.key}`;
 function readChapters() { try { const list = JSON.parse(localStorage.getItem(readKey())); return Array.isArray(list) ? list : []; } catch { return []; } }
 function setNow(figure) { for (const other of figures()) other.classList.toggle('now', other === figure); worldMap?.tick(); }
+// Speech bubbles of a talk page that are still to come, and those already said.
+const nowFigure = () => figures().find(figure => figure.classList.contains('now')) || null;
+// A talk page plays its conversation one line at a time, each line fading out as the next comes,
+// with only the picture showing; its words appear when the talk is over (Lorentz 2026-12-13:
+// what is said is transient). figure.dataset.say: the line showing, or the line count when done.
+const talkCount = figure => (figure ? figure.querySelectorAll('.say').length : 0);
+const talkAt = figure => Number(figure?.dataset.say ?? talkCount(figure));
+function setTalk(figure, at) {
+  const n = talkCount(figure);
+  if (!n) return;
+  figure.dataset.say = String(Math.max(0, Math.min(n, at)));
+  figure.querySelectorAll('.say').forEach((say, i) => say.classList.toggle('on', i === Number(figure.dataset.say)));
+  figure.classList.toggle('talk-pending', Number(figure.dataset.say) < n);
+}
+const talkAhead = figure => talkCount(figure) > 0 && talkAt(figure) < talkCount(figure);
+const talkBehind = figure => talkCount(figure) > 0 && talkAt(figure) > 0;
+const setSays = (figure, all) => setTalk(figure, all ? talkCount(figure) : 0);
 function stepBar() {
   let bar = $('step');
   if (!bar) {
@@ -759,7 +816,7 @@ function stepBar() {
     const again = el('button', 'step-all step-replay', 'Replay panel by panel'); again.type = 'button'; again.onclick = () => replayChapter();
     bar.append(next, all, again); document.body.append(bar);
   }
-  const all = figures(), waiting = all.some(figure => figure.classList.contains('later'));
+  const all = figures(), waiting = all.some(figure => figure.classList.contains('later')) || talkAhead(nowFigure());
   bar.hidden = arranging || !$('chapter') || $('chapter').hidden || all.length < 2;
   bar.querySelector('.step-next').hidden = !waiting;
   bar.querySelector('.step-all:not(.step-replay)').hidden = !waiting;
@@ -769,20 +826,20 @@ function stepBar() {
 function replayChapter() {
   try { localStorage.setItem(readKey(), JSON.stringify(readChapters().filter(n => n !== shown))); } catch {}
   const all = figures();
-  all.forEach((figure, index) => figure.classList.toggle('later', index > 0));
+  all.forEach((figure, index) => { figure.classList.toggle('later', index > 0); setSays(figure, false); });
   setNow(all[0] || null);
   stepBar();
   $('chapter').scrollIntoView({ block: 'start', behavior: calm ? 'auto' : 'smooth' });
 }
 function startReveal() {
   const all = figures(), whole = arranging || archive || readChapters().includes(shown);
-  all.forEach((figure, index) => figure.classList.toggle('later', !whole && index > 0));
+  all.forEach((figure, index) => { figure.classList.toggle('later', !whole && index > 0); setSays(figure, whole); });
   setNow(whole ? null : all[0] || null);
   stepBar();
 }
-function revealAll() {
+function revealAll({ says = true } = {}) {
   const all = figures();
-  for (const figure of all) figure.classList.remove('later');
+  for (const figure of all) { figure.classList.remove('later'); if (says) setSays(figure, true); }
   setNow(null);
   if (all.length && view && !archive) { try { localStorage.setItem(readKey(), JSON.stringify([...new Set([...readChapters(), shown])])); } catch {} }
   stepBar();
@@ -799,13 +856,17 @@ function bigMoment(figure) {
   setTimeout(() => veil.remove(), 1300);
 }
 function stepPanel(by) {
+  const current = nowFigure();
+  if (by > 0 && talkAhead(current)) { setTalk(current, talkAt(current) + 1); stepBar(); return; }
+  if (by < 0 && talkBehind(current)) { setTalk(current, talkAt(current) - 1); stepBar(); return; }
   const all = figures(), count = all.filter(figure => !figure.classList.contains('later')).length;
   if (by > 0 && count < all.length) {
     const next = all[count];
     next.classList.remove('later');
+    setTalk(next, 0);
     setNow(next);
     bigMoment(next);
-    if (count + 1 === all.length) revealAll(), setNow(next);
+    if (count + 1 === all.length) revealAll({ says: false }), setNow(next);
     stepBar();
     const box = next.getBoundingClientRect();
     if (box.top < 0 || box.bottom > innerHeight) next.scrollIntoView({ block: box.height > innerHeight ? 'start' : 'center', behavior: calm ? 'auto' : 'smooth' });
@@ -1391,10 +1452,10 @@ document.addEventListener('keydown', event => {
   // (Lorentz 2026-12-13: the left arrow should move back a panel).
   if (key === 'ArrowLeft' || key === 'a') {
     const all = figures(), count = all.filter(figure => !figure.classList.contains('later')).length;
-    if (!arranging && count > 1 && all[count - 1].classList.contains('now')) { event.preventDefault(); stepPanel(-1); }
+    if (!arranging && ((count > 1 && all[count - 1].classList.contains('now')) || talkBehind(nowFigure()))) { event.preventDefault(); stepPanel(-1); }
     else if (shown > 1) go(shown - 1);
   } else if (key === 'ArrowRight' || key === 'd') {
-    if (!arranging && figures().some(figure => figure.classList.contains('later'))) { event.preventDefault(); stepPanel(1); }
+    if (!arranging && (figures().some(figure => figure.classList.contains('later')) || talkAhead(nowFigure()))) { event.preventDefault(); stepPanel(1); }
     else if (shown < last) go(shown + 1);
   }
   else if (key === 'Home' && last && shown !== 1) { event.preventDefault(); go(1); }

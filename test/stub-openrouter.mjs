@@ -136,9 +136,13 @@ export function startStub({ fail = () => false, anatomy = () => false, creature 
         return reply(200, { id: 'gen-atlas', model: body.model, choices: [{ message: { content: JSON.stringify(map) } }], usage: { cost: 0.001 } });
       }
       if (/You keep the continuity notes of a serial novel/.test(body.messages[0].content)) return reply(200, { id: 'gen-nkeep', model: body.model, choices: [{ message: { content: JSON.stringify({ chapters: [{ n: 1, title: 'The Scale', summary: 'Ines weighs saffron.' }], people: [{ name: 'Ines Var', known: 'apothecary' }], places: [], open: ['who cheats?'], when: 'dusk, day 1' }) } }], usage: { cost: 0.002 } });
+      if (/This sheet holds four illustrations/.test(body.messages[0].content)) {
+        const pictures = [{ effect: 'fog', at: null, wind: 'left', color: null, water: [0.1, 0.6, 0.7, 0.98], energy: 'calm' }, { effect: 'rain', at: null, wind: null, color: null, water: null, energy: 'tense' }, { effect: 'none', water: null, energy: 'calm' }, { effect: 'embers', at: [0.2, 0.7], color: '#ff9040', water: null, energy: 'calm' }];
+        return reply(200, { id: 'gen-sheetlook', model: body.model, choices: [{ message: { content: JSON.stringify({ pictures }) } }], usage: { cost: 0.003 } });
+      }
       if (/You turn a chapter of a serial novel into the pages of an illustrated book/.test(body.messages[0].content)) {
         const adapted = {
-          pages: [{ text: 'Ines weighed the saffron twice and did not like the answer. '.repeat(6), lines: [{ speaker: 'Ines Var', text: 'Light by three grains.' }], picture: 'The barge at dawn, Ines Var at her scale under an oilcloth awning.', shape: 'wide' }, { text: 'The merchant walked off along the pier.', lines: [], picture: '' }, { text: 'Rain came.', lines: [], picture: 'Ines alone, rain on the awning.', shape: 'tall' }, { text: 'She did not like the answer.', lines: [], picture: 'A third picture that is over budget.' }],
+          pages: [{ text: 'Ines weighed the saffron twice and did not like the answer. '.repeat(6), lines: [{ speaker: 'Ines Var', text: 'Light by three grains.' }], picture: 'The barge at dawn, Ines Var at her scale under an oilcloth awning.', shape: 'wide' }, { text: 'The merchant walked off along the pier.', lines: [], picture: '' }, { text: 'Rain came.', lines: [{ speaker: 'Ines Var', text: 'You cheated me.', side: 'left' }, { speaker: 'Merchant', text: 'Prove it.', side: 'right' }, { speaker: 'Ines Var', text: 'I will.', side: 'left' }], picture: 'Ines and the merchant face each other under the awning, rain.', talk: true }, { text: 'She did not like the answer.', lines: [], picture: 'A third picture that is over budget.' }],
           questions: [1, 2, 3].map(q => ({ about: `Question ${q}?`, options: [1, 2, 3].map(o => ({ label: `Answer ${q}.${o}` })) })),
           kind: 'a day at work', when: 'dusk, day 1', weather: 'rain', facts: ['The merchant cheats.'], consequences: [],
         };
