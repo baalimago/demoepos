@@ -24,6 +24,7 @@ import { plateChecks, plateCheckPrompt, cleanPlateCheck, STUDIO_EDITS, PLATES_KE
 import { BENCH_ID, BENCH_VERSION, BENCH_STORY, BENCH_CHAPTERS, benchLevel, benchRaw, judgePrompt, readJudge, benchScore } from './bench.mjs';
 import { ROLES, QUALITIES, modelOf, setChooser, catalogue, checkChoices, painterAbilities, cleanId as cleanModelId } from './models.mjs';
 import { writeDraft, audienceOf, buildBible, writeChapterProse, keepMemory, adaptChapter, tailOf, gridPrompt, NOVEL_LOOK } from './novel.mjs';
+import { cartographerPrompt, mergeAtlas, publicAtlas, atlasBrief } from './atlas.mjs';
 import {
   admitVoter, appendCost, appendCostNote, readCostNotes, castVote, claim, loadChapter, readCosts, loadStory, readJson, readVote, saveChapter, saveStory, storyDir, tally, writeBytes, writeJson, clearVotes,
   castSuperVote, removeSuperVote, superTally, votersFor,
@@ -1009,7 +1010,7 @@ function publish(story, chapter) {
     extras: Object.fromEntries(Object.entries({ ...(story.extras || {}), ...Object.fromEntries((chapter.script.extras || []).map(extra => [extra.name, extra.look])) }).slice(-20)),
     marks: [...(story.marks || []), ...(chapter.script.consequences || []).map(text => ({ n: chapter.n, text }))].slice(-30),
     ...(chapter.script.ledger ? { ledger: chapter.script.ledger } : {}),
-    ...(story.novel && chapter.script.memory ? { novel: { ...story.novel, memory: chapter.script.memory } } : {}),
+    ...(story.novel && chapter.script.memory ? { novel: { ...story.novel, memory: chapter.script.memory, ...(chapter.script.atlas?.map ? { atlas: chapter.script.atlas.map } : {}) } } : {}),
   });
 }
 
@@ -2664,7 +2665,7 @@ function imageOf(chapter, index, id = SID()) {
 const pageImage = (chapter, panel, index, id) => (chapter.script.novel && panel.page ? (chapter.images?.[index] ? imageOf(chapter, index, id) : null) : imageOf(chapter, index, id));
 const withLayout = (chapter, id = SID()) => chapter.script.panels.map((panel, index) => ({
   shape: chapter.script.novel ? panel.shape || 'wide' : shapesOf(chapter.script)[index] || 'tall',
-  ...(chapter.script.novel && panel.page ? { page: true } : {}),
+  ...(chapter.script.novel && panel.page ? { page: true, ...(chapter.script.atlas?.pages?.[index]?.here ? { at: chapter.script.atlas.pages[index].here, who: chapter.script.atlas.pages[index].who || [] } : {}) } : {}),
   ...(chapter.script.novel && panel.picture && !pageImage(chapter, panel, index, id) ? { placeholder: panel.picture } : {}),
   caption: panel.caption, lines: panel.lines, image: pageImage(chapter, panel, index, id),
   ground: chapter.visions?.[index]?.ground || null,
@@ -2795,14 +2796,15 @@ export function publicView(reader, id = SID()) {
       };
     }
   }
-  if (archived) return { story: { ...storyCard(story, id), status: 'archived', archivedAt: story.archivedAt || null }, archive: id, chapters, ballot: null, generating: false, time: iso() };
+  const atlas = story.novel?.atlas ? publicAtlas(story.novel.atlas, { upTo: chapters.at(-1)?.n || 0 }) : null;
+  if (archived) return { story: { ...storyCard(story, id), status: 'archived', archivedAt: story.archivedAt || null }, archive: id, chapters, atlas, ballot: null, generating: false, time: iso() };
   const current = loadChapter(SID(), story.current);
   const founding = story.status === 'genesis' || (story.status === 'paused' && story.resumeTo === 'genesis');
   const hide = unnamed(story), picking = (story.status === 'pitch' || story.resumeTo === 'pitch') && story.pitch?.casting?.length;
   const card = storyCard(story);
   return {
     story: picking ? { ...card, title: hide(card.title), tagline: hide(card.tagline), objective: hide(card.objective), stakes: hide(card.stakes), concept: hide(card.concept), backstory: hide(card.backstory), cast: [] } : card,
-    chapters, ballot,
+    chapters, ballot, atlas,
     genesis: founding ? genesisView(story, reader) : null,
     pitch: story.status === 'pitch' || (story.status === 'paused' && story.resumeTo === 'pitch') ? pitchView(story, reader) : null,
     progress: progressView(),
@@ -3891,6 +3893,34 @@ const novelCard = bible => ({
   cast: bible.cast.map(member => ({ name: member.name, role: member.role === 'companion' ? 'companion' : 'lead', look: member.look, nature: member.life || member.gifts || '' })),
 });
 
+// The world map (server/atlas.mjs) as it stood before chapter n: the previous chapter's, so a
+// rewrite of a chapter starts from the map without that chapter's own additions.
+function atlasBefore(story, n) {
+  for (let i = n - 1; i >= 1; i -= 1) { const map = loadChapter(SID(), i)?.script?.atlas?.map; if (map) return map; }
+  return n > 1 ? story.novel?.atlas || null : null;
+}
+// The cartographer: one cheap call after the pages are cut. A failure leaves the map as it was
+// and the chapter goes on without reveals. Returns { atlas: { map, pages } | null, cost }.
+async function drawAtlas(bible, before, panels, n) {
+  const asked = cartographerPrompt({ setting: bible.world?.setting || '', home: bible.world?.home || [], atlas: before, pages: panels.map(panel => panel.caption), n });
+  const ask = { step: 'atlas', ...asked, maxTokens: 12000, temperature: 0.3, model: modelOf('plan').from === 'story' ? modelOf('plan').id : CHEAP_MODEL };
+  let cost = 0;
+  for (let attempt = 0; attempt < 2; attempt += 1) {
+    try {
+      const reply = await chatJson(attempt ? { ...ask, user: `${ask.user}\n\nReply with the complete JSON object only.` } : ask);
+      cost += reply.cost;
+      const merged = mergeAtlas(before, reply.value, { n, pageCount: panels.length });
+      if (!merged.atlas.places.length) throw new Error('the map came back empty');
+      traceNote('The world map', `${merged.atlas.places.length} places on ${merged.atlas.maps.length} map(s); this chapter shows ${merged.pages.reduce((sum, page) => sum + page.reveal.length, 0)} thing(s) for the first time.`, { pages: merged.pages });
+      return { atlas: { map: merged.atlas, pages: merged.pages }, cost };
+    } catch (error) {
+      if (error instanceof LeaseLost) throw error;
+      if (attempt) { traceNote('The world map', `Not drawn: ${String(error.message || error).slice(0, 200)}`); return { atlas: null, cost }; }
+    }
+  }
+  return { atlas: null, cost };
+}
+
 async function writeNovel(story, chapter) {
   const novel = story.novel;
   if (!novel?.bible) throw new Error('this story has no series bible');
@@ -3902,17 +3932,20 @@ async function writeNovel(story, chapter) {
     ...([story.direction, story.nextNote].filter(Boolean).map(line => `- ${line}`)),
   ].join('\n');
   const model = novel.model || null;
-  const written = await writeChapterProse(novel.bible, { n: chapter.n, memory: novel.memory, previous: previous?.script?.prose ? tailOf(previous.script.prose) : '', audience: novel.audience, genre: story.genre || null, events, model, cheapModel: CHEAP_MODEL });
+  const before = atlasBefore(story, chapter.n);
+  const written = await writeChapterProse(novel.bible, { n: chapter.n, memory: novel.memory, previous: previous?.script?.prose ? tailOf(previous.script.prose) : '', audience: novel.audience, genre: story.genre || null, events, model, cheapModel: CHEAP_MODEL, geography: atlasBrief(before) });
   const last = isLast(story, chapter.n);
   const adapted = await adaptChapter(novel.bible, written.prose, { n: chapter.n, last, model });
   const kept = await keepMemory(written.prose, { n: chapter.n, title: written.title, memory: novel.memory, model: CHEAP_MODEL });
+  const mapped = await drawAtlas(novel.bible, before, adapted.panels, chapter.n);
   traceNote('The chapter, prose first', `${written.words} words${written.review?.firstDraftWords ? `, revised once after the editor's notes (first draft ${written.review.firstDraftWords} words)` : ''}; cut into ${adapted.panels.length} panels.`, { review: written.review });
   const script = {
     novel: true, title: written.title || `Chapter ${chapter.n}`, prose: written.prose, words: written.words, review: written.review,
     panels: adapted.panels, questions: adapted.questions, options: [], kind: adapted.kind, state: adapted.state,
     facts: adapted.facts, consequences: adapted.consequences, extras: [], layout: 'wide-top', memory: kept.memory,
+    ...(mapped.atlas ? { atlas: mapped.atlas } : {}),
   };
-  return { script, model: written.model, cost: written.cost + adapted.cost + kept.cost, note: story.nextNote || null, plan: null, level: null, levelLink: null, sceneStart: null, checks: null };
+  return { script, model: written.model, cost: written.cost + adapted.cost + kept.cost + mapped.cost, note: story.nextNote || null, plan: null, level: null, levelLink: null, sceneStart: null, checks: null };
 }
 
 // Director: archive the running story and found a novel-mode story from the same founding
@@ -3946,6 +3979,38 @@ export function startNovelStory({ draft = null, choices: given = null, audience 
   return { ok: true, fromDraft: adopted?.id || null };
 }
 
+// Director: the whole world map, also what is still under fog, with each chapter's pages.
+export function atlasView() {
+  const story = loadStory(SID());
+  if (!story?.novel) return { atlas: null, chapters: [] };
+  const chapters = [];
+  for (let n = 1; n <= story.current; n += 1) { const chapter = loadChapter(SID(), n); if (chapter?.script) chapters.push({ n, title: chapter.script.title, state: chapter.state, pages: chapter.script.atlas?.pages || null }); }
+  return { atlas: story.novel.atlas || null, chapters };
+}
+
+// Director: draw the map for chapters written before there was one (or again, with redraw),
+// one cheap call a chapter in order, each starting from the map the chapter before left.
+export async function drawNovelAtlas({ redraw = false } = {}) {
+  const story = loadStory(SID());
+  if (!story?.novel?.bible) throw bad('This story is not written prose first.', 400);
+  let cost = 0; const drawn = [];
+  for (let n = 1; n <= story.current; n += 1) {
+    const chapter = loadChapter(SID(), n);
+    if (!chapter?.script?.panels?.length || chapter.state === 'generating') continue;
+    if (chapter.script.atlas && !redraw) continue;
+    const mapped = await drawAtlas(story.novel.bible, atlasBefore(loadStory(SID()), n), chapter.script.panels, n);
+    cost += mapped.cost;
+    if (!mapped.atlas) { drawn.push({ n, ok: false }); break; }
+    const fresh = loadChapter(SID(), n);
+    saveChapter(SID(), { ...fresh, script: { ...fresh.script, atlas: mapped.atlas } });
+    drawn.push({ n, ok: true, places: mapped.atlas.map.places.length, revealed: mapped.atlas.pages.reduce((sum, page) => sum + page.reveal.length, 0) });
+  }
+  let last = null;
+  for (let n = 1; n <= story.current; n += 1) { const chapter = loadChapter(SID(), n); if (chapter?.script?.atlas?.map && published(chapter)) last = chapter.script.atlas.map; }
+  if (last) { const latest = loadStory(SID()); saveStory({ ...latest, novel: { ...latest.novel, atlas: last } }); }
+  return { ok: true, drawn, cost };
+}
+
 // Director: cut an open, unvoted novel chapter into panels again from its prose (the prose is
 // kept). Used when the adaptation rules change. Returns at once; the chapter changes in place.
 export async function readaptNovelChapter({ chapter: n = null } = {}) {
@@ -3960,9 +4025,13 @@ export async function readaptNovelChapter({ chapter: n = null } = {}) {
       const adapted = await adaptChapter(story.novel.bible, chapter.script.prose, { n: chapter.n, last: isLast(story, chapter.n), model: story.novel.model || null });
       const fresh = loadChapter(SID(), chapter.n);
       if (hasVotes(fresh)) throw bad('Readers voted while the chapter was being cut.', 409);
-      const script = { ...fresh.script, panels: adapted.panels, questions: adapted.questions, kind: adapted.kind || fresh.script.kind, state: adapted.state, facts: adapted.facts, consequences: adapted.consequences };
-      saveChapter(SID(), { ...fresh, script, images: adapted.panels.map(() => null), visions: adapted.panels.map(() => null), readaptedAt: iso() });
-      return { ok: true, chapter: chapter.n, pages: adapted.panels.length, cost: adapted.cost };
+      const mapped = await drawAtlas(story.novel.bible, atlasBefore(story, chapter.n), adapted.panels, chapter.n);
+      const again = loadChapter(SID(), chapter.n);
+      if (hasVotes(again)) throw bad('Readers voted while the chapter was being cut.', 409);
+      const script = { ...again.script, panels: adapted.panels, questions: adapted.questions, kind: adapted.kind || again.script.kind, state: adapted.state, facts: adapted.facts, consequences: adapted.consequences, ...(mapped.atlas ? { atlas: mapped.atlas } : {}) };
+      saveChapter(SID(), { ...again, script, images: adapted.panels.map(() => null), visions: adapted.panels.map(() => null), readaptedAt: iso() });
+      if (mapped.atlas && again.state === 'open') { const latest = loadStory(SID()); saveStory({ ...latest, novel: { ...latest.novel, atlas: mapped.atlas.map } }); }
+      return { ok: true, chapter: chapter.n, pages: adapted.panels.length, cost: adapted.cost + mapped.cost };
     }
   }
 }

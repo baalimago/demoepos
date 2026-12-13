@@ -632,3 +632,61 @@ body.reading .cover { padding-top: 24px; margin-top: 28px; }
 .page-line { margin: 0 0 .5em; padding-left: 1.2em; text-indent: -1.2em; }
 .page-speaker { font-variant: small-caps; letter-spacing: .04em; font-weight: 600; margin-right: .5em; }
 @media (max-width: 620px) { .page-words { padding: 16px 16px 18px; } }
+
+/* ---- the world map (atlas.js) ---------------------------------------------------------------- */
+.map-button { position: relative; }
+.map-button.new::after { content: ''; position: absolute; top: 3px; right: 3px; width: 7px; height: 7px; border-radius: 50%; background: var(--lamp); }
+.masthead .map-button:not([hidden]) ~ .sound, .masthead .map-button:not([hidden]) ~ .votes-badge, .masthead .map-button:not([hidden]) ~ #account { margin-left: 8px; }
+.map-aside { position: fixed; z-index: 15; top: 76px; right: 18px; width: min(340px, calc((100vw - 980px) / 2 - 30px)); }
+.map-aside[hidden] { display: none; }
+.map-sheet { width: min(640px, 96vw); padding: 22px 18px 16px; }
+.map-sheet h2 { font-size: 24px; }
+.atlas-box { background: #efe6cf; border: 3px solid var(--ink); color: #3b3226; box-shadow: 6px 6px 0 rgba(0, 0, 0, .35); }
+.map-sheet .atlas-box { box-shadow: none; }
+.atlas-svg { display: block; width: 100%; height: auto; }
+.atlas-svg .paper { fill: #efe6cf; }
+.atlas-svg .ink { fill: none; stroke: #3b3226; stroke-width: .35; stroke-linejoin: round; stroke-linecap: round; }
+.atlas-svg .ink.fill { fill: #f6efdc; }
+.atlas-svg .ink.dark { fill: #3b3226; }
+.atlas-svg .ink.water { fill: #a9c3cc; }
+.atlas-svg .snowcap { fill: #fffdf6; stroke: none; }
+.atlas-svg .wash { opacity: .8; stroke: none; }
+.atlas-svg .tree { fill: #7f9370; stroke: #4d5a42; stroke-width: .2; }
+.atlas-svg .stone { fill: #8c8578; }
+.atlas-svg .ripple, .atlas-svg .hatch { fill: none; stroke: #6b7f6e; stroke-width: .2; }
+.atlas-svg .ripple { stroke: #6f9cac; }
+.atlas-svg .stroke { fill: none; stroke-linecap: round; stroke-linejoin: round; }
+.atlas-svg text { font-family: "Iowan Old Style", "Palatino Linotype", Palatino, Georgia, serif; fill: #2e271e; paint-order: stroke; stroke: #efe6cf; stroke-width: .7; stroke-linejoin: round; }
+.atlas-svg .label { font-size: 3.1px; }
+.atlas-svg .label.settlement { font-size: 3.8px; font-variant: small-caps; letter-spacing: .06em; font-weight: 600; }
+.atlas-svg .area-label { font-size: 2.8px; font-style: italic; text-anchor: middle; fill: #4b4336; }
+.atlas-svg .rose-n, .atlas-svg .scale-label { font-size: 2.8px; }
+.atlas-svg .frame-line { fill: none; stroke: #3b3226; stroke-width: .5; }
+.atlas-svg .place { cursor: pointer; outline: none; }
+.atlas-svg .place.focus .label, .atlas-svg .place:focus-visible .label { text-decoration: underline; }
+.atlas-svg .here-ring { fill: none; stroke: #b5432a; stroke-width: .6; stroke-dasharray: 1.2 .7; }
+.atlas-tabs { display: flex; flex-wrap: wrap; gap: 6px; padding: 8px 10px 0; }
+.atlas-tabs button { padding: 3px 10px; border: 1px solid #3b3226; border-radius: 999px; background: none; color: #3b3226; font: 12px/1.4 "Iowan Old Style", Palatino, Georgia, serif; cursor: pointer; }
+.atlas-tabs button.on { background: #3b3226; color: #efe6cf; }
+.atlas-note { margin: 0; padding: 6px 12px 10px; min-height: 1.4em; font: italic 14px/1.4 "Iowan Old Style", Palatino, Georgia, serif; }
+/* What a page shows for the first time: the fog parts and it inks in, once. */
+@keyframes atlas-clear { from { transform: scale(0); } to { transform: scale(1); } }
+@keyframes atlas-ink { from { opacity: 0; } to { opacity: 1; } }
+.atlas-svg .hole.fresh { animation: atlas-clear 1.6s ease-out 1 both; transform-box: view-box; }
+.atlas-svg path.hole.fresh { animation: atlas-ink 1.6s ease-out 1 both; }
+.atlas-svg .fresh:not(.hole) { animation: atlas-ink 1.4s ease-out .3s 1 both; }
+.atlas-svg .here-ring { transition: none; }
+@media (prefers-reduced-motion: reduce) { .atlas-svg .fresh, .atlas-svg .hole.fresh { animation: none; } }
+.map-aside { width: max(200px, calc((100vw - 980px) / 2 - 30px)); max-width: 360px; }
+.atlas-box { transition: max-height .35s ease, opacity .35s ease; max-height: 700px; overflow: hidden; }
+.atlas-notice { display: none; margin: 0; padding: 7px 12px; border: 2px solid var(--ink); background: #efe6cf; color: #3b3226; font: italic 14px/1.35 "Iowan Old Style", Palatino, Georgia, serif; box-shadow: 4px 4px 0 rgba(0, 0, 0, .35); cursor: pointer; }
+.map-aside.compact .atlas-notice:not(:empty) { display: block; }
+.map-aside.compact .atlas-notice:not(:empty) + .atlas-box { max-height: 0; opacity: 0; border-width: 0; }
+.atlas-svg .who circle { fill: #b5432a; stroke: #efe6cf; stroke-width: .4; }
+.atlas-svg .who text { font-size: 2.2px; font-weight: 700; fill: #fff; stroke: none; }
+.map-toast { position: fixed; z-index: 26; left: 12px; bottom: 70px; max-width: min(80vw, 360px); padding: 7px 12px; border: 2px solid var(--ink); background: #efe6cf; color: #3b3226; font: italic 14px/1.35 "Iowan Old Style", Palatino, Georgia, serif; text-align: left; box-shadow: 4px 4px 0 rgba(0, 0, 0, .35); cursor: pointer; transition: opacity .5s ease; }
+.map-toast[hidden] { display: none; }
+.map-toast.gone { opacity: 0; }
+@media (prefers-reduced-motion: reduce) { .atlas-box, .map-toast { transition: none; } }
+/* Beside the page, not at the window's far edge. */
+.map-aside { left: calc(50% + 506px); right: auto; width: min(360px, calc(50vw - 530px)); }

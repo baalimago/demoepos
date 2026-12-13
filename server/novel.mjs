@@ -218,7 +218,7 @@ export function auditPrompt(bible) {
 
 export const WORDS = { min: 2000, max: 3200 };
 
-export function chapterPrompt(bible, { n, memory = null, previous = '', audience = 'adult', genre = null, events = '' }) {
+export function chapterPrompt(bible, { n, memory = null, previous = '', audience = 'adult', genre = null, events = '', geography = '' }) {
   const beat = bible.outline.find(item => item.n === n);
   const system = [
     'You are the novelist writing a long serial novel, one chapter at a time. You write literary, immersive genre fiction of the kind adults stay up late to finish.',
@@ -232,6 +232,7 @@ export function chapterPrompt(bible, { n, memory = null, previous = '', audience
   const user = [
     'THE SERIES BIBLE (the writers\' notes; readers have not seen it):',
     bibleBrief(bible),
+    geography ? `\nTHE MAP (readers see it too, revealed as places appear: keep every place, direction and distance true to it; a new place must fit around it):\n${geography}` : '',
     memory ? `\nTHE STORY SO FAR (what readers have read):\n${memoryBrief(memory)}` : '\nNOTHING HAS BEEN PUBLISHED YET. This is the first chapter: the reader knows nothing about this world or these people.',
     previous ? `\nTHE LAST PAGE OF THE PREVIOUS CHAPTER (continue from here in time and mood, without repeating it):\n${previous}` : '',
     beat ? `\nTHIS CHAPTER (${n}) IN THE OUTLINE: point of view ${beat.pov}. "${beat.title}": ${beat.beat}\nBy the end the reader learns: ${beat.learns}\nFirst appearances: ${beat.introduces.join(', ') || 'none'}` : `\nTHIS IS CHAPTER ${n}. The outline has run out: continue the threads at a long novel's pace.`,
@@ -354,9 +355,9 @@ export async function buildBible({ choices, genre = null, audience = 'adult', no
 
 // One chapter of prose: written, read by the editor as a stranger, revised once if the editor
 // asks. Returns { title, prose, words, review, cost, model }.
-export async function writeChapterProse(bible, { n, memory = null, previous = '', audience = 'adult', genre = null, events = '', model = null, cheapModel = null, edit = true }, { call = chatJson, callText = chatText } = {}) {
+export async function writeChapterProse(bible, { n, memory = null, previous = '', audience = 'adult', genre = null, events = '', geography = '', model = null, cheapModel = null, edit = true }, { call = chatJson, callText = chatText } = {}) {
   let cost = 0;
-  const prompt = chapterPrompt(bible, { n, memory, previous, audience, genre, events });
+  const prompt = chapterPrompt(bible, { n, memory, previous, audience, genre, events, geography });
   const first = await callText({ step: 'novel-chapter', ...prompt, maxTokens: 9000, temperature: 0.85, reasoning: 'low', model });
   cost += first.cost;
   let draft = splitChapter(first.text), review = null, used = first.model;

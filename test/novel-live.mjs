@@ -63,6 +63,20 @@ try {
   assert.equal(grid.input_references.length, 1); // the cast sheet
   assert.equal(stub.calls.filter(c => /inspect one comic illustration/.test(c.body?.messages?.[0]?.content || '')).length, 0); // no picture check on pages
 
+  // The world map: what the pages showed, page by page; the cellar no page named stays hidden.
+  const atlas = view.atlas;
+  assert.ok(atlas, 'the reader gets a map');
+  assert.deepEqual(atlas.places.map(place => place.id).sort(), ['quay', 'saltgate', 'weighing-house']);
+  assert.doesNotMatch(JSON.stringify(view), /Cellar of Debts/);
+  assert.equal(atlas.places.find(place => place.id === 'quay').page, 1);
+  assert.equal(atlas.places.find(place => place.id === 'saltgate').page, 0); // its building was shown on page 1
+  assert.equal(chapter.panels[0].at, 'weighing-house');
+  assert.deepEqual(chapter.panels[0].who, ['Ines Var']);
+  assert.equal(chapter.panels[1].at, 'quay');
+  assert.deepEqual(atlas.lines[0].points, [[40, 60], [70, 80]]); // drawn between the places it joins
+  const desk = await call('/api/admin/atlas');
+  assert.ok(desk.body.atlas.places.some(place => place.id === 'hidden-cellar' && place.n === null));
+
   // The panels can be cut again from the same prose while nobody has voted.
   const recut = await call('/api/admin/novel/readapt', {});
   assert.equal(recut.status, 200);
@@ -80,6 +94,14 @@ try {
   assert.match(second, /THE STORY SO FAR/);
   assert.match(second, /Ines weighs saffron/); // the keeper's memory came along
   assert.doesNotMatch(second, /d20|voted/i);
+  assert.match(second, /THE MAP \(readers see it too/);
+  assert.match(second, /The Cellar of Debts/); // the writer knows the whole map, fog or not
+  const after = (await call('/api/story')).body;
+  assert.ok(after.atlas.places.some(place => place.id === 'mill' && place.n === 2));
+  assert.equal(after.chapters[1].panels[0].at, 'mill');
+  const redraw = await call('/api/admin/novel/atlas', { redraw: true });
+  assert.equal(redraw.status, 200, JSON.stringify(redraw.body));
+  assert.equal(redraw.body.drawn.length, 2);
   console.log('novel-live: ok');
 } finally {
   server.close(); await stub.close?.(); await database.stop?.();
