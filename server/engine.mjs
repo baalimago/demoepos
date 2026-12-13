@@ -2664,7 +2664,7 @@ function imageOf(chapter, index, id = SID()) {
 const pageImage = (chapter, panel, index, id) => (chapter.script.novel && panel.page ? (chapter.images?.[index] ? imageOf(chapter, index, id) : null) : imageOf(chapter, index, id));
 const withLayout = (chapter, id = SID()) => chapter.script.panels.map((panel, index) => ({
   shape: chapter.script.novel ? panel.shape || 'wide' : shapesOf(chapter.script)[index] || 'tall',
-  ...(chapter.script.novel && panel.page ? { page: true } : {}),
+  ...(chapter.script.novel && panel.page ? { page: true, ...(panel.talk ? { talk: true } : {}) } : {}),
   ...(chapter.script.novel && panel.picture && !pageImage(chapter, panel, index, id) ? { placeholder: panel.picture } : {}),
   caption: panel.caption, lines: panel.lines, image: pageImage(chapter, panel, index, id),
   ground: chapter.visions?.[index]?.ground || null,

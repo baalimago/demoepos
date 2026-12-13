@@ -402,11 +402,12 @@ export function adaptPrompt(bible, prose, { n, last = false }) {
     'You turn a chapter of a serial novel into the pages of an illustrated book and write the questions its readers vote on. Readers see ONLY these pages, never the full chapter, so the pages must carry the whole chapter: every scene, every turn, what the point-of-view character notices and thinks when it matters. You add nothing to the story.',
     'PAGES: 6 to 8, in order. Each page:',
     '- "text": a passage of the chapter in its own words and voice, 170 to 260 words: narration and dialogue together, in the order they happen, exactly as a printed book sets them: spoken words in double quotes with their speech tags ("said Mera"), a new paragraph (a line break) for each new speaker. Keep the chapter\'s sentences as written, trimming only what repeats. Together the pages carry most of the chapter. Past tense, the point-of-view character\'s idiom, the chapter\'s restraint. Never announce the plot or explain what the chapter does not.',
-    '- "lines": always [] (dialogue lives in the text).',
+    '- "lines": [] on most pages: their dialogue lives in the text. The exception is a TALK page.',
+    '- "talk": true for at most 2 pictured pages where two people (or three) speak to each other face to face. On a talk page the exchange is shown as speech bubbles in the picture, one reply at a time as the reader steps through: put that exchange in "lines" (2 to 6 lines, word for word or trimmed, in the order spoken: { "speaker": "the name as in the chapter", "text": "", "side": "left" or "right", where the speaker stands in the picture }) and leave it OUT of the text, which keeps only the narration around it. Its picture puts each speaker on their side, facing each other, faces clear, and leaves the upper part of the picture calm (wall, sky) for the bubbles. Otherwise "talk": false.',
     `- "picture": a description for a painter, or "" for no picture. Exactly ${PICTURES_PER_CHAPTER} pages in the chapter get a picture, spread through it: the first page (a wide view that sets the place) and three more, one of them the chapter\'s key moment. Vary the camera: a wide view, a medium shot of people together, a close look at a face or a hand with an object. A picture description says where, who (by name, with one look detail), what they are doing, their faces, and the light, 25 to 45 words. Each picture must stand on its own: name the place and the people again, never "the same room".`,
     last ? 'This is the last chapter: no questions.' : 'QUESTIONS: exactly 3 questions about what could happen next, each with 3 answers of one sentence. One about what a lead does or decides, one about what someone else or the world does, one about how a lead feels or what they make of something. Every answer must be plausible from what is on the pages, follow from causes the chapter has shown, and be possible together with any answer to the other questions. No answer may hand the heroes a lucky break. Name only people and places the pages have shown.',
     'Also: "kind" (what kind of chapter it was, 2 to 5 words), "when" (time of day and day of the story at the end), "weather" (a few words), "facts" (up to 5 lasting facts established on the page), "consequences" (up to 3 lasting changes, or none).',
-    'Reply with one JSON object only: { "pages": [ { "text": "", "lines": [], "picture": "" } ], "questions": [ { "about": "the question", "options": [ { "label": "" }, { "label": "" }, { "label": "" } ] } ], "kind": "", "when": "", "weather": "", "facts": [], "consequences": [] }',
+    'Reply with one JSON object only: { "pages": [ { "text": "", "lines": [], "picture": "", "talk": false } ], "questions": [ { "about": "the question", "options": [ { "label": "" }, { "label": "" }, { "label": "" } ] } ], "kind": "", "when": "", "weather": "", "facts": [], "consequences": [] }',
   ].join('\n');
   const names = bible.cast.map(member => `${member.name}: ${member.look}`).join('\n');
   return { system, user: `THE LEADS (for the painter):\n${names}\n\nCHAPTER ${n}:\n${prose}` };
@@ -419,11 +420,15 @@ export function cleanAdaptation(raw, { last = false } = {}) {
     shape: 'wide',
     caption: String(page?.text ?? page?.caption ?? '').replace(/[ \t]+/g, ' ').trim().slice(0, 2000),
     picture: text(page?.picture, 400),
-    lines: (Array.isArray(page?.lines) ? page.lines : []).slice(0, 6).map(line => ({ speaker: text(line?.speaker, 60), text: text(line?.text, 260) })).filter(line => line.speaker && line.text),
+    lines: (Array.isArray(page?.lines) ? page.lines : []).slice(0, 6).map(line => ({ speaker: text(line?.speaker, 60), text: text(line?.text, 260), ...(line?.side === 'left' || line?.side === 'right' ? { side: line.side } : {}) })).filter(line => line.speaker && line.text),
+    talk: page?.talk === true,
   })).filter(page => page.caption || page.lines.length);
   // Never more pictures than the budget allows: the first page's and the next one described.
   let pictures = 0;
   for (const page of panels) { if (page.picture && pictures < PICTURES_PER_CHAPTER) pictures += 1; else page.picture = ''; }
+  // A talk page needs its picture and a real exchange; at most two a chapter.
+  let talks = 0;
+  for (const page of panels) { page.talk = page.talk && Boolean(page.picture) && page.lines.length >= 2 && talks < 2; if (page.talk) talks += 1; else delete page.talk; }
   const questions = last ? [] : (Array.isArray(raw?.questions) ? raw.questions : []).slice(0, 3).map(ask => ({ about: text(ask?.about, 160), options: (Array.isArray(ask?.options) ? ask.options : []).slice(0, 3).map(option => ({ label: text(option?.label ?? option, 200) })).filter(option => option.label) })).filter(ask => ask.about && ask.options.length >= 2);
   const problems = [];
   if (panels.length < 3) problems.push('6 to 8 pages are needed');

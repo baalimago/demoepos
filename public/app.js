@@ -606,11 +606,22 @@ function drawPage(chapter, panel, index) {
       frame.classList.add('blank', 'to-paint');
       frame.append(el('p', 'placeholder', panel.placeholder));
     }
+    // A talk page: the exchange appears in the picture as speech bubbles, one reply per step
+    // (Lorentz 2026-12-13: step through the dialogue with the right arrow as they speak).
+    if (panel.talk && panel.lines?.length) {
+      const talk = el('div', 'talk');
+      panel.lines.forEach((line, n) => {
+        const say = el('p', `say ${line.side === 'left' || line.side === 'right' ? line.side : 'centre'}${n ? ' later' : ''}`, line.text);
+        say.title = line.speaker;
+        talk.append(say);
+      });
+      frame.append(talk);
+    }
     page.append(frame);
   }
   const words = el('div', 'page-words');
   for (const para of String(panel.caption || '').split(/\n\s*\n|\n/)) if (para.trim()) words.append(el('p', 'page-text', para.trim()));
-  for (const line of panel.lines || []) {
+  for (const line of panel.talk && (panel.image || panel.placeholder) ? [] : panel.lines || []) {
     // Set as a line of a book, not a comic bubble (Lorentz 2026-12-13: "speech bubbles with no image?").
     const said = el('p', 'page-text page-line');
     said.append(el('span', 'page-speaker', line.speaker), document.createTextNode(`\u201c${String(line.text).replace(/^["\u201c]+|["\u201d]+$/g, '')}\u201d`));
@@ -743,6 +754,11 @@ const figures = () => [...document.querySelectorAll('#chapter .panel')];
 const readKey = () => `read:${view?.story.key}`;
 function readChapters() { try { const list = JSON.parse(localStorage.getItem(readKey())); return Array.isArray(list) ? list : []; } catch { return []; } }
 function setNow(figure) { for (const other of figures()) other.classList.toggle('now', other === figure); }
+// Speech bubbles of a talk page that are still to come, and those already said.
+const nowFigure = () => figures().find(figure => figure.classList.contains('now')) || null;
+const saysLeft = figure => (figure ? [...figure.querySelectorAll('.say.later')] : []);
+const saysShown = figure => (figure ? [...figure.querySelectorAll('.say:not(.later)')] : []);
+const setSays = (figure, all) => figure.querySelectorAll('.say').forEach((say, n) => say.classList.toggle('later', !all && n > 0));
 function stepBar() {
   let bar = $('step');
   if (!bar) {
@@ -752,7 +768,7 @@ function stepBar() {
     const again = el('button', 'step-all step-replay', 'Replay panel by panel'); again.type = 'button'; again.onclick = () => replayChapter();
     bar.append(next, all, again); document.body.append(bar);
   }
-  const all = figures(), waiting = all.some(figure => figure.classList.contains('later'));
+  const all = figures(), waiting = all.some(figure => figure.classList.contains('later')) || saysLeft(nowFigure()).length > 0;
   bar.hidden = arranging || !$('chapter') || $('chapter').hidden || all.length < 2;
   bar.querySelector('.step-next').hidden = !waiting;
   bar.querySelector('.step-all:not(.step-replay)').hidden = !waiting;
@@ -762,20 +778,20 @@ function stepBar() {
 function replayChapter() {
   try { localStorage.setItem(readKey(), JSON.stringify(readChapters().filter(n => n !== shown))); } catch {}
   const all = figures();
-  all.forEach((figure, index) => figure.classList.toggle('later', index > 0));
+  all.forEach((figure, index) => { figure.classList.toggle('later', index > 0); setSays(figure, false); });
   setNow(all[0] || null);
   stepBar();
   $('chapter').scrollIntoView({ block: 'start', behavior: calm ? 'auto' : 'smooth' });
 }
 function startReveal() {
   const all = figures(), whole = arranging || archive || readChapters().includes(shown);
-  all.forEach((figure, index) => figure.classList.toggle('later', !whole && index > 0));
+  all.forEach((figure, index) => { figure.classList.toggle('later', !whole && index > 0); setSays(figure, whole); });
   setNow(whole ? null : all[0] || null);
   stepBar();
 }
-function revealAll() {
+function revealAll({ says = true } = {}) {
   const all = figures();
-  for (const figure of all) figure.classList.remove('later');
+  for (const figure of all) { figure.classList.remove('later'); if (says) setSays(figure, true); }
   setNow(null);
   if (all.length && view && !archive) { try { localStorage.setItem(readKey(), JSON.stringify([...new Set([...readChapters(), shown])])); } catch {} }
   stepBar();
@@ -792,13 +808,16 @@ function bigMoment(figure) {
   setTimeout(() => veil.remove(), 1300);
 }
 function stepPanel(by) {
+  const current = nowFigure();
+  if (by > 0 && saysLeft(current).length) { saysLeft(current)[0].classList.remove('later'); stepBar(); return; }
+  if (by < 0 && saysShown(current).length > 1) { saysShown(current).at(-1).classList.add('later'); stepBar(); return; }
   const all = figures(), count = all.filter(figure => !figure.classList.contains('later')).length;
   if (by > 0 && count < all.length) {
     const next = all[count];
     next.classList.remove('later');
     setNow(next);
     bigMoment(next);
-    if (count + 1 === all.length) revealAll(), setNow(next);
+    if (count + 1 === all.length) revealAll({ says: false }), setNow(next);
     stepBar();
     const box = next.getBoundingClientRect();
     if (box.top < 0 || box.bottom > innerHeight) next.scrollIntoView({ block: box.height > innerHeight ? 'start' : 'center', behavior: calm ? 'auto' : 'smooth' });
@@ -1384,10 +1403,10 @@ document.addEventListener('keydown', event => {
   // (Lorentz 2026-12-13: the left arrow should move back a panel).
   if (key === 'ArrowLeft' || key === 'a') {
     const all = figures(), count = all.filter(figure => !figure.classList.contains('later')).length;
-    if (!arranging && count > 1 && all[count - 1].classList.contains('now')) { event.preventDefault(); stepPanel(-1); }
+    if (!arranging && ((count > 1 && all[count - 1].classList.contains('now')) || saysShown(nowFigure()).length > 1)) { event.preventDefault(); stepPanel(-1); }
     else if (shown > 1) go(shown - 1);
   } else if (key === 'ArrowRight' || key === 'd') {
-    if (!arranging && figures().some(figure => figure.classList.contains('later'))) { event.preventDefault(); stepPanel(1); }
+    if (!arranging && (figures().some(figure => figure.classList.contains('later')) || saysLeft(nowFigure()).length)) { event.preventDefault(); stepPanel(1); }
     else if (shown < last) go(shown + 1);
   }
   else if (key === 'Home' && last && shown !== 1) { event.preventDefault(); go(1); }

@@ -632,3 +632,16 @@ body.reading .cover { padding-top: 24px; margin-top: 28px; }
 .page-line { margin: 0 0 .5em; padding-left: 1.2em; text-indent: -1.2em; }
 .page-speaker { font-variant: small-caps; letter-spacing: .04em; font-weight: 600; margin-right: .5em; }
 @media (max-width: 620px) { .page-words { padding: 16px 16px 18px; } }
+
+/* Talk pages: the exchange appears in the picture, one reply per step. */
+.page-art .talk { position: absolute; inset: 3.5% 4% auto 4%; display: flex; flex-direction: column; gap: .45em; z-index: 2; pointer-events: none; }
+.page-art .say { position: relative; margin: 0; max-width: 46%; padding: .5em .9em .55em; background: #fffdf5; color: #14110d; border: 2px solid #14110d; border-radius: 1.3em; font-weight: 600; font-size: clamp(12px, 1.55vw, 16px); line-height: 1.28; text-align: center; text-wrap: balance; box-shadow: 2px 2px 0 rgba(0,0,0,.35); align-self: flex-start; animation: say-in .22s ease-out; }
+.page-art .say.right { align-self: flex-end; }
+.page-art .say.centre { align-self: center; }
+.page-art .say::after { content: ''; position: absolute; bottom: -11px; left: 1.6em; border: 6px solid transparent; border-top: 10px solid #14110d; border-bottom: 0; }
+.page-art .say.right::after { left: auto; right: 1.6em; }
+.page-art .say.centre::after { left: calc(50% - 6px); }
+.page-art .say.later { display: none; }
+@keyframes say-in { from { opacity: 0; transform: translateY(4px) scale(.96); } to { opacity: 1; transform: none; } }
+@media (prefers-reduced-motion: reduce) { .page-art .say { animation: none; } }
+@media (max-width: 620px) { .page-art .say { max-width: 60%; font-size: 12px; } }

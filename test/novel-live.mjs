@@ -50,6 +50,10 @@ try {
   // The three pictured pages are cut from ONE painted sheet; the page without a picture has none.
   assert.deepEqual(chapter.panels.map(panel => Boolean(panel.image)), [true, false, true, true]);
   assert.ok(chapter.panels.every(panel => !panel.placeholder));
+  // Page 3 is a talk page: its exchange is shown in the picture, with each speaker's side.
+  assert.equal(chapter.panels[2].talk, true);
+  assert.deepEqual(chapter.panels[2].lines.map(line => line.side), ['left', 'right', 'left']);
+  assert.equal(chapter.panels[0].talk, undefined);
   assert.match(chapter.panels[0].caption, /^Ines weighed the saffron/);
   assert.equal(chapter.panels[0].lines[0].text, 'Light by three grains.');
   assert.equal(view.ballot.questions.length, 3);
