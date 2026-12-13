@@ -120,7 +120,7 @@ export function genreForBuilder(id) {
     `THE GENRE IS ${g.label.toUpperCase()}, AND IT LEADS. ${g.engine}`,
     `Every other choice is read in the light of the genre: a "tyrant" in a slice-of-life story is a landlord or a boss, a "frontier" in a romance is a new town, "the world itself" in a mystery is a closed community that keeps its secrets.`,
     `- The objective is ${g.goal}`,
-    `- What stands in the way: ${g.trouble}.`,
+    `- What stands in the way: ${g.trouble.replace(/\.$/, '')}.`,
     `- ${g.avoid}`,
     'Give the story a home ground: the few places where most chapters happen (a street, a school, a precinct, a ship, a village), with people who live there and come back. Do not build the story as a trip from one place to another unless the genre is a quest.',
   ].join('\n');
@@ -136,7 +136,7 @@ export function genreBrief(story, recentKinds = []) {
   return [
     `THE GENRE: ${g.label.toUpperCase()}. Write this chapter as a chapter of that kind of story.`,
     `- What drives it: ${g.engine}`,
-    `- What stands in the way: ${g.trouble}.`,
+    `- What stands in the way: ${g.trouble.replace(/\.$/, '')}.`,
     `- Kinds of chapter this genre is made of (pick one, or another of the same family): ${g.scenes.join('; ')}.`,
     recentKinds.length ? `- The last chapters were: ${recentKinds.join('; ')}. Make this one a different kind from the last one.` : '',
     `- A big ("peak") chapter in this genre is ${g.peak}.`,
