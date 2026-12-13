@@ -89,7 +89,7 @@ export function parseJsonLoose(text) {
 // Returns { value, cost, model }. The model comes from the step's job (models.mjs): the story's
 // own choice, or the default. image: { bytes, mediaType } makes it a call to the picture checker.
 // tag: extra facts for the cost ledger (panel, round).
-export async function chatJson({ system, user, maxTokens = 12000, image = null, images = null, temperature = 0.9, reasoning = null, step = null, model = null, tag = null }) {
+export async function chatJson({ system, user, maxTokens = 12000, image = null, images = null, temperature = 0.9, reasoning = null, step = null, model = null, tag = null, timeoutMs = 240_000 }) {
   // images: several pictures in one call (the benchmark judge reads a whole chapter at once).
   const pictures = images?.length ? images : image ? [image] : [];
   if (pictures.length) image = pictures[0];
@@ -106,7 +106,7 @@ export async function chatJson({ system, user, maxTokens = 12000, image = null, 
     max_tokens: maxTokens,
     temperature,
     ...(reasoning ? { reasoning: { effort: reasoning } } : {}),
-  }, 240_000, step, { role, ...(tag || {}) }, {
+  }, timeoutMs, step, { role, ...(tag || {}) }, {
     system, user, ...(image ? { pictures: pictures.map(one => ({ what: one.what || 'the picture to check', file: one.file || null })) } : {}),
     settings: { model: models[0], ...(models.length > 1 ? { fallbacks: models.slice(1) } : {}), max_tokens: maxTokens, temperature, ...(reasoning ? { reasoning } : {}), response_format: 'json_object' },
   });
@@ -118,7 +118,7 @@ export async function chatJson({ system, user, maxTokens = 12000, image = null, 
 }
 
 // Plain text back (prose), for the writers' room (novel.mjs). Returns { text, cost, model }.
-export async function chatText({ system, user, maxTokens = 9000, temperature = 0.85, reasoning = null, step = null, model = null, tag = null }) {
+export async function chatText({ system, user, maxTokens = 9000, temperature = 0.85, reasoning = null, step = null, model = null, tag = null, timeoutMs = 420_000 }) {
   const role = roleOfStep(step);
   const models = [model, pick(role), pick('text'), ...config.textFallbacks].filter((one, index, all) => one && all.indexOf(one) === index).slice(0, 3);
   const json = await post('/chat/completions', {
@@ -128,7 +128,7 @@ export async function chatText({ system, user, maxTokens = 9000, temperature = 0
     max_tokens: maxTokens,
     temperature,
     ...(reasoning ? { reasoning: { effort: reasoning } } : {}),
-  }, 300_000, step, { role, ...(tag || {}) }, { system, user, settings: { model: models[0], max_tokens: maxTokens, temperature, ...(reasoning ? { reasoning } : {}) } });
+  }, timeoutMs, step, { role, ...(tag || {}) }, { system, user, settings: { model: models[0], max_tokens: maxTokens, temperature, ...(reasoning ? { reasoning } : {}) } });
   const answer = json.choices?.[0]?.message?.content;
   const text = Array.isArray(answer) ? answer.map(part => part.text || '').join('') : answer;
   if (!String(text || '').trim()) throw new Error('model returned no text');

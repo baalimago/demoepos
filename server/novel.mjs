@@ -324,20 +324,20 @@ export async function writeDraft({ choices, genre, audience = 'adult', note = ''
   const built = biblePrompt({ choices, genre, audience, note });
   // A cut-off or malformed bible is asked for once more before the draft fails.
   let made;
-  try { made = await call({ step: 'novel-bible', ...built, maxTokens: 24000, reasoning: 'medium', temperature: 0.9, model }); cost += made.cost; out.bible = cleanBible(made.value); }
+  try { made = await call({ step: 'novel-bible', ...built, maxTokens: 32000, timeoutMs: 600_000, reasoning: 'medium', temperature: 0.9, model }); cost += made.cost; out.bible = cleanBible(made.value); }
   catch (error) {
     const note = `\n\nAn earlier attempt failed (${String(error.message || error).slice(0, 160)}). Reply with the complete JSON object only, keeping every text short enough that the whole object fits.`;
-    made = await call({ step: 'novel-bible', system: built.system, user: built.user + note, maxTokens: 24000, reasoning: 'low', temperature: 0.8, model });
+    made = await call({ step: 'novel-bible', system: built.system, user: built.user + note, maxTokens: 32000, timeoutMs: 600_000, reasoning: 'low', temperature: 0.8, model });
     cost += made.cost; out.bible = cleanBible(made.value);
   }
   save({ ...out, cost });
   try {
-    const audit = await call({ step: 'novel-audit', ...auditPrompt(out.bible), maxTokens: 4000, temperature: 0.3, reasoning: 'low', model });
+    const audit = await call({ step: 'novel-audit', ...auditPrompt(out.bible), maxTokens: 12000, timeoutMs: 400_000, temperature: 0.3, reasoning: 'low', model });
     cost += audit.cost;
     const problems = (Array.isArray(audit.value?.problems) ? audit.value.problems : []).slice(0, 10).map(item => ({ where: text(item?.where, 120), problem: text(item?.problem, 400), fix: text(item?.fix, 400) })).filter(item => item.problem);
     out.audit = { problems };
     if (problems.length) {
-      const again = await call({ step: 'novel-bible', system: built.system, user: `${built.user}\n\nYOUR EARLIER BIBLE:\n${JSON.stringify(made.value)}\n\nA SCEPTICAL READER FOUND THESE HOLES:\n${problems.map(item => `- ${item.where}: ${item.problem} ${item.fix}`).join('\n')}\n\nWrite the whole bible again in the same shape, keeping what works and closing every hole.`, maxTokens: 24000, reasoning: 'medium', temperature: 0.7, model });
+      const again = await call({ step: 'novel-bible', system: built.system, user: `${built.user}\n\nYOUR EARLIER BIBLE:\n${JSON.stringify(made.value)}\n\nA SCEPTICAL READER FOUND THESE HOLES:\n${problems.map(item => `- ${item.where}: ${item.problem} ${item.fix}`).join('\n')}\n\nWrite the whole bible again in the same shape, keeping what works and closing every hole.`, maxTokens: 32000, timeoutMs: 600_000, reasoning: 'medium', temperature: 0.7, model });
       cost += again.cost;
       try { out.bible = cleanBible(again.value); out.audit.rebuilt = true; } catch (error) { out.audit.rebuildError = String(error.message || error).slice(0, 200); }
     }
