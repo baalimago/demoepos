@@ -651,9 +651,12 @@ function placeSays(page) {
       const tries = [
         [cx - w / 2, face.y0 - h - gap], [face.x0 - w * 0.85, face.y0 - h - gap], [face.x1 - w * 0.15, face.y0 - h - gap],
         [face.x0 - w - gap, face.y0 - h * 0.2], [face.x1 + gap, face.y0 - h * 0.2],
+        [face.x0 - w - gap, face.y1 - h], [face.x1 + gap, face.y1 - h], [(W - w) / 2, H * 0.04],
         [line.side === 'right' ? W * 0.96 - w : W * 0.04, H * 0.05], [line.side === 'right' ? W * 0.04 : W * 0.96 - w, H * 0.05],
       ].map(([tx, ty]) => [Math.max(W * 0.015, Math.min(W * 0.985 - w, tx)), Math.max(H * 0.02, Math.min(H * 0.98 - h, ty))]);
-      [x, y] = tries.find(([tx, ty]) => inside(tx, ty, w, h) && !hits(tx, ty, w, h)) || tries[0];
+      // The first spot clear of every face; failing that, the one covering the least face.
+      const cover = (tx, ty) => faces.reduce((sum, f) => sum + Math.max(0, Math.min(tx + w, f.x1 + pad) - Math.max(tx, f.x0 - pad)) * Math.max(0, Math.min(ty + h, f.y1 + pad) - Math.max(ty, f.y0 - pad)), 0);
+      [x, y] = tries.find(([tx, ty]) => inside(tx, ty, w, h) && !hits(tx, ty, w, h)) || [...tries].sort((a, b) => cover(...a) - cover(...b))[0];
     } else { x = line.side === 'right' ? W * 0.96 - w : line.side === 'left' ? W * 0.04 : (W - w) / 2; y = H * 0.06; }
     say.classList.add('placed');
     say.style.left = `${(x / W) * 100}%`; say.style.top = `${(y / H) * 100}%`;
