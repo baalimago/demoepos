@@ -87,7 +87,7 @@ export function shareTags(share, origin, n) {
   // No chapter picture yet (a new story, the founding vote): the logo card stands in.
   const image = share?.image || { src: '/og-default.png', w: 1200, h: 630, type: 'image/png' };
   {
-    const alt = share?.image ? `Comic art from ${share.story.title}, chapter ${share.imageOf}` : 'The Demoepos logo: an open book with a ballot on one page and comic panels on the other';
+    const alt = share?.image ? `Comic art from ${share.story.title}, chapter ${share.imageOf}` : 'The Demoepos logo: an inked open book, a ticked ballot on one page and comic panels on the other';
     tags.push(
       `<meta property="og:image" content="${esc(origin + image.src)}">`,
       `<meta property="og:image:type" content="${image.type || 'image/jpeg'}">`,

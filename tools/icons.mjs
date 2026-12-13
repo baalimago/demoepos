@@ -9,7 +9,6 @@ const require = createRequire(import.meta.url);
 const { chromium } = require('playwright');
 const pub = join(import.meta.dirname, '..', 'public');
 const icon = readFileSync(join(pub, 'icon.svg'), 'utf8');
-const square = icon.replace(/rx="112"/, 'rx="0"'); // iOS and Android round the corners themselves
 const font = process.argv[2] ? `@font-face{font-family:Display;src:url(data:font/woff2;base64,${readFileSync(process.argv[2]).toString('base64')})}` : '';
 const svgUrl = svg => `data:image/svg+xml;base64,${Buffer.from(svg).toString('base64')}`;
 
@@ -22,8 +21,10 @@ async function shot(html, w, h, file) {
   await page.close();
 }
 const img = (svg, size) => `<img src="${svgUrl(svg)}" width="${size}" height="${size}" style="display:block">`;
+// iOS wants an opaque square (it rounds the corners itself): the icon on a night tile.
+const tile = (svg, size, inset) => `<div style="width:${size}px;height:${size}px;background:#0b1622;display:flex;align-items:center;justify-content:center">${img(svg, Math.round(size * inset))}</div>`;
 await shot(img(icon, 32), 32, 32, 'favicon-32.png');
-await shot(img(square, 180), 180, 180, 'apple-touch-icon.png');
+await shot(tile(icon, 180, 0.78), 180, 180, 'apple-touch-icon.png');
 await shot(img(icon, 192), 192, 192, 'icon-192.png');
 await shot(img(icon, 512), 512, 512, 'icon-512.png');
 await shot(`<style>${font}</style>
