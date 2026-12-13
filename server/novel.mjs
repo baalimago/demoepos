@@ -78,7 +78,7 @@ const genreLines = genre => {
 // page, but the reason is there. The bible keeps a chain of five whys for everything the story
 // leans on, an auditor tries to break the chains, and the writer may only add events that have one.
 export const WHY_RULES = [
-  'CAUSALITY AND INNER CONSISTENCY. These are old principles; follow them as the writers who named them meant:',
+  'VERISIMILITUDE ABOVE ALL. The story must have the appearance of truth: believable on its own terms, people acting for understandable reasons, events following from causes, the world keeping its own rules. A story that is not verisimilar is not acceptable, however exciting. It rests on these old principles; follow them as the writers who named them meant:',
   '- Plot is causality (E. M. Forster, Aspects of the Novel): "the king died and then the queen died" is a story; "the queen died of grief" is a plot. Every event happens BECAUSE of something, never just AND THEN.',
   '- But and therefore (Trey Parker and Matt Stone): scenes are joined by "but" and "therefore", never "and then".',
   '- The inner consistency of reality (J. R. R. Tolkien, On Fairy-Stories): an invented world earns belief only if it obeys its own laws everywhere. A law, a distance, a price or a custom that holds in one place holds in all.',
@@ -201,7 +201,7 @@ export function bibleBrief(bible) {
 export function auditPrompt(bible) {
   return {
     system: [
-      'You are a sharp, sceptical reader and a continuity editor. Below are the private notes of a serial novel. Try to break its logic.',
+      'You are a sharp, sceptical reader and a continuity editor. Below are the private notes of a serial novel. Try to break its verisimilitude: its logic, its causes and its consistency.',
       '- Do any two why-chains, or a chain and the truth, the rules or the people, contradict each other?',
       '- Does any step not really cause the one before it, or end in "because the plot needs it"?',
       '- What obvious question would a reader ask that nothing answers (why not go to the guard, why now, why this person, how did they know, who benefits)?',
@@ -243,7 +243,7 @@ export function chapterPrompt(bible, { n, memory = null, previous = '', audience
 // The editor reads as a stranger, against the craft list, and the writer revises once.
 export function editorPrompt(bible, prose, { n, memory = null }) {
   const system = [
-    'You are the editor of a serial novel. You read a new chapter as a reader who has only read the earlier chapters (summarised below), never the writers\' notes. Find what would make a careful adult reader lose faith or interest. Be specific and quote the text.',
+    'You are the editor of a serial novel. Your first loyalty is verisimilitude: the chapter must read as true on its own terms. You read a new chapter as a reader who has only read the earlier chapters (summarised below), never the writers\' notes. Find what would make a careful adult reader lose faith or interest. Be specific and quote the text.',
     'Check especially:',
     '- Announced plot: a sentence that states the situation or stakes in narration instead of letting a character learn it through someone or something in the scene.',
     '- Names, places, titles or customs used before the reader could know what they are.',

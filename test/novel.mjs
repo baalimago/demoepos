@@ -32,6 +32,7 @@ assert.match(cp.system, /14\. Causality and inner consistency/);
 assert.match(cp.user, /WHY-CHAINS/);
 assert.match(bp.system, /Plot is causality \(E\. M\. Forster/);
 assert.match(bp.system, /No idiot plot/);
+assert.match(bp.system, /VERISIMILITUDE ABOVE ALL/);
 assert.throws(() => cleanBible({ ...bibleRaw, causes: [] }), /why-chains/);
 assert.match(cp.user, /Weighing saffron for a cheating merchant/);
 assert.match(cp.user, /reader knows nothing/);
