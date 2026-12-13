@@ -637,11 +637,14 @@ function drawPage(chapter, panel, index) {
     if (panel.talk && panel.lines?.length) {
       const talk = el('div', 'talk');
       panel.lines.forEach((line, n) => {
-        const say = el('p', `say ${line.side === 'left' || line.side === 'right' ? line.side : 'centre'}${n ? ' later' : ''}`, line.text);
+        const say = el('p', `say ${line.side === 'left' || line.side === 'right' ? line.side : 'centre'}`, line.text);
         say.title = line.speaker;
         talk.append(say);
       });
       frame.append(talk);
+      page.classList.add('talky');
+      // A click on the picture plays the conversation again, a line at a time.
+      frame.addEventListener('click', event => { if (page.classList.contains('later')) return; event.stopPropagation(); const at = Number(page.dataset.say ?? 0), n = panel.lines.length; setTalk(page, at >= n ? 0 : at + 1); stepBar(); });
     }
     page.append(frame);
   }
@@ -782,9 +785,21 @@ function readChapters() { try { const list = JSON.parse(localStorage.getItem(rea
 function setNow(figure) { for (const other of figures()) other.classList.toggle('now', other === figure); }
 // Speech bubbles of a talk page that are still to come, and those already said.
 const nowFigure = () => figures().find(figure => figure.classList.contains('now')) || null;
-const saysLeft = figure => (figure ? [...figure.querySelectorAll('.say.later')] : []);
-const saysShown = figure => (figure ? [...figure.querySelectorAll('.say:not(.later)')] : []);
-const setSays = (figure, all) => figure.querySelectorAll('.say').forEach((say, n) => say.classList.toggle('later', !all && n > 0));
+// A talk page plays its conversation one line at a time, each line fading out as the next comes,
+// with only the picture showing; its words appear when the talk is over (Lorentz 2026-12-13:
+// what is said is transient). figure.dataset.say: the line showing, or the line count when done.
+const talkCount = figure => (figure ? figure.querySelectorAll('.say').length : 0);
+const talkAt = figure => Number(figure?.dataset.say ?? talkCount(figure));
+function setTalk(figure, at) {
+  const n = talkCount(figure);
+  if (!n) return;
+  figure.dataset.say = String(Math.max(0, Math.min(n, at)));
+  figure.querySelectorAll('.say').forEach((say, i) => say.classList.toggle('on', i === Number(figure.dataset.say)));
+  figure.classList.toggle('talk-pending', Number(figure.dataset.say) < n);
+}
+const talkAhead = figure => talkCount(figure) > 0 && talkAt(figure) < talkCount(figure);
+const talkBehind = figure => talkCount(figure) > 0 && talkAt(figure) > 0;
+const setSays = (figure, all) => setTalk(figure, all ? talkCount(figure) : 0);
 function stepBar() {
   let bar = $('step');
   if (!bar) {
@@ -794,7 +809,7 @@ function stepBar() {
     const again = el('button', 'step-all step-replay', 'Replay panel by panel'); again.type = 'button'; again.onclick = () => replayChapter();
     bar.append(next, all, again); document.body.append(bar);
   }
-  const all = figures(), waiting = all.some(figure => figure.classList.contains('later')) || saysLeft(nowFigure()).length > 0;
+  const all = figures(), waiting = all.some(figure => figure.classList.contains('later')) || talkAhead(nowFigure());
   bar.hidden = arranging || !$('chapter') || $('chapter').hidden || all.length < 2;
   bar.querySelector('.step-next').hidden = !waiting;
   bar.querySelector('.step-all:not(.step-replay)').hidden = !waiting;
@@ -835,12 +850,13 @@ function bigMoment(figure) {
 }
 function stepPanel(by) {
   const current = nowFigure();
-  if (by > 0 && saysLeft(current).length) { saysLeft(current)[0].classList.remove('later'); stepBar(); return; }
-  if (by < 0 && saysShown(current).length > 1) { saysShown(current).at(-1).classList.add('later'); stepBar(); return; }
+  if (by > 0 && talkAhead(current)) { setTalk(current, talkAt(current) + 1); stepBar(); return; }
+  if (by < 0 && talkBehind(current)) { setTalk(current, talkAt(current) - 1); stepBar(); return; }
   const all = figures(), count = all.filter(figure => !figure.classList.contains('later')).length;
   if (by > 0 && count < all.length) {
     const next = all[count];
     next.classList.remove('later');
+    setTalk(next, 0);
     setNow(next);
     bigMoment(next);
     if (count + 1 === all.length) revealAll({ says: false }), setNow(next);
@@ -1429,10 +1445,10 @@ document.addEventListener('keydown', event => {
   // (Lorentz 2026-12-13: the left arrow should move back a panel).
   if (key === 'ArrowLeft' || key === 'a') {
     const all = figures(), count = all.filter(figure => !figure.classList.contains('later')).length;
-    if (!arranging && ((count > 1 && all[count - 1].classList.contains('now')) || saysShown(nowFigure()).length > 1)) { event.preventDefault(); stepPanel(-1); }
+    if (!arranging && ((count > 1 && all[count - 1].classList.contains('now')) || talkBehind(nowFigure()))) { event.preventDefault(); stepPanel(-1); }
     else if (shown > 1) go(shown - 1);
   } else if (key === 'ArrowRight' || key === 'd') {
-    if (!arranging && (figures().some(figure => figure.classList.contains('later')) || saysLeft(nowFigure()).length)) { event.preventDefault(); stepPanel(1); }
+    if (!arranging && (figures().some(figure => figure.classList.contains('later')) || talkAhead(nowFigure()))) { event.preventDefault(); stepPanel(1); }
     else if (shown < last) go(shown + 1);
   }
   else if (key === 'Home' && last && shown !== 1) { event.preventDefault(); go(1); }
