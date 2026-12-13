@@ -183,7 +183,7 @@ export function startStub({ fail = () => false, anatomy = () => false, creature 
         const verdict = { pick: 2, why: 'Sitting still is what frightened people in a small boat do.', fixes: ['Odo keeps his burned hand out of the water.'] };
         return reply(200, { id: 'gen-judge', model: body.model, choices: [{ message: { content: JSON.stringify(verdict) } }], usage: { prompt_tokens: 800, completion_tokens: 40, total_tokens: 840, cost: 0.001 } });
       }
-      if (/You are the editor of a community-voted comic/.test(body.messages[0].content)) {
+      if (/You are the editor of a comic/.test(body.messages[0].content)) {
         // The lean editor: one caption fixed in panel 3, a must list for every panel (one too long), nothing else.
         const verdict = { panels: [
           { n: 1, problems: [], caption: '', lines: null, picture: '', must: ['Mara and Odo sit in one small skiff beside the bell tower.', 'The lantern glows blue in Mara\'s lap.'] },

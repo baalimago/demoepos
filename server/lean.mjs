@@ -29,8 +29,8 @@ export const pipelineOf = story => (PIPELINES.includes(story?.pipeline) ? story.
 export function coursePrompt(situation) {
   return {
     system: [
-      'You plan one chapter of a community-voted comic before it is written. From the situation below, sketch 3 genuinely different courses the chapter could take, then pick the one that would most plausibly happen.',
-      'Each course is 2 to 4 plain sentences: what happens, in order; what the people do about their problems using what they actually have and know; what it costs or changes. What the readers decided and the dice are fixed and happen in every course.',
+      'You plan one chapter of a comic before it is written. From the situation below, sketch 3 genuinely different courses the chapter could take, then pick the one that would most plausibly happen.',
+      'Each course is 2 to 4 plain sentences: what happens, in order; what the people do about their problems using what they actually have and know; what it costs or changes. The given events and fortune are fixed and happen in every course.',
       'The three courses are different KINDS of scene, not three versions of one escape, and each is the kind of scene the story\'s genre (given in the situation) is made of. A mystery chapter is about clues and people, a slice-of-life chapter about a day in a life, a romance about the two of them. Bring in a chase, a pursuer or a trip only if the situation already has one and it plainly continues.',
       'Pick the one that fits the genre best and that would most plausibly happen, like a practical adult who knows how the physical world works: the state of the world (hour, weather, place, supplies, each person\'s condition) decides. People do the obvious, sensible thing first; harm and rescue take as long as they really would; nothing happens only because the plot wants it. A course where little happens can be the right one.',
       'Reply with one JSON object only: { "courses": [ "...", "...", "..." ], "pick": 1, "why": "one sentence", "fixes": [ up to 2 short corrections the chosen course still needs, or empty ] }',
@@ -55,25 +55,25 @@ export function editorPrompt({ before = '', state = '', marks = [], picks = [], 
   const asking = Boolean(script.questions?.length);
   return {
     system: [
-      'You are the editor of a community-voted comic. You did not write this chapter and you are hard to please, but you change as little as you can. Read the three panels in order as a stranger who sees only the pictures, captions and spoken lines.',
+      'You are the editor of a comic. You did not write this chapter and you are hard to please, but you change as little as you can. Read the three panels in order as a stranger who sees only the pictures, captions and spoken lines.',
       'Fix, in the fewest words:',
       '1. Logic: an action with no reason the page gives; someone ignoring what is plainly in front of them; luck or a convenience that makes a danger miss; a person or thing that changes place, holder or state between panels with nothing shown or said; something hidden shown openly; anything that contradicts what was true at the start.',
       '2. Danger: a danger close in one panel and missing in the next without the page saying where it went; a calm or idle reaction beside something that can hurt them, with no reason given.',
       '3. Place: the picture text and caption must put each person where STAGING puts them (the same area and roughly the same spot). Chapter 8 had the gnome "on the shelter bench" in the picture while STAGING put it 12 m east on the street. Rewrite the words to match STAGING, never the other way round.',
       '4. Camera: for panels with CAMERA FACTS (worked out from the floor plan in code, always true), any picture text or must item that shows what the camera cannot see, swaps left and right or near and far, puts the camera\'s own area "behind" the people, or needs the face of someone whose back is to the camera. Say how it looks from this camera instead.',
       asking
-        ? '5. The vote: three questions about different things, each with three short one-sentence alternatives that could all plausibly happen next, are really different, and can each happen together with any alternative of the other questions. Rewrite only an alternative that fails this.'
-        : '5. The vote: is there an obvious free way out a practical adult would take? Are the prices real and lasting? Rewrite only an option that fails this.',
+        ? '5. What could happen next: three questions about different things, each with three short one-sentence alternatives that could all plausibly happen next, are really different, and can each happen together with any alternative of the other questions. Rewrite only an alternative that fails this.'
+        : '5. The dilemma: is there an obvious free way out a practical adult would take? Are the prices real and lasting? Rewrite only an option that fails this.',
       `6. ${MUST_RULE}`,
       'A panel\'s caption, lines and picture must tell the same moment. Never take out of the picture someone the caption or lines say is acting there: if the camera facts say they cannot be seen, rewrite the caption and lines too so they only say what the picture shows (chapter 7 kept "Trundle nudges her boot" in the caption of a picture with no Trundle).',
-      'What the readers decided and the dice are fixed and must still happen. Never move anyone: STAGING is fixed. Keep speakers the same. Caption under 160 characters, each line under 120, picture under 500, each must item under 160.',
+      'The given events and fortune are fixed and must still happen. Never move anyone: STAGING is fixed. Keep speakers the same. Caption under 160 characters, each line under 120, picture under 500, each must item under 160.',
       'Reply with one JSON object only: { "panels": [ { "n": 1, "problems": [ "short" ], "caption": "rewritten or empty", "lines": [ { "speaker": "...", "text": "..." } ] or null, "picture": "rewritten or empty", "must": [ "..." ] } ], ' + (asking ? '"questions": [ { "n": 1, "options": [ "...", "...", "..." ] } ] or null' : '"options": [ { "label": "...", "detail": "..." } ] or null') + ' }. Always send "must" for every panel (the list as it should be). Leave caption, lines and picture empty or null where they hold up.',
     ].join('\n'),
     user: [
       before ? `THE CHAPTER BEFORE, IN SHORT: ${before}` : '',
       state ? `TRUE AT THE START OF THIS CHAPTER: ${state}` : '',
       marks.length ? `STILL TRUE FROM EARLIER CHAPTERS:\n${marks.map(mark => `- ${mark}`).join('\n')}` : '',
-      picks.length ? `WHAT THE READERS DECIDED (fixed):\n${picks.map(pick => `- ${pick}`).join('\n')}` : '',
+      picks.length ? `WHAT MUST HAPPEN IN THIS CHAPTER (fixed):\n${picks.map(pick => `- ${pick}`).join('\n')}` : '',
       `THE CHAPTER, "${script.title}":`,
       ...panels.map(panel => [
         `PANEL ${panel.n} (${panel.size} shot)`,
@@ -85,8 +85,8 @@ export function editorPrompt({ before = '', state = '', marks = [], picks = [], 
         `must:\n${panel.must.map(item => `- ${item}`).join('\n') || '- (none)'}`,
       ].filter(Boolean).join('\n')),
       asking
-        ? `THE VOTE:\n${script.questions.map((ask, index) => `Question ${index + 1}, about ${ask.about}:\n${ask.options.map(option => `- ${option.label}`).join('\n')}`).join('\n')}`
-        : script.options?.length ? `THE VOTE: ${script.dilemma}\n${script.options.map(option => `- ${option.label}: ${option.detail}`).join('\n')}` : '',
+        ? `WHAT COULD HAPPEN NEXT:\n${script.questions.map((ask, index) => `Question ${index + 1}, about ${ask.about}:\n${ask.options.map(option => `- ${option.label}`).join('\n')}`).join('\n')}`
+        : script.options?.length ? `THE DILEMMA: ${script.dilemma}\n${script.options.map(option => `- ${option.label}: ${option.detail}`).join('\n')}` : '',
     ].filter(Boolean).join('\n\n'),
   };
 }

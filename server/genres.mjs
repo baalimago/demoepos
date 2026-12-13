@@ -140,7 +140,7 @@ export function genreBrief(story, recentKinds = []) {
     `- Kinds of chapter this genre is made of (pick one, or another of the same family): ${g.scenes.join('; ')}.`,
     recentKinds.length ? `- The last chapters were: ${recentKinds.join('; ')}. Make this one a different kind from the last one.` : '',
     `- A big ("peak") chapter in this genre is ${g.peak}.`,
-    `- What readers vote on, usually: ${g.vote}.`,
+    `- What the questions at the end of a chapter are usually about: ${g.vote}.`,
     `- ${g.avoid}`,
     g.danger ? '' : '- Bodily danger is not what this story is about. Do not invent a threat, a pursuer or an escape to make a chapter exciting; tension comes from people, secrets, feelings and choices.',
   ].filter(Boolean).join('\n');

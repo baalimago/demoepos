@@ -201,10 +201,11 @@ try {
   assert.ok(chosen.d20 >= 1 && chosen.d20 <= 20);
   assert.equal((await vote(1, 0, b.cookie)).status, 409); // the old poll is closed
   const narrator = stub.calls.slice(callsBefore).find(call => call.path.endsWith('/chat/completions')).body.messages[1].content;
-  assert.match(narrator, /THE READERS VOTED: "Douse the lantern in the bilge"/);
+  assert.match(narrator, /WHAT THE HEROES DO: "Douse the lantern in the bilge"/);
   assert.match(narrator, /LASTING CONSEQUENCES OF EARLIER CHOICES[^]*\(chapter 1\) Odo's oar hand is burned/); // what a choice cost is carried forward
   assert.match(narrator, /TEMPO IS YOURS|THIS IS A QUIET CHAPTER|THIS CHAPTER BUILDS/);
-  assert.match(narrator, new RegExp(`d20 = ${chosen.d20}`));
+  assert.ok(narrator.includes(`FORTUNE: ${chosen.outcome}`));
+  assert.doesNotMatch(narrator, /d20|readers? (voted|decided)|community-voted/); // the narrator is not told how the events were chosen
   assert.match(narrator, /Fact from chapter 1/);
 
   // Painter down: the chapter still publishes, over the previous art, marked late.

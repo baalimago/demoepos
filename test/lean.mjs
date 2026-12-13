@@ -28,7 +28,7 @@ try {
   assert.match(course[0].body.messages[0].content, /then pick the one that would most plausibly happen/);
   for (const gone of [/judge of realism/, /sceptical, practical reader/, /You are the logic editor/, /You are the shot checker/]) assert.equal(system(gone).length, 0, String(gone));
   assert.equal(system(/You are the narrator/).length, 1);
-  const editor = system(/You are the editor of a community-voted comic/);
+  const editor = system(/You are the editor of a comic/);
   assert.equal(editor.length, 1);
   assert.match(editor[0].body.messages[1].content, /PANEL 3[^]*must:/);
 

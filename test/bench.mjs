@@ -56,7 +56,7 @@ try {
   assert.deepEqual(run.chapters.map(chapter => chapter.n), [1, 2]);
   assert.deepEqual(run.overrides, { vision: 'google/some-vision' }); // a malformed model id is dropped
   // Six panels painted from the hand-written text with the floor plan; no narrator, planner or designer.
-  for (const gone of [/You are the narrator/, /You plan one chapter/, /You are the level designer/, /You are the editor of a community-voted comic/]) assert.equal(system(gone).length, 0, String(gone));
+  for (const gone of [/You are the narrator/, /You plan one chapter/, /You are the level designer/, /You are the editor of a comic/]) assert.equal(system(gone).length, 0, String(gone));
   const paints = stub.calls.filter(item => item.path.endsWith('/images') && /One panel of a comic/.test(item.body.prompt));
   assert.equal(paints.length, 6);
   assert.match(paints[0].body.prompt, /Ines wears her grey jumper/);

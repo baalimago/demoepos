@@ -70,11 +70,11 @@ try {
   assert.equal(chosen.by, 'director');
   assert.deepEqual(view.chapters[0].poll.questions.map(question => question.winner), [1, 2, 2]);
   assert.deepEqual(view.chapters[0].poll.questions[0].options.map(option => option.votes), [0, 2, 0]);
-  const narrator = stub.calls.filter(item => item.path.endsWith('/chat/completions') && /narrator of a community-voted/.test(item.body.messages[0].content)).at(-1).body;
-  assert.match(narrator.messages[0].content, /THE VOTE\. Readers do not choose a plan/);
+  const narrator = stub.calls.filter(item => item.path.endsWith('/chat/completions') && /narrator of a /.test(item.body.messages[0].content)).at(-1).body;
+  assert.match(narrator.messages[0].content, /WHAT COULD HAPPEN NEXT\. After the panels/);
   // The state of the world is carried from chapter to chapter, and readers see the hour and the weather.
   assert.match(narrator.messages.at(-1).content, /THE STATE OF THE WORLD NOW[^]*- When: dusk, day 1\n- Weather and temperature: cold drizzle, about 5 degrees[^]*- Odo: burned hand, frightened/);
-  assert.match(stub.calls.find(item => /narrator of a community-voted/.test(item.body.messages?.[0]?.content || '')).body.messages.at(-1).content, /THE STATE OF THE WORLD is not written down yet/);
+  assert.match(stub.calls.find(item => /narrator of a /.test(item.body.messages?.[0]?.content || '')).body.messages.at(-1).content, /THE STATE OF THE WORLD is not written down yet/);
   assert.deepEqual(view.chapters[0].conditions, { when: 'dusk, day 1', weather: 'cold drizzle, about 5 degrees' });
   assert.equal(state.story.state.people.length, 2);
   // The judge chose the second of three courses, and the narrator was told to follow it.
@@ -84,7 +84,7 @@ try {
   assert.equal(judged.temperature, 0.1);
   assert.equal(state.chapters[0].plan.pick, 2);
   assert.match(narrator.messages.at(-1).content, /PAGE LAYOUT FOR THIS CHAPTER: panel 1 is portrait \(4:5\), panel 2 is landscape \(16:9\), panel 3 is landscape/);
-  assert.match(narrator.messages.at(-1).content, /THE READERS DECIDED WHAT HAPPENS NEXT[^]*1\. \(The lantern\) Mara throws the lantern overboard\.[^]*3\. \(Odo\) Odo laughs at the whole thing\.[^]*FORTUNE: d20 = \d+/);
+  assert.match(narrator.messages.at(-1).content, /WHAT HAPPENS IN THIS CHAPTER[^]*1\. \(The lantern\) Mara throws the lantern overboard\.[^]*3\. \(Odo\) Odo laughs at the whole thing\.[^]*FORTUNE: [a-z]/);
   assert.equal((await call('/api/vote', { chapter: 1, question: 0, option: 0 }, first.cookie)).status, 409); // that poll is closed
 
   // The narrator's reply is held to the format: three questions of three one-sentence alternatives.

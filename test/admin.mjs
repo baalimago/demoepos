@@ -114,7 +114,7 @@ try {
   assert.match(prompt, /Build toward a drowned fleet/);
   assert.match(prompt, /A storm hits\./);
   assert.match(prompt, /Keep it wet\./);
-  assert.match(prompt, /THE READERS VOTED: "Sink the skiff on purpose"/);
+  assert.match(prompt, /WHAT THE HEROES DO: "Sink the skiff on purpose"/);
 
   // Readers do not see a draft, cannot vote on it, and the tick does not publish it.
   let view = await story();
@@ -288,7 +288,7 @@ try {
   assert.equal(state.pitch.needs, 0.6); // rolling again is harder now
   assert.deepEqual(state.pitch.history.map(item => [item.n, item.decision, item.by, item.roll]), [[1, 'reroll', 'readers', 1]]);
   const second = stub.calls.slice(beforeReroll).find(call => /world-builder/.test(call.body.messages?.[0]?.content || ''));
-  assert.match(second.body.messages[1].content, /THE READERS TURNED DOWN THIS EARLIER PITCH[^]*"The Brass Meridian"/);
+  assert.match(second.body.messages[1].content, /THIS EARLIER PITCH FROM THE SAME CHOICES WAS TURNED DOWN[^]*"The Brass Meridian"/);
   assert.equal((await story()).pitch.total, 0); // a new pitch, a new vote
   // A tie is not enough to roll again on pitch 2 (it needs more than 60%); the director just runs with it.
   assert.equal((await call('/api/admin/pitch/proceed', {})).status, 200);
@@ -307,9 +307,9 @@ try {
   const builder = made.find(call => /world-builder/.test(call.body.messages?.[0]?.content || ''));
   assert.match(builder.body.messages[1].content, /The age \(When does it happen\?\) The age of steam\./);
   assert.match(builder.body.messages[1].content, /A character \(Is there someone who must be in it\?\) A one-eyed ship's cat\. Called Admiral/);
-  assert.match(builder.body.messages[0].content, /The readers asked for a particular character/);
+  assert.match(builder.body.messages[0].content, /The choices ask for a particular character/);
   assert.match(builder.body.messages[0].content, /Do not describe the drawing style/);
-  const narrator = made.find(call => /narrator of a community-voted/.test(call.body.messages?.[0]?.content || ''));
+  const narrator = made.find(call => /narrator of a /.test(call.body.messages?.[0]?.content || ''));
   assert.match(narrator.body.messages[1].content, /THE HEROES' OBJECTIVE: Steal back the Meridian Clock/);
   assert.match(narrator.body.messages[1].content, /RULES OF THIS WORLD[^]*Magic is rare and always costs the user a memory\./);
   assert.match(made.find(call => /Character model sheet/.test(call.body.prompt || '')).body.prompt, /clockwork heron/);
@@ -320,7 +320,7 @@ try {
   assert.equal(page.story.premise.length, 13);
   assert.match(narrator.body.messages[1].content, /THE GENRE: [A-Z]/); // the genre won by chance and its playbook reaches the narrator
   assert.match(page.story.backstory, /sold the city its hours/);
-  assert.match(narrator.body.messages[1].content, /BACKSTORY \(readers have seen this\)[^]*This is the first chapter/);
+  assert.match(narrator.body.messages[1].content, /BACKSTORY \(shown on the page before chapter 1\)[^]*This is the first chapter/);
   assert.equal((await ballot({ pitch: 'proceed' }, one.cookie)).status, 409); // and so is the pitch
   assert.ok((await call('/api/admin/state')).body.costs.recent.some(entry => entry.step === 'genesis' && entry.costUsd === 0.02));
   assert.ok(!JSON.stringify(page).includes('"look"')); // the painter's notes stay behind
