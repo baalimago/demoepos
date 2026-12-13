@@ -372,9 +372,9 @@ body.arranging .frame { cursor: default; }
 /* Weather and particles are drawn live on a canvas by fx.js. */
 .frame canvas.fx { width: 100%; height: 100%; display: block; }
 @media (prefers-reduced-motion: no-preference) {
-  .frame .art img { animation: drift-a 13s ease-in-out infinite alternate; transform-origin: 50% 50%; will-change: transform; }
-  .frame .art.drift-1 img { animation-name: drift-b; animation-duration: 16s; }
-  .frame .art.drift-2 img { animation-name: drift-c; animation-duration: 14s; }
+  .frame .art img, .frame .art .wl { animation: drift-a 13s ease-in-out infinite alternate; transform-origin: 50% 50%; will-change: transform; }
+  .frame .art.drift-1 img, .frame .art.drift-1 .wl { animation-name: drift-b; animation-duration: 16s; }
+  .frame .art.drift-2 img, .frame .art.drift-2 .wl { animation-name: drift-c; animation-duration: 14s; }
   .fx-rain { background-image: repeating-linear-gradient(100deg, transparent 0 7px, rgba(215,230,255,.38) 7px 8.5px, transparent 8px 19px); background-size: 140px 140px; animation: fall-rain .45s linear infinite; }
   .fx-snow { background-image: radial-gradient(circle, rgba(255,255,255,.85) 0 1.6px, transparent 2px), radial-gradient(circle, rgba(255,255,255,.6) 0 1.1px, transparent 1.5px), radial-gradient(circle, rgba(255,255,255,.75) 0 2.2px, transparent 2.6px); background-size: 97px 113px, 61px 71px, 157px 181px; animation: fall-snow 9s linear infinite; }
   .fx-dust { background-image: radial-gradient(circle, rgba(255,230,180,.8) 0 1.6px, transparent 2.1px), radial-gradient(circle, rgba(255,230,180,.6) 0 1.2px, transparent 1.7px); background-size: 131px 149px, 83px 67px; animation: float-dust 12s linear infinite; }
@@ -645,3 +645,8 @@ body.reading .cover { padding-top: 24px; margin-top: 28px; }
 @keyframes say-in { from { opacity: 0; transform: translateY(4px) scale(.96); } to { opacity: 1; transform: none; } }
 @media (prefers-reduced-motion: reduce) { .page-art .say { animation: none; } }
 @media (max-width: 620px) { .page-art .say { max-width: 60%; font-size: 12px; } }
+
+/* Running water in a picture shimmers: the same picture, rippled through an SVG filter, in a soft-edged box. */
+.frame .art .wl { position: absolute; inset: 0; pointer-events: none; transform-origin: 50% 50%; }
+.frame .art .water { position: absolute; background-repeat: no-repeat; filter: url(#ripple); -webkit-mask-image: radial-gradient(ellipse closest-side, #000 55%, transparent 100%); mask-image: radial-gradient(ellipse closest-side, #000 55%, transparent 100%); }
+@media (prefers-reduced-motion: reduce) { .frame .art .wl { display: none; } }

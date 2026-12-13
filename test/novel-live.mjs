@@ -54,6 +54,11 @@ try {
   assert.equal(chapter.panels[2].talk, true);
   assert.deepEqual(chapter.panels[2].lines.map(line => line.side), ['left', 'right', 'left']);
   assert.equal(chapter.panels[0].talk, undefined);
+  // One cheap look at the sheet gives the pictures their moving effects and running water.
+  assert.deepEqual(chapter.panels[0].water, [0.1, 0.6, 0.7, 0.98]);
+  assert.equal(chapter.panels[0].fx.kind, 'fog');
+  assert.equal(chapter.panels[2].fx.kind, 'rain'); // the talk page is the second picture
+  assert.equal(chapter.panels[2].energy, 'tense');
   assert.match(chapter.panels[0].caption, /^Ines weighed the saffron/);
   assert.equal(chapter.panels[0].lines[0].text, 'Light by three grains.');
   assert.equal(view.ballot.questions.length, 3);

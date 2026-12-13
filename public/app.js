@@ -593,6 +593,23 @@ function drawChapter(chapter) {
 // A page of a picture-book chapter (novel mode): a passage of the story, its dialogue, and now
 // and then a picture. Two pictures a chapter keep a chapter within its budget. The page steps in
 // like a panel; it has no lettering on a picture, so letter() leaves it alone.
+// A box of running water: the same picture inside the box, rippled by an SVG filter (made once).
+function waterLayer(src, box) {
+  if (!document.getElementById('ripple')) {
+    const holder = document.createElement('div');
+    holder.innerHTML = '<svg width="0" height="0" style="position:absolute" aria-hidden="true"><filter id="ripple" x="-5%" y="-5%" width="110%" height="110%"><feTurbulence type="fractalNoise" baseFrequency="0.006 0.045" numOctaves="2" seed="4"><animate attributeName="baseFrequency" dur="6s" values="0.006 0.045;0.008 0.06;0.006 0.045" repeatCount="indefinite"/></feTurbulence><feDisplacementMap in="SourceGraphic" scale="6"/></filter></svg>';
+    document.body.append(holder.firstChild);
+  }
+  const [x0, y0, x1, y1] = box, w = x1 - x0, h = y1 - y0;
+  const layer = el('div', 'wl'), water = el('div', 'water');
+  Object.assign(water.style, {
+    left: `${x0 * 100}%`, top: `${y0 * 100}%`, width: `${w * 100}%`, height: `${h * 100}%`,
+    backgroundImage: `url("${src}")`, backgroundSize: `${100 / w}% ${100 / h}%`,
+    backgroundPosition: `${w < 1 ? (x0 / (1 - w)) * 100 : 0}% ${h < 1 ? (y0 / (1 - h)) * 100 : 0}%`,
+  });
+  layer.append(water);
+  return layer;
+}
 function drawPage(chapter, panel, index) {
   const page = el('figure', 'panel wide page');
   if (panel.image || panel.placeholder) {
@@ -601,7 +618,16 @@ function drawPage(chapter, panel, index) {
       const img = el('img');
       if (panel.image.srcset) { img.srcset = panel.image.srcset; img.sizes = '(max-width: 1000px) 100vw, 950px'; }
       img.src = panel.image.src; img.alt = `Chapter ${chapter.n}, picture on page ${index + 1}`; img.loading = index === 0 ? 'eager' : 'lazy';
-      frame.append(img);
+      // The comic's immersion on a book page (Lorentz 2026-12-13): the picture drifts, its lights
+      // glow, weather and particles move over it, and running water shimmers.
+      const art = el('div', `art drift-${index % 3}`);
+      page.classList.add(`energy-${panel.energy || 'calm'}`);
+      art.append(img);
+      if (!calm) {
+        if (panel.water) art.append(waterLayer(panel.image.src, panel.water));
+        addFx(page, art, panel.fx, null, panel.ground, panel.ledges, null);
+      }
+      frame.append(art);
     } else {
       frame.classList.add('blank', 'to-paint');
       frame.append(el('p', 'placeholder', panel.placeholder));

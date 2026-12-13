@@ -914,7 +914,7 @@ async function runChapter({ owner, log }) {
     chapter.images = chapter.images || chapter.script.panels.map(() => null);
     // No picture check: a page's words sit under its picture, so there are no faces to keep
     // clear, and the check cost more than the painting (4 looks, $0.13, on The Cold Tin ch1).
-    chapter.visions = chapter.script.panels.map(() => ({ subjects: [], anatomy: [], skipped: true }));
+    chapter.visions = chapter.visions && chapter.visions.length === chapter.script.panels.length && chapter.visions.every(Boolean) ? chapter.visions : chapter.script.panels.map(() => ({ subjects: [], anatomy: [], skipped: true }));
     chapter.artDone = true;
     saveChapter(SID(), chapter);
   }
@@ -1049,7 +1049,7 @@ async function runRepaint({ owner, log }, n = null, only = null, wish = '') {
     await paintNovel(story, chapter, (step, error) => { failed = error; }, log);
     fence(owner);
     if (failed) throw failed;
-    saveChapter(SID(), { ...loadChapter(SID(), chapter.n), images: chapter.images, grid: chapter.grid, visions: chapter.script.panels.map(() => ({ subjects: [], anatomy: [], skipped: true })) });
+    saveChapter(SID(), { ...loadChapter(SID(), chapter.n), images: chapter.images, grid: chapter.grid, visions: chapter.visions || chapter.script.panels.map(() => ({ subjects: [], anatomy: [], skipped: true })) });
     return { chapter: chapter.n, repainted: chapter.images.filter(Boolean).length };
   }
   if (only != null && !chapter.script.panels[only]) return { skipped: true };
@@ -1104,6 +1104,35 @@ function saveArt(n, index, art, wide = index === 0) {
   return { file, bytes: art.bytes.length, variants, model: art.model || null, costUsd: art.cost ?? null };
 }
 
+// Moving effects for the four pictures of a novel sheet, from one look at the sheet. Returns
+// [{ fx, water, energy }] in reading order, or null when the look failed (the pages then show still pictures).
+const sheetEffects = () => EFFECTS.filter(kind => !['shake', 'flash', 'none'].includes(kind));
+async function lookSheet(art, count) {
+  try {
+    const copy = makeCopy(art.bytes, 1600, 900);
+    const image = copy ? { bytes: Buffer.from(copy.bytes), mediaType: 'image/jpeg', what: 'the sheet of four pictures' } : { bytes: art.bytes, mediaType: art.mediaType, what: 'the sheet of four pictures' };
+    const reply = await chatJson({
+      step: 'look', model: CHEAP_MODEL, temperature: 0, maxTokens: 2500, image, tag: { grid: true, effects: true },
+      system: [
+        'This sheet holds four illustrations in a 2 by 2 grid: top left, top right, bottom left, bottom right. A web page will lay gentle moving effects over each picture to make it feel alive: atmosphere only, never distracting.',
+        `For each picture choose "effect": one of ${sheetEffects().join(', ')}, or "none". Pick what the painting itself shows: falling rain or snow, mist or fog, drifting dust or ash, embers over a fire, sparks, fireflies, the glare of a strong light, a flame that flickers, frost on glass, a wet sheen, darkness. "none" when nothing in it would move.`,
+        '"at": [x, y], fractions of THAT picture (0,0 top left), where the effect comes from, for embers, sparks, glare, flicker and fireflies; otherwise null. "wind": "left", "right" or null, the way smoke, rain or mist drifts. "color": "#rrggbb" of embers, sparks or fireflies as painted, else null.',
+        '"water": [x0, y0, x1, y1], fractions of that picture, a box around running or rippling water (a stream, river, sea, a pouring pan) so it can shimmer; null if there is none.',
+        '"energy": "calm", "tense" or "frantic", the mood of the picture.',
+        'Reply with one JSON object only: { "pictures": [ { "effect": "", "at": null, "wind": null, "color": null, "water": null, "energy": "calm" } ] } with four entries in reading order.',
+      ].join('\n'),
+      user: 'The sheet is attached.',
+    });
+    const list = Array.isArray(reply.value?.pictures) ? reply.value.pictures : [];
+    markCall(reply.span, { verdict: 'kept', why: `Moving effects for the ${count} pictures: ${list.slice(0, count).map(one => one?.effect || 'none').join(', ')}.` });
+    const box = raw => (Array.isArray(raw) && raw.length === 4 && raw.every(value => Number.isFinite(value) && value >= 0 && value <= 1) && raw[2] - raw[0] > 0.05 && raw[3] - raw[1] > 0.04 ? raw.map(value => Math.round(value * 1000) / 1000) : null);
+    return list.slice(0, count).map(one => ({ fx: cleanFx({ ...(one || {}), kind: one?.effect }), water: box(one?.water), energy: ENERGIES.includes(String(one?.energy || '').toLowerCase()) ? String(one.energy).toLowerCase() : null }));
+  } catch (error) {
+    traceNote('No effects', `The look at the picture sheet failed (${String(error.message || error).slice(0, 200)}); the pages show still pictures.`, null, 'paint');
+    return null;
+  }
+}
+
 // The novel's one paint a chapter: the pictured pages as a 2 x 2 grid on one 2K sheet, with the
 // cast sheet and the previous chapter's grid as references, cut into four 16:9 pictures. A failed
 // paint leaves the pages with their described pictures; the chapter is never held up.
@@ -1135,6 +1164,10 @@ async function paintNovel(story, chapter, fail, log) {
     images[index] = saveArt(chapter.n, index, { id: `${base}-p${index + 1}`, bytes: cells[k].bytes, ext: 'jpg', model: art.model, cost: k === 0 ? art.cost : 0 }, true);
   });
   markCall(art.span, { file, verdict: 'kept', why: `One sheet of ${pictured.length} pictures, cut apart for pages ${pictured.map(index => index + 1).join(', ')}.` });
+  // One cheap look at the whole sheet picks each picture's moving effects (weather, embers, glare,
+  // running water), so the pages keep the comic's immersion for about a third of a cent.
+  const seen = await lookSheet(art, pictured.length);
+  chapter.visions = chapter.script.panels.map((_, index) => ({ subjects: [], anatomy: [], skipped: true, ...(seen?.[pictured.indexOf(index)] || {}) }));
   chapter.grid = { file, mediaType: art.mediaType };
   chapter.images = images;
   saveChapter(SID(), chapter);
@@ -2668,6 +2701,7 @@ const withLayout = (chapter, id = SID()) => chapter.script.panels.map((panel, in
   ...(chapter.script.novel && panel.picture && !pageImage(chapter, panel, index, id) ? { placeholder: panel.picture } : {}),
   caption: panel.caption, lines: panel.lines, image: pageImage(chapter, panel, index, id),
   ground: chapter.visions?.[index]?.ground || null,
+  ...(chapter.visions?.[index]?.water ? { water: chapter.visions[index].water } : {}),
   ledges: chapter.visions?.[index]?.ledges || null,
   keep: chapter.images?.[index] && !chapter.visions?.[index]?.failed ? chapter.visions?.[index]?.subjects || null : null,
   placed: chapter.script.panels[index]?.placed || null,
