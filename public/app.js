@@ -830,6 +830,9 @@ function bookScroll() {
   let nearest = null, best = Infinity;
   for (const figure of all) {
     const box = figure.getBoundingClientRect();
+    // A page stays hidden until the reader reaches it (its top passes the middle of the window),
+    // so the next picture is never seen below the words being read (Lorentz 2026-12-13).
+    if (calm || box.top < innerHeight * 0.5) figure.classList.add('reached');
     if (box.bottom < -innerHeight || box.top > innerHeight * 2) continue;
     // Parallax: the picture lags the page by a few percent of its height.
     const depth = figure.querySelector('.depth'), frame = figure.querySelector('.page-art');
@@ -877,7 +880,7 @@ function bookStops() {
 }
 function bookStep(by) {
   const stops = bookStops(), y = scrollY;
-  const target = by > 0 ? stops.find(stop => stop > y + 8) : [...stops].reverse().find(stop => stop < y - 8);
+  const target = by > 0 ? stops.find(stop => stop > y + 40) : [...stops].reverse().find(stop => stop < y - 40);
   if (target != null) { scrollTo({ top: target, behavior: calm ? 'auto' : 'smooth' }); return; }
   if (by > 0) {
     const after = [$('onward'), $('ballot')].find(node => node && !node.hidden);
