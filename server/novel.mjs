@@ -433,7 +433,7 @@ export function cleanAdaptation(raw, { last = false } = {}) {
 }
 
 export async function adaptChapter(bible, prose, { n, last = false, model = null }, { call = chatJson } = {}) {
-  const ask = { step: 'novel-adapt', ...adaptPrompt(bible, prose, { n, last }), maxTokens: 10000, temperature: 0.5, model };
+  const ask = { step: 'novel-adapt', ...adaptPrompt(bible, prose, { n, last }), maxTokens: 12000, temperature: 0.5, reasoning: 'low', model }; // with no effort named, the model thinks at length and runs out of room (0.66.0 lost $0.67 that way)
   let made;
   try { made = await call(ask); return { ...cleanAdaptation(made.value, { last }), cost: made.cost }; }
   catch (error) {
