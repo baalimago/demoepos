@@ -629,6 +629,6 @@ body.reading .cover { padding-top: 24px; margin-top: 28px; }
 .panel.page .frame.page-art.tall-art { aspect-ratio: 4 / 5; max-width: 420px; width: 100%; margin: 18px auto 0; border: 3px solid var(--ink); }
 .page-words { padding: 22px 28px 24px; }
 .page-text { margin: 0 0 .8em; font: 1.06rem/1.62 "Iowan Old Style", "Palatino Linotype", Palatino, Georgia, serif; }
-.page-line { margin: .55em 0 0; max-width: 88%; font-size: .98rem; }
-.page-speaker { display: block; font-size: 11px; font-weight: 800; letter-spacing: .08em; text-transform: uppercase; color: var(--accent); }
+.page-line { margin: 0 0 .5em; padding-left: 1.2em; text-indent: -1.2em; }
+.page-speaker { font-variant: small-caps; letter-spacing: .04em; font-weight: 600; margin-right: .5em; }
 @media (max-width: 620px) { .page-words { padding: 16px 16px 18px; } }

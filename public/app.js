@@ -611,8 +611,9 @@ function drawPage(chapter, panel, index) {
   const words = el('div', 'page-words');
   for (const para of String(panel.caption || '').split(/\n\s*\n|\n/)) if (para.trim()) words.append(el('p', 'page-text', para.trim()));
   for (const line of panel.lines || []) {
-    const said = el('p', 'bubble page-line');
-    said.append(el('span', 'page-speaker', line.speaker), document.createTextNode(line.text));
+    // Set as a line of a book, not a comic bubble (Lorentz 2026-12-13: "speech bubbles with no image?").
+    const said = el('p', 'page-text page-line');
+    said.append(el('span', 'page-speaker', line.speaker), document.createTextNode(`\u201c${String(line.text).replace(/^["\u201c]+|["\u201d]+$/g, '')}\u201d`));
     words.append(said);
   }
   page.append(words);
