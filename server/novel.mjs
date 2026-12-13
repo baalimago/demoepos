@@ -78,9 +78,14 @@ const genreLines = genre => {
 // page, but the reason is there. The bible keeps a chain of five whys for everything the story
 // leans on, an auditor tries to break the chains, and the writer may only add events that have one.
 export const WHY_RULES = [
-  'FIVE WHYS. Nothing in this story happens because the plot needs it. Every event, situation, secret and motive has a cause, that cause has a cause, and so on five steps back, ending in something ordinary and human (greed, love, fear, a debt, a law, a famine, an old mistake) or in the plain facts of the world. The chains must agree with each other, with the rules of the world and with the truth: one person cannot be in two places, a motive cannot be explained two ways, a law that exists in one chain exists in all.',
-  'Answer the questions a sharp reader would ask: why this person, why now, why here, why does nobody simply do the obvious thing (go to the guard, leave town, tell the truth), who benefits, how did they know, how did they get the means. If the obvious thing would end the story, the chains say what stops it.',
-  'Most of this is never written on the page. It is the ground the story stands on, so that every scene can be explained if a reader asks.',
+  'CAUSALITY AND INNER CONSISTENCY. These are old principles; follow them as the writers who named them meant:',
+  '- Plot is causality (E. M. Forster, Aspects of the Novel): "the king died and then the queen died" is a story; "the queen died of grief" is a plot. Every event happens BECAUSE of something, never just AND THEN.',
+  '- But and therefore (Trey Parker and Matt Stone): scenes are joined by "but" and "therefore", never "and then".',
+  '- The inner consistency of reality (J. R. R. Tolkien, On Fairy-Stories): an invented world earns belief only if it obeys its own laws everywhere. A law, a distance, a price or a custom that holds in one place holds in all.',
+  '- The iceberg (Ernest Hemingway): the writer knows far more than the page shows, and the reader feels the weight of what is left out. Most causes are never written down; they are why every scene can be explained if a reader asks.',
+  '- No idiot plot (Roger Ebert): the story must never depend on clever people doing something stupid, or ignoring the obvious (going to the guard, leaving town, telling the truth). If the obvious would end the story, the causes say what stops it.',
+  '- Motivation (Stanislavski\'s "objective" and the actor\'s question "what do I want and why now?"): every character acts from what they want, know and fear, never because the plot needs them to.',
+  'So the bible keeps a chain of five whys (the root-cause method) behind every event, situation, secret and motive the story leans on, each step the cause of the one before, ending in something ordinary and human (greed, love, fear, a debt, a law, a famine, an old mistake) or in the plain facts of the world. The chains agree with each other, with the rules and with the truth: one person cannot be in two places, a motive cannot be explained two ways. Ask what a sharp reader would ask: why this person, why now, why here, who benefits, how did they know, how did they get the means.',
 ].join('\n');
 
 export function biblePrompt({ choices = [], genre = null, audience = 'adult', note = '' } = {}) {
@@ -218,7 +223,7 @@ export function chapterPrompt(bible, { n, memory = null, previous = '', audience
     AUDIENCES[audienceOf(audience)],
     genreLines(genre),
     ...CRAFT,
-    '14. Causes. Everything that happens in the chapter follows from the why-chains in the bible. If the chapter needs a new event, a new person\'s action or a new fact, it must have a cause you could explain five steps back that agrees with the chains; if you cannot, do not write it. Characters act on what they know and want, never because the plot needs them to; nobody overlooks the obvious unless a reason is on the page or in the chains.',
+    '14. Causality and inner consistency (Forster\'s plot of causes, Tolkien\'s inner consistency, Hemingway\'s iceberg). Scenes are joined by but and therefore, never and then. Everything that happens in the chapter follows from the why-chains in the bible. If the chapter needs a new event, a new person\'s action or a new fact, it must have a cause you could explain five steps back that agrees with the chains; if you cannot, do not write it. Characters act on what they know and want, never because the plot needs them to; nobody overlooks the obvious unless a reason is on the page or in the chains (no idiot plot).',
     `LENGTH: ${WORDS.min} to ${WORDS.max} words of prose.`,
     'FORMAT: plain text. The first line is the chapter title alone (no "Chapter 1"). Then the prose, in paragraphs separated by blank lines. Scene breaks are a line with three asterisks. No headings, no notes, no markdown, nothing after the last paragraph.',
   ].filter(Boolean).join('\n');
@@ -249,7 +254,7 @@ export function editorPrompt(bible, prose, { n, memory = null }) {
     '- Dialogue that explains, speeches, characters who sound alike.',
     '- Clichés and purple prose; a moral at the end.',
     '- Anything that makes no sense or contradicts earlier chapters.',
-    '- Why? For every event and every choice a character makes, ask why; a sharp reader would ask it. Flag anything that happens only because the plot needs it, anyone who ignores the obvious with no reason given, and coincidences that help the heroes.',
+    '- Why? For every event and every choice a character makes, ask why; a sharp reader would ask it. Flag anything joined by "and then" instead of a cause, an idiot plot (clever people doing something stupid), anything that happens only because the plot needs it, anyone who ignores the obvious with no reason given, and coincidences that help the heroes.',
     'Reply with one JSON object only: { "verdict": "keep" or "revise", "strengths": ["what works, up to 3"], "notes": [ up to 8: { "quote": "a few words of the text", "problem": "what is wrong", "fix": "what to do" } ] }. "keep" only if no note is serious.',
   ].join('\n');
   const user = [
@@ -317,9 +322,14 @@ export async function writeDraft({ choices, genre, audience = 'adult', note = ''
   let cost = 0;
   const out = { bible: null, chapters: [], memory: null };
   const built = biblePrompt({ choices, genre, audience, note });
-  const made = await call({ step: 'novel-bible', ...built, maxTokens: 16000, reasoning: 'medium', temperature: 0.9, model });
-  cost += made.cost;
-  out.bible = cleanBible(made.value);
+  // A cut-off or malformed bible is asked for once more before the draft fails.
+  let made;
+  try { made = await call({ step: 'novel-bible', ...built, maxTokens: 24000, reasoning: 'medium', temperature: 0.9, model }); cost += made.cost; out.bible = cleanBible(made.value); }
+  catch (error) {
+    const note = `\n\nAn earlier attempt failed (${String(error.message || error).slice(0, 160)}). Reply with the complete JSON object only, keeping every text short enough that the whole object fits.`;
+    made = await call({ step: 'novel-bible', system: built.system, user: built.user + note, maxTokens: 24000, reasoning: 'low', temperature: 0.8, model });
+    cost += made.cost; out.bible = cleanBible(made.value);
+  }
   save({ ...out, cost });
   try {
     const audit = await call({ step: 'novel-audit', ...auditPrompt(out.bible), maxTokens: 4000, temperature: 0.3, reasoning: 'low', model });
@@ -327,7 +337,7 @@ export async function writeDraft({ choices, genre, audience = 'adult', note = ''
     const problems = (Array.isArray(audit.value?.problems) ? audit.value.problems : []).slice(0, 10).map(item => ({ where: text(item?.where, 120), problem: text(item?.problem, 400), fix: text(item?.fix, 400) })).filter(item => item.problem);
     out.audit = { problems };
     if (problems.length) {
-      const again = await call({ step: 'novel-bible', system: built.system, user: `${built.user}\n\nYOUR EARLIER BIBLE:\n${JSON.stringify(made.value)}\n\nA SCEPTICAL READER FOUND THESE HOLES:\n${problems.map(item => `- ${item.where}: ${item.problem} ${item.fix}`).join('\n')}\n\nWrite the whole bible again in the same shape, keeping what works and closing every hole.`, maxTokens: 16000, reasoning: 'medium', temperature: 0.7, model });
+      const again = await call({ step: 'novel-bible', system: built.system, user: `${built.user}\n\nYOUR EARLIER BIBLE:\n${JSON.stringify(made.value)}\n\nA SCEPTICAL READER FOUND THESE HOLES:\n${problems.map(item => `- ${item.where}: ${item.problem} ${item.fix}`).join('\n')}\n\nWrite the whole bible again in the same shape, keeping what works and closing every hole.`, maxTokens: 24000, reasoning: 'medium', temperature: 0.7, model });
       cost += again.cost;
       try { out.bible = cleanBible(again.value); out.audit.rebuilt = true; } catch (error) { out.audit.rebuildError = String(error.message || error).slice(0, 200); }
     }
