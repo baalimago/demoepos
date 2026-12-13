@@ -648,6 +648,8 @@ body.reading .cover { padding-top: 24px; margin-top: 28px; }
 .atlas-svg .wash { opacity: .8; stroke: none; }
 .atlas-svg .tree { fill: #7f9370; stroke: #4d5a42; stroke-width: .2; }
 .atlas-svg .stone { fill: #8c8578; }
+.atlas-svg .mount { fill: #e9dfc8; stroke: #4a4036; stroke-width: .35; stroke-linejoin: round; }
+.atlas-svg .mount-shade { fill: none; stroke: #8b7d66; stroke-width: .5; }
 .atlas-svg .ripple, .atlas-svg .hatch { fill: none; stroke: #6b7f6e; stroke-width: .2; }
 .atlas-svg .ripple { stroke: #6f9cac; }
 .atlas-svg .stroke { fill: none; stroke-linecap: round; stroke-linejoin: round; }

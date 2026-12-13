@@ -1,8 +1,9 @@
-// The world map beside the story (Lorentz 2026-12-13: a map of the world "like we have internally",
-// "fog of war", "updated as we're scrolling down... as it's being revealed"). Drawn from
-// GET /api/story's `atlas`: only what published pages have shown, each thing stamped with the
-// chapter and page that first showed it. The fog lifts over a thing when the reader reaches that
-// page, once, gently; nothing loops. A ring marks where the page being read happens.
+// The world map of the story (Lorentz 2026-12-13: a map of the world "like we have internally",
+// revealed "as we're scrolling down"). Drawn from GET /api/story's `atlas`: the land (mountains,
+// woods, streams) from the start, unnamed; places people built and named landmarks only once a
+// published page shows them, each stamped with the chapter and page that first showed it. A place
+// inks in once when the reader reaches its page; nothing loops. A ring marks where the page
+// being read happens, with a token for each person there.
 // Two scales: the region, and a local map of each settlement where scenes happen.
 
 const SVG = 'http://www.w3.org/2000/svg';
@@ -34,7 +35,7 @@ function smooth(points) {
   return d;
 }
 
-const WASH = { forest: '#a9b78f', scree: '#c3bcae', water: '#a9c3cc', field: '#d9d0a0', pasture: '#c7cf9c', marsh: '#b4c0a2', snow: '#f6f3ea', rock: '#bdb5a5', town: '#dccbb0', yard: '#d8c8ad' };
+const WASH = { mountains: '#cfc3ad', forest: '#a9b78f', scree: '#c3bcae', water: '#a9c3cc', field: '#d9d0a0', pasture: '#c7cf9c', marsh: '#b4c0a2', snow: '#f6f3ea', rock: '#bdb5a5', town: '#dccbb0', yard: '#d8c8ad' };
 const LINE = {
   road: { stroke: '#5a4630', width: 1.1, double: true }, lane: { stroke: '#6b5539', width: 0.8 }, path: { stroke: '#6b5539', width: 0.45, dash: '1.4 1' },
   track: { stroke: '#6b5539', width: 0.55, dash: '2.4 1.2' }, river: { stroke: '#5f8fa0', width: 1.6 }, stream: { stroke: '#6f9cac', width: 0.6 },
@@ -74,7 +75,11 @@ function area(item, layer, u) {
   const rand = seeded(item.id), count = Math.min(40, Math.round(item.rx * item.ry / 10));
   for (let i = 0; i < count; i += 1) {
     const a = rand() * Math.PI * 2, r = Math.sqrt(rand()) * 0.85, x = item.x + Math.cos(a) * item.rx * r, y = item.y + Math.sin(a) * item.ry * r;
-    if (item.kind === 'forest') g.append(s('path', { d: `M${(x - 0.9).toFixed(2)} ${(y + 0.8).toFixed(2)}L${x.toFixed(2)} ${(y - 1.3).toFixed(2)}L${(x + 0.9).toFixed(2)} ${(y + 0.8).toFixed(2)}Z`, class: 'tree' }));
+    if (item.kind === 'mountains') {
+      if (i % 3) continue;
+      const k = 1.6 + rand() * 1.8;
+      g.append(s('path', { d: `M${(x - 1.6 * k).toFixed(2)} ${(y + k).toFixed(2)}L${x.toFixed(2)} ${(y - 1.4 * k).toFixed(2)}L${(x + 1.6 * k).toFixed(2)} ${(y + k).toFixed(2)}`, class: 'mount' }), s('path', { d: `M${x.toFixed(2)} ${(y - 1.4 * k).toFixed(2)}L${(x + 0.9 * k).toFixed(2)} ${(y + k).toFixed(2)}`, class: 'mount-shade' }));
+    } else if (item.kind === 'forest') g.append(s('path', { d: `M${(x - 0.9).toFixed(2)} ${(y + 0.8).toFixed(2)}L${x.toFixed(2)} ${(y - 1.3).toFixed(2)}L${(x + 0.9).toFixed(2)} ${(y + 0.8).toFixed(2)}Z`, class: 'tree' }));
     else if (item.kind === 'scree' || item.kind === 'rock') g.append(s('circle', { cx: x.toFixed(2), cy: y.toFixed(2), r: (0.18 + rand() * 0.25).toFixed(2), class: 'stone' }));
     else if ((item.kind === 'water') && i < 6) g.append(s('path', { d: `M${(x - 1.2).toFixed(2)} ${y.toFixed(2)}q0.6 -0.5 1.2 0t1.2 0`, class: 'ripple' }));
     else if ((item.kind === 'field' || item.kind === 'pasture' || item.kind === 'marsh') && i < 12) g.append(s('path', { d: `M${(x - 0.8).toFixed(2)} ${y.toFixed(2)}h1.6`, class: 'hatch' }));
@@ -100,7 +105,9 @@ function scaleBar(km) {
 }
 
 let drawCount = 0;
-const before = (item, at) => item.n < at.n || (item.n === at.n && item.page <= at.page);
+// n 0: the land itself, on the map from the start.
+const before = (item, at) => item.n === 0 || item.n < at.n || (item.n === at.n && item.page <= at.page);
+const found = (item, at) => item.n > 0 && before(item, at);
 
 // Draws one map of the atlas, as it stands for a reader at chapter at.n, page at.page.
 // seen: ids drawn before (for the one-time fade of what is new). Returns the svg.
@@ -115,20 +122,7 @@ export function drawMap(atlas, mapId, at, { here = null, who = [], seen = null, 
   defs.innerHTML = `
     <filter id="atlas-rough${u}" x="-5%" y="-5%" width="110%" height="110%"><feTurbulence type="fractalNoise" baseFrequency="0.35" numOctaves="2" seed="3"/><feDisplacementMap in="SourceGraphic" scale="0.9"/></filter>
     <filter id="atlas-paper${u}"><feTurbulence type="fractalNoise" baseFrequency="0.9" numOctaves="3" seed="7" result="n"/><feColorMatrix in="n" type="matrix" values="0 0 0 0 0.45  0 0 0 0 0.38  0 0 0 0 0.28  0 0 0 0.09 0"/><feComposite in2="SourceGraphic" operator="in"/></filter>
-    <filter id="atlas-soft${u}" x="-20%" y="-20%" width="140%" height="140%"><feGaussianBlur stdDeviation="2.6"/></filter>
-    <filter id="atlas-cloud${u}" x="0" y="0" width="100%" height="100%"><feTurbulence type="fractalNoise" baseFrequency="0.06" numOctaves="3" seed="11"/><feColorMatrix type="matrix" values="0 0 0 0 0.93  0 0 0 0 0.91  0 0 0 0 0.86  0 0 0 0.9 0.15"/></filter>
     <clipPath id="atlas-clip${u}"><rect x="0" y="0" width="100" height="100"/></clipPath>`;
-  // The fog: a cloud layer over everything, with soft holes over what the pages have shown.
-  const mask = s('mask', { id: `atlas-fog${u}`, maskUnits: 'userSpaceOnUse', x: -4, y: -4, width: 108, height: 108 });
-  mask.append(s('rect', { x: -4, y: -4, width: 108, height: 108, fill: 'white' }));
-  const holes = s('g', { filter: `url(#atlas-soft${u})` });
-  const hole = (node, id) => { node.setAttribute('class', `hole${fresh(id)}`); holes.append(node); };
-  const radius = map.id === 'region' ? 13 : 11;
-  for (const place of places) { const [x, y] = inside(place.x, place.y) ? [place.x, place.y] : edge(place.x, place.y); hole(s('circle', { cx: x, cy: y, r: inside(place.x, place.y) ? radius : 6, fill: 'black', style: `transform-origin:${x}px ${y}px` }), place.id); }
-  for (const item of lines) hole(s('path', { d: smooth(item.points), stroke: 'black', 'stroke-width': 10, fill: 'none', 'stroke-linecap': 'round' }), item.id);
-  for (const item of areas) hole(s('ellipse', { cx: item.x, cy: item.y, rx: item.rx + 4, ry: item.ry + 4, fill: 'black', style: `transform-origin:${item.x}px ${item.y}px` }), item.id);
-  mask.append(holes);
-  defs.append(mask);
   svg.append(defs);
   svg.append(s('rect', { x: -4, y: -4, width: 108, height: 108, class: 'paper' }), s('rect', { x: -4, y: -4, width: 108, height: 108, filter: `url(#atlas-paper${u})`, fill: '#000' }));
 
@@ -149,9 +143,9 @@ export function drawMap(atlas, mapId, at, { here = null, who = [], seen = null, 
       g.append(s('path', { d: 'M-1.6 -1.3L1.8 0L-1.6 1.3Z', class: 'ink fill', transform: `rotate(${angle.toFixed(1)})` }));
     } else g.append(icon(place.kind));
     const route = off && atlas.lines.find(item => item.map === map.id && item.time && before(item, at) && item.points.some(point => Math.hypot(point[0] - place.x, point[1] - place.y) < 1));
-    const label = `${place.name}${route ? ` · ${route.time}` : ''}`;
+    const label = place.name ? `${place.name}${route ? ` · ${route.time}` : ''}` : '';
     const right = x < 66;
-    g.append(s('text', { x: off ? (right ? 2.8 : -2.8) : right ? 3.2 : -3.2, y: off && y > 90 ? -2.4 : 1.1, 'text-anchor': right ? 'start' : 'end', class: `label${['city', 'town', 'village'].includes(place.kind) ? ' settlement' : ''}` }, label));
+    if (label) g.append(s('text', { x: off ? (right ? 2.8 : -2.8) : right ? 3.2 : -3.2, y: off && y > 90 ? -2.4 : 1.1, 'text-anchor': right ? 'start' : 'end', class: `label${['city', 'town', 'village'].includes(place.kind) ? ' settlement' : ''}` }, label));
     if (onPick) { g.addEventListener('click', () => onPick(place)); g.addEventListener('keydown', event => { if (event.key === 'Enter') onPick(place); }); }
     placeLayer.append(g);
   }
@@ -168,10 +162,7 @@ export function drawMap(atlas, mapId, at, { here = null, who = [], seen = null, 
       placeLayer.append(token);
     });
   }
-  // The fog goes over the land, under the names: whatever has a name here has been shown.
-  const fog = s('g', { mask: `url(#atlas-fog${u})`, class: 'fog' });
-  fog.append(s('rect', { x: -4, y: -4, width: 108, height: 108, fill: '#b3ad9f' }), s('rect', { x: -4, y: -4, width: 108, height: 108, filter: `url(#atlas-cloud${u})` }));
-  svg.append(fog, placeLayer);
+  svg.append(placeLayer);
 
   // Frame, compass, scale.
   svg.append(s('rect', { x: 0, y: 0, width: 100, height: 100, class: 'frame-line' }));
@@ -199,7 +190,7 @@ export function makeAtlas({ getView, getShown }) {
   let atlasSig = '', atlas = null, key = null, at = null, here = null, who = [], mapId = null, picked = null, seen = new Set(), focus = null, first = true;
   const button = document.getElementById('map-scroll'), sheet = document.getElementById('map-sheet'), box = sheet.querySelector('.atlas-box');
 
-  const maps = () => (atlas ? atlas.maps.filter(map => atlas.places.some(place => place.map === map.id && before(place, at))) : []);
+  const maps = () => (atlas ? atlas.maps.filter(map => atlas.places.some(place => place.map === map.id && found(place, at))) : []);
   // "Nol and Sera, at Mera's Salt-House": where the page being read happens, in words.
   function whereNow() {
     const place = atlas?.places.find(item => item.id === here);
@@ -283,7 +274,7 @@ export function makeAtlas({ getView, getShown }) {
     draw();
     if (news) nudge();
   }
-  const hasNew = (was, now) => atlas && [...atlas.places, ...atlas.lines, ...atlas.areas].some(item => !before(item, was) && before(item, now));
+  const hasNew = (was, now) => atlas && atlas.places.some(item => !before(item, was) && before(item, now));
 
   button.onclick = () => { button.classList.remove('news', 'wiggle'); sheet.showModal(); draw(true); };
   sheet.addEventListener('close', () => { focus = null; picked = null; });
