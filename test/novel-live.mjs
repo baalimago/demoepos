@@ -61,6 +61,7 @@ try {
   assert.match(grid.prompt, /Top left: The barge at dawn/);
   assert.match(grid.prompt, /Bottom right: A quiet still life/); // the unused fourth cell
   assert.equal(grid.input_references.length, 1); // the cast sheet
+  assert.equal(stub.calls.filter(c => /inspect one comic illustration/.test(c.body?.messages?.[0]?.content || '')).length, 0); // no picture check on pages
 
   // The panels can be cut again from the same prose while nobody has voted.
   const recut = await call('/api/admin/novel/readapt', {});

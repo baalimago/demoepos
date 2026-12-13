@@ -912,7 +912,9 @@ async function runChapter({ owner, log }) {
       fence(owner);
     } else traceNote('No paint', 'Painting is off for this story; its pages show what each picture will show instead.', null, 'paint');
     chapter.images = chapter.images || chapter.script.panels.map(() => null);
-    chapter.visions = chapter.script.panels.map(() => null);
+    // No picture check: a page's words sit under its picture, so there are no faces to keep
+    // clear, and the check cost more than the painting (4 looks, $0.13, on The Cold Tin ch1).
+    chapter.visions = chapter.script.panels.map(() => ({ subjects: [], anatomy: [], skipped: true }));
     chapter.artDone = true;
     saveChapter(SID(), chapter);
   }
@@ -1047,6 +1049,7 @@ async function runRepaint({ owner, log }, n = null, only = null, wish = '') {
     await paintNovel(story, chapter, (step, error) => { failed = error; }, log);
     fence(owner);
     if (failed) throw failed;
+    saveChapter(SID(), { ...loadChapter(SID(), chapter.n), images: chapter.images, grid: chapter.grid, visions: chapter.script.panels.map(() => ({ subjects: [], anatomy: [], skipped: true })) });
     return { chapter: chapter.n, repainted: chapter.images.filter(Boolean).length };
   }
   if (only != null && !chapter.script.panels[only]) return { skipped: true };
