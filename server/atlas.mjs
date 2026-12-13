@@ -56,7 +56,7 @@ const compact = atlas => ({
 
 // Merge the cartographer's reply into the map. Returns { atlas, pages: [{ here, reveal }] } with
 // each newly revealed thing stamped with the chapter and page (counted from 0) that showed it.
-export function mergeAtlas(old, raw, { n, pageCount }) {
+export function mergeAtlas(old, raw, { n, pageCount, texts = [] }) {
   const atlas = structuredClone(old && old.places ? old : emptyAtlas());
   const byId = (list, id) => list.find(item => item.id === id);
   for (const item of Array.isArray(raw?.maps) ? raw.maps.slice(0, 12) : []) {
@@ -125,6 +125,17 @@ export function mergeAtlas(old, raw, { n, pageCount }) {
     const reveal = [...new Set([here, ...(Array.isArray(row.reveal) ? row.reveal : []).map(slug)])].filter(id => id && ids.has(id));
     const who = [...new Set((Array.isArray(row.who) ? row.who : []).map(name => text(name, 40)).filter(Boolean))].slice(0, 4);
     return { here, who, reveal };
+  });
+  // A place or road the page's own words name is shown on that page (the cartographer misses some:
+  // "the six-day mule-drop to Kesh" in The Cold Tin chapter 1).
+  const namePattern = item => { const core = String(item.name || '').replace(/^the\s+/i, '').trim(); return core.length >= 3 ? new RegExp(`\\b${core.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\b`, 'i') : null; };
+  pages.forEach((page, index) => {
+    const words = String(texts[index] || '');
+    if (!words) return;
+    for (const item of [...atlas.places, ...atlas.lines]) {
+      const pattern = item.n == null && !page.reveal.includes(item.id) ? namePattern(item) : null;
+      if (pattern && pattern.test(words)) page.reveal.push(item.id);
+    }
   });
   // A lane between two shown places, and a wood or slope a shown place stands in, are shown with
   // them: the reader has been at both ends, or in it (the cartographer often forgets those).

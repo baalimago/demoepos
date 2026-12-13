@@ -3946,7 +3946,7 @@ async function drawAtlas(bible, before, panels, n) {
     try {
       const reply = await chatJson(attempt ? { ...ask, user: `${ask.user}\n\nReply with the complete JSON object only.` } : ask);
       cost += reply.cost;
-      const merged = mergeAtlas(before, reply.value, { n, pageCount: panels.length });
+      const merged = mergeAtlas(before, reply.value, { n, pageCount: panels.length, texts: panels.map(panel => panel.caption) });
       if (!merged.atlas.places.length) throw new Error('the map came back empty');
       traceNote('The world map', `${merged.atlas.places.length} places on ${merged.atlas.maps.length} map(s); this chapter shows ${merged.pages.reduce((sum, page) => sum + page.reveal.length, 0)} thing(s) for the first time.`, { pages: merged.pages });
       return { atlas: { map: merged.atlas, pages: merged.pages }, cost };
