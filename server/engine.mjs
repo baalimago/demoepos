@@ -88,7 +88,7 @@ const isLast = (story, n) => Boolean(story.totalChapters) && n >= story.totalCha
 function createStory(mode = 'seed', carry = {}) {
   const dials = {
     // Director's dials (admin view): hold each chapter for approval, standing direction, a note for the next chapter only.
-    review: Boolean(carry.review), direction: '', nextNote: '', monthlyBudgetUsd: carry.monthlyBudgetUsd ?? DEFAULT_BUDGET,
+    review: Boolean(carry.review), direction: '', nextNote: '',
     pollMinutes: carry.pollMinutes || config.pollMinutes, totalChapters: null,
     ...(carry.ai ? { ai: carry.ai } : {}), // the director's model choices outlive a restart
   };
@@ -201,12 +201,10 @@ export function costSummary(recent = 0) {
   sum.totalUsd = round(sum.totalUsd + sum.beforeLedgerUsd);
   sum.monthUsd = round(sum.monthUsd + (String(story?.createdAt).startsWith(month) ? sum.beforeLedgerUsd : 0));
   sum.storyUsd = round(sum.storyUsd + sum.beforeLedgerUsd);
-  sum.budgetUsd = story?.monthlyBudgetUsd ?? DEFAULT_BUDGET;
+  sum.budgetUsd = null; // no spending limit in the app (Lorentz 2026-12-13: he budgets on OpenRouter)
   if (recent) sum.recent = entries.slice(-recent).reverse();
   return sum;
 }
-// Lorentz's target is $30 to $40 a month in total (2026-12-09).
-const DEFAULT_BUDGET = 35;
 
 // Called by the tick. Returns the ids of the jobs it started.
 export function advance() {
@@ -219,15 +217,10 @@ export function advance() {
   }
   if (leaseAlive()) return [];
   // A benchmark run that lost its job carries on first (it is short, and the director started it).
-  if (benchPending() && costSummary().monthUsd < costSummary().budgetUsd) { const id = resumeBench(); return id ? [id] : []; }
+  if (benchPending()) { const id = resumeBench(); return id ? [id] : []; }
   if (story.status === 'paused' || story.status === 'ended') return [];
   const started = id => (id ? [id] : []);
-  // The budget is checked before any job starts: once the ledger reaches it, the story pauses.
-  const costs = costSummary();
-  if (costs.monthUsd >= costs.budgetUsd) {
-    saveStory({ ...story, status: 'paused', resumeTo: story.status, error: `This month's budget of $${costs.budgetUsd.toFixed(2)} is used up ($${costs.monthUsd.toFixed(2)} spent in ${costs.month}). Raise it on the director's desk and resume, or resume next month.` });
-    return [];
-  }
+  // No spending limit here: Lorentz caps the spend on OpenRouter itself (2026-12-13). The ledger still records every call.
   if (story.status === 'genesis') {
     // The options of this founding vote are still to be written; the vote opens when they are.
     if (story.genesis.fresh === 'wanted') return started(dispatch('founding', {}, runFounding));
@@ -3296,8 +3289,6 @@ const benchPendingFile = () => join(storyDir(BENCH_ID), 'pending.json');
 export const benchPending = () => readJson(benchPendingFile());
 export function bench({ chapters = null, models = {}, freshSheet = false, freshPlates = false, pipeline = 'v3' } = {}) {
   idle();
-  const costs = costSummary();
-  if (costs.monthUsd >= costs.budgetUsd) throw bad(`This month's budget of $${costs.budgetUsd.toFixed(2)} is used up.`, 400);
   const pick = (Array.isArray(chapters) && chapters.length ? chapters.map(Number) : BENCH_CHAPTERS.map(chapter => chapter.n)).filter(n => BENCH_CHAPTERS.some(chapter => chapter.n === n));
   if (!pick.length) throw bad('Name chapters of the benchmark story.', 400);
   const ai = Object.fromEntries(Object.entries(models || {}).filter(([role, id]) => ['image', 'vision'].includes(role) && MODEL_ID.test(String(id || ''))).map(([role, id]) => [role, String(id)]));
@@ -3533,7 +3524,7 @@ export function restartStory({ mode = 'genesis', minutes } = {}) {
   }
   tallyCache.clear();
   genesisCache.at = 0;
-  createStory(mode === 'seed' ? 'seed' : 'genesis', { ai: old?.ai, review: old?.review, monthlyBudgetUsd: old?.monthlyBudgetUsd, pollMinutes: old?.pollMinutes, genesisMinutes: length });
+  createStory(mode === 'seed' ? 'seed' : 'genesis', { ai: old?.ai, review: old?.review, pollMinutes: old?.pollMinutes, genesisMinutes: length });
 }
 
 // Director: stop the founding vote now and build the world from what is in (chance decides
@@ -3833,8 +3824,6 @@ export function novelDraft(id) {
   return stalled(draft, draftFile(id));
 }
 export function startNovelDraft({ genre = null, audience = 'adult', chapters = 3, model = null, from = 'live', note = '', choices: given = null, edit = true } = {}) {
-  const costs = costSummary();
-  if (costs.monthUsd >= costs.budgetUsd) throw bad(`This month's budget of $${costs.budgetUsd.toFixed(2)} is used up.`);
   const count = Math.max(1, Math.min(6, Number(chapters) || 3));
   let choices = Array.isArray(given) ? given.map(item => String(item).slice(0, 300)).filter(Boolean).slice(0, 16) : [];
   let pickedGenre = GENRES[genre] ? genre : null;

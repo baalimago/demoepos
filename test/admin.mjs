@@ -70,7 +70,7 @@ try {
   // The stub charges 0.04 per image, 0.01 per chat call and 0.002 per vision call.
   assert.equal(state.costs.totalUsd, 0.2); // sheet, plan, judge, the floor plan, write, a failed check and a rewrite, the logic and shot checks, 3 pictures, 3 looks
   assert.equal(state.costs.monthUsd, 0.2);
-  assert.equal(state.costs.budgetUsd, 35);
+  assert.equal(state.costs.budgetUsd, null); // no spending limit in the app
   assert.equal(state.costs.calls, 15);
   assert.equal(state.costs.unreportedCalls, 0);
   assert.deepEqual(state.costs.byChapter['1'], { usd: 0.16, calls: 14, text: 0.034, art: 0.12, vision: 0.006, other: 0 });
@@ -155,15 +155,11 @@ try {
   assert.equal((await call('/api/admin/dials', { review: false })).status, 200);
   assert.equal((await story()).ballot.chapter, 3);
   assert.equal((await call('/api/admin/generate', { option: null })).status, 400);
-  // The budget: once the ledger reaches it, the next tick pauses the story instead of spending.
+  // No budget in the app: a tiny old budget dial no longer pauses the story.
   assert.equal((await call('/api/admin/dials', { budgetUsd: 0.01 })).status, 200);
   await fetch(`${base}/api/tick`, { method: 'POST' });
   state = (await call('/api/admin/state')).body;
-  assert.equal(state.story.status, 'paused');
-  assert.match(state.story.error, /budget/i);
-  assert.equal((await call('/api/admin/dials', { budgetUsd: 50 })).status, 200);
-  assert.equal((await call('/api/admin/resume', {})).status, 200);
-  assert.equal((await call('/api/admin/state')).body.story.status, 'running');
+  assert.notEqual(state.story.status, 'paused');
   // Reset with a founding vote: the old story goes to the archive and stays readable, readers
   // vote on what the new one will be, the director closes the vote, and the world is built.
   await until(s => !s.jobRunning, 'idle before the reset');

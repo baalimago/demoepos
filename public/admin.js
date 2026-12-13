@@ -356,7 +356,7 @@ function summary(story, current) {
       h('div', {}, h('dt', {}, 'State'), h('dd', { class: tone }, state, S.jobRunning && h('span', { class: 'dot', title: 'A generation job is running' }))),
       h('div', {}, h('dt', {}, 'Chapter'), h('dd', {}, story.totalChapters ? `${story.current} of ${story.totalChapters}` : `${story.current}`, !story.totalChapters && h('small', {}, ' · open-ended'))),
       h('div', {}, h('dt', {}, 'Votes in this poll'), h('dd', {}, current?.state === 'open' ? String(current.total) : '–')),
-      h('div', {}, h('dt', {}, 'Spent this month'), h('dd', { class: S.costs.monthUsd >= S.costs.budgetUsd ? 'bad' : '' }, usd(S.costs.monthUsd), h('small', {}, ` of ${usd(S.costs.budgetUsd)}`))),
+      h('div', {}, h('dt', {}, 'Spent this month'), h('dd', {}, usd(S.costs.monthUsd))),
     ),
     story.error && h('p', { class: 'alert' }, story.error),
   );
@@ -600,7 +600,6 @@ const usd = (value, digits = 2) => (value == null ? 'not reported' : `$${Number(
 // Spend, straight from the ledger of OpenRouter calls. Nothing here is estimated.
 function costs(story) {
   const c = S.costs;
-  const budget = h('input', { type: 'number', min: 0, max: 1000, step: 0.5, value: c.budgetUsd, oninput: mark });
   return h('section', { class: 'card' },
     h('h2', {}, 'Costs'),
     h('p', { class: 'muted' }, `Each figure is the cost OpenRouter reported for a call, recorded when the call returned. All time: ${usd(c.byStep.text || 0)} text, ${usd(c.byStep.art || 0)} art, ${usd(c.byStep.vision || 0)} vision.`),
@@ -611,8 +610,7 @@ function costs(story) {
     ),
     c.unreportedCalls ? h('p', { class: 'alert' }, `${c.unreportedCalls} successful call${c.unreportedCalls === 1 ? '' : 's'} came back without a cost from OpenRouter, so the total is too low by that much.`) : null,
     c.beforeLedgerUsd ? h('p', { class: 'muted' }, `Includes ${usd(c.beforeLedgerUsd, 4)} from before per-call tracking started.`) : null,
-    h('div', { class: 'budget' }, field('Monthly budget in US dollars', budget, `When ${c.month}'s spend reaches it, the story pauses before the next call.`),
-      h('button', { type: 'button', onclick: () => act('dials', { budgetUsd: Number(budget.value) }, 'Budget saved.') }, 'Save budget')),
+    h('p', { class: 'muted' }, 'There is no spending limit in the app: the cap is set on OpenRouter.'),
   );
 }
 
