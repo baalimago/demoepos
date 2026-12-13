@@ -4000,3 +4000,19 @@ export async function readaptNovelChapter({ chapter: n = null } = {}) {
     }
   }
 }
+
+// Director: look at a novel chapter's picture sheet again for its moving effects (about $0.003),
+// without painting. Used on chapters painted before the effects existed.
+export async function novelEffects({ chapter: n = null } = {}) {
+  const story = loadStory(SID());
+  const chapter = loadChapter(SID(), Number(n) || story?.current);
+  if (!chapter?.script?.novel || !chapter.grid) throw bad('That chapter has no picture sheet.', 400);
+  const bytes = readFileSync(join(storyDir(SID()), 'img', chapter.grid.file));
+  const pictured = chapter.script.panels.map((panel, index) => (chapter.images?.[index] ? index : -1)).filter(index => index >= 0);
+  const seen = await lookSheet({ bytes, mediaType: chapter.grid.mediaType }, pictured.length);
+  if (!seen) throw bad('The look failed; try again.', 502);
+  const fresh = loadChapter(SID(), chapter.n);
+  saveChapter(SID(), { ...fresh, visions: fresh.script.panels.map((_, index) => ({ ...(fresh.visions?.[index] || { subjects: [], anatomy: [], skipped: true }), ...(seen[pictured.indexOf(index)] || {}) })) });
+  return { ok: true, chapter: chapter.n, effects: seen };
+}
+
