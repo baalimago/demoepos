@@ -15,7 +15,7 @@ const slug = value => String(value ?? '').toLowerCase().normalize('NFKD').replac
 
 export const PLACE_KINDS = ['city', 'town', 'village', 'house', 'hut', 'workshop', 'shop', 'inn', 'hall', 'farm', 'pen', 'mill', 'mine', 'quarry', 'shrine', 'tower', 'ruin', 'camp', 'peak', 'pass', 'bridge', 'ford', 'spring', 'well', 'cave', 'gate', 'dock', 'landmark', 'spot'];
 export const LINE_KINDS = ['road', 'lane', 'path', 'track', 'river', 'stream', 'ridge', 'wall', 'cliff'];
-export const AREA_KINDS = ['forest', 'scree', 'water', 'field', 'pasture', 'marsh', 'snow', 'rock', 'town', 'yard'];
+export const AREA_KINDS = ['mountains', 'forest', 'scree', 'water', 'field', 'pasture', 'marsh', 'snow', 'rock', 'town', 'yard'];
 const kindOf = (value, kinds, fallback) => { const kind = String(value || '').toLowerCase().trim(); return kinds.includes(kind) ? kind : kinds.find(item => kind.includes(item)) || fallback; };
 
 export const emptyAtlas = () => ({ maps: [], places: [], lines: [], areas: [] });
@@ -32,8 +32,10 @@ export function cartographerPrompt({ setting = '', home = [], atlas = null, page
     'COORDINATES. Each map is a square 0 to 100: x grows to the east, y grows to the south (north is up). Spread things out so labels do not collide; two places are never closer than 6 apart. A place beyond the map\'s edge (a city days away) gets coordinates outside 0 to 100 in its true direction, for example y 220 for far to the south, and the line that leads there says how long the journey is.',
     'THINGS. "places" are points: { "id", "name", "kind" (' + PLACE_KINDS.join(', ') + '), "map" (the map it is drawn on), "x", "y", "note" (one short line a reader of the pages could write: no secrets, nothing the pages have not shown) }. "lines" are roads, lanes, paths, tracks, rivers, streams, ridges, walls, cliffs: { "id", "name" (or ""), "kind" (' + LINE_KINDS.join(', ') + '), "map", "points": [[x, y], ...] (2 to 8 points, following the land), "from" and "to" (place ids it joins, or ""), "time" (how long on foot, if the text says or implies it, else "") }. "areas": { "id", "name" (or ""), "kind" (' + AREA_KINDS.join(', ') + '), "map", "x", "y", "rx", "ry" (half width and half height) }.',
     'IDS are short, lowercase, words joined by dashes, and never change. Keep everything already on the map where it is; only if the new pages contradict it, move it and say why in "moved".',
+    'THE LAND. Readers see the land of every map from the start (mountains, woods, scree, fields, water, rivers, streams, ridges, cliffs); what people built and named landmarks appear only once a page shows them. So draw the land fully and generously on each map, as the setting describes it: mountain ranges (areas of kind "mountains"), woods, slopes, lakes, rivers and streams with their real courses, so the map is a landscape, not an empty page. At least 6 land features on the region map and 5 on each local map, among them every stream, river, slope and wood the text mentions (a place named after a stream also gets that stream as a line), and the road that leads to any far place.',
     first ? 'THIS IS THE FIRST CHAPTER WITH A MAP. Lay out the whole home ground of the bible too, also the places the pages have not shown yet (they stay under fog until a page shows them), and the region around it.' : 'Add what the new pages bring: new places, lanes and areas, and anything they make clear about the old ones. Do not repeat things that have not changed.',
-    'PAGES. For every page: "here", the id of the place where the page happens ("" if it is between places), "who", the names of the people present there on the page (as the text names them, at most 4), and "reveal", the ids of the map things this page shows or names for the first time to a reader: the place it happens in, a building entered, the lane walked, the stream knelt in, a town spoken of. Only what the page\'s own text shows or names, never what the bible knows and the pages do not.',
+    'EVERY SPOT WHERE A SCENE HAPPENS IS A PLACE: a page set on a path, at a rockslide, under a wall gets its own place (kind "spot" if nothing fits) where the text puts it, unless it is plainly inside or right at a place already on the map. A town, city or landmark that is only spoken of is a place too (beyond the edge if it is far).',
+    'PAGES. For every page: "here", the id of the place where the page\'s scene is set (standing outside or against a building counts as that building; if the page moves, where it ends; "" only for a page with no place at all), "who", the names of the people present there on the page (as the text names them, at most 4), and "reveal", the ids of the map things this page shows or names for the first time to a reader: the place it happens in, a building entered, the lane or path walked (lines too), the slope or wood crossed (areas too), the stream knelt in, a town spoken of and the road to it. Only what the page\'s own text shows or names, never what the bible knows and the pages do not.',
     'Reply with one JSON object only, no markdown: { "maps": [ { "id": "region", "name": "", "km": 30 } ], "places": [], "lines": [], "areas": [], "moved": [], "pages": [ { "page": 1, "here": "", "who": [], "reveal": [] } ] }',
   ].join('\n');
   const user = [
@@ -55,7 +57,7 @@ const compact = atlas => ({
 
 // Merge the cartographer's reply into the map. Returns { atlas, pages: [{ here, reveal }] } with
 // each newly revealed thing stamped with the chapter and page (counted from 0) that showed it.
-export function mergeAtlas(old, raw, { n, pageCount }) {
+export function mergeAtlas(old, raw, { n, pageCount, texts = [] }) {
   const atlas = structuredClone(old && old.places ? old : emptyAtlas());
   const byId = (list, id) => list.find(item => item.id === id);
   for (const item of Array.isArray(raw?.maps) ? raw.maps.slice(0, 12) : []) {
@@ -125,6 +127,27 @@ export function mergeAtlas(old, raw, { n, pageCount }) {
     const who = [...new Set((Array.isArray(row.who) ? row.who : []).map(name => text(name, 40)).filter(Boolean))].slice(0, 4);
     return { here, who, reveal };
   });
+  // A place or road the page's own words name is shown on that page (the cartographer misses some:
+  // "the six-day mule-drop to Kesh" in The Cold Tin chapter 1).
+  const namePattern = item => { const core = String(item.name || '').replace(/^the\s+/i, '').trim(); return core.length >= 3 ? new RegExp(`\\b${core.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\b`, 'i') : null; };
+  pages.forEach((page, index) => {
+    const words = String(texts[index] || '');
+    if (!words) return;
+    for (const item of [...atlas.places, ...atlas.lines]) {
+      const pattern = item.n == null && !page.reveal.includes(item.id) ? namePattern(item) : null;
+      if (pattern && pattern.test(words)) page.reveal.push(item.id);
+    }
+  });
+  // A lane between two shown places, and a wood or slope a shown place stands in, are shown with
+  // them: the reader has been at both ends, or in it (the cartographer often forgets those).
+  pages.forEach((page, index) => {
+    const shown = new Set([...atlas.places, ...atlas.lines, ...atlas.areas].filter(item => item.n != null && (item.n < n || item.page <= index)).map(item => item.id).concat(pages.slice(0, index + 1).flatMap(row => row.reveal)));
+    for (const item of atlas.lines) if (item.n == null && !page.reveal.includes(item.id) && [item.from, item.to].filter(Boolean).length && [item.from, item.to].filter(Boolean).every(id => shown.has(id)) && [item.from, item.to].includes(page.here)) page.reveal.push(item.id);
+    for (const item of atlas.areas) if (item.n == null && !page.reveal.includes(item.id)) {
+      const spot = atlas.places.find(place => place.id === page.here && place.map === item.map);
+      if (spot && ((spot.x - item.x) / item.rx) ** 2 + ((spot.y - item.y) / item.ry) ** 2 <= 1) page.reveal.push(item.id);
+    }
+  });
   pages.forEach((page, index) => {
     for (const id of page.reveal) {
       const item = [...atlas.places, ...atlas.lines, ...atlas.areas].find(thing => thing.id === id);
@@ -154,16 +177,29 @@ function spreadOut(atlas) {
 }
 
 // What readers get: only what published pages have shown, each with where it was first shown.
+// Nature is on the map from the start; what people built (and named landmarks) only once a page
+// shows it (Lorentz 2026-12-13: "don't show any places not yet discovered... not fog of war, but
+// nature and mountains and streams, and when a village or city or smaller landmark is discovered,
+// it's marked"). Undiscovered nature comes without its name, so it gives nothing away.
+export const NATURE_PLACES = ['peak', 'pass'];
+export const NATURE_LINES = ['river', 'stream', 'ridge', 'cliff'];
 export function publicAtlas(atlas, { upTo = Infinity } = {}) {
   if (!atlas?.places?.length) return null;
   const shown = item => item.n != null && item.n <= upTo;
-  const places = atlas.places.filter(shown).map(({ id, name, kind, map, x, y, note, n, page }) => ({ id, name, kind, map, x, y, note, n, page }));
-  if (!places.length) return null;
-  const maps = atlas.maps.filter(map => map.id === 'region' || places.some(place => place.id === map.id)).map(({ id, name, km }) => ({ id, name: id === 'region' ? name : places.find(place => place.id === id)?.name || name, km }));
+  const nature = (item, kinds) => !kinds || kinds.includes(item.kind);
+  const keep = (item, kinds) => shown(item) || nature(item, kinds);
+  const strip = item => (shown(item) ? item : { ...item, name: '', note: '', time: '', n: 0, page: 0 });
+  const found = atlas.places.filter(shown);
+  if (!found.length) return null;
+  // A settlement's own map only once the settlement is found; its land comes with it.
+  const maps = atlas.maps.filter(map => map.id === 'region' || found.some(place => place.id === map.id));
+  const open = new Set(maps.map(map => map.id));
+  const on = item => open.has(item.map);
   return {
-    maps, places,
-    lines: atlas.lines.filter(shown).map(({ id, name, kind, map, points, time, n, page }) => ({ id, name, kind, map, points, time, n, page })),
-    areas: atlas.areas.filter(shown).map(({ id, name, kind, map, x, y, rx, ry, n, page }) => ({ id, name, kind, map, x, y, rx, ry, n, page })),
+    maps: maps.map(({ id, name, km }) => ({ id, name: id === 'region' ? name : found.find(place => place.id === id)?.name || name, km })),
+    places: atlas.places.filter(item => on(item) && keep(item, NATURE_PLACES)).map(strip).map(({ id, name, kind, map, x, y, note, n, page }) => ({ id, name, kind, map, x, y, note, n, page })),
+    lines: atlas.lines.filter(item => on(item) && keep(item, NATURE_LINES)).map(strip).map(({ id, name, kind, map, points, time, n, page }) => ({ id, name, kind, map, points, time, n, page })),
+    areas: atlas.areas.filter(item => on(item) && keep(item, null)).map(strip).map(({ id, name, kind, map, x, y, rx, ry, n, page }) => ({ id, name, kind, map, x, y, rx, ry, n, page })),
   };
 }
 

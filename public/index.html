@@ -18,14 +18,12 @@
 <header class="masthead">
   <a class="wordmark" href="/">Demoepos</a>
   <span class="strap">A comic you steer</span>
-  <button class="sound map-button" id="map-button" type="button" aria-haspopup="dialog" aria-label="Map" hidden>Map</button>
   <button class="sound" id="sound" type="button" aria-pressed="false" hidden>Sound off</button>
   <a class="votes-badge" id="votes-badge" href="/support" hidden></a>
   <button class="sound account" id="account" type="button" aria-haspopup="dialog">Sign in</button>
 </header>
 
-<aside class="map-aside" id="map-aside" aria-label="Map of the story so far" hidden><p class="atlas-notice" aria-live="polite"></p><div class="atlas-box"></div></aside>
-<button class="map-toast" id="map-toast" type="button" hidden></button>
+<button class="map-scroll" id="map-scroll" type="button" aria-haspopup="dialog" aria-label="Map" hidden><svg viewBox="0 0 48 48" aria-hidden="true"><path class="sheet-body" d="M12 13h24v22H12z"/><path class="sheet-lines" d="M16 20h12M16 25h16M16 30h9"/><path class="sheet-route" d="M30 30q2-4 0-7"/><rect class="roll" x="8" y="8" width="32" height="7" rx="3.5"/><rect class="roll" x="8" y="33" width="32" height="7" rx="3.5"/><path class="roll-end" d="M11 8.5v6M37 8.5v6M11 33.5v6M37 33.5v6"/></svg></button>
 <dialog id="map-sheet" class="sheet map-sheet" aria-labelledby="map-title">
   <form method="dialog" class="sheet-close"><button aria-label="Close">×</button></form>
   <h2 id="map-title">The map so far</h2>

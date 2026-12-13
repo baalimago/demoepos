@@ -3950,13 +3950,13 @@ function atlasBefore(story, n) {
 // and the chapter goes on without reveals. Returns { atlas: { map, pages } | null, cost }.
 async function drawAtlas(bible, before, panels, n) {
   const asked = cartographerPrompt({ setting: bible.world?.setting || '', home: bible.world?.home || [], atlas: before, pages: panels.map(panel => panel.caption), n });
-  const ask = { step: 'atlas', ...asked, maxTokens: 12000, temperature: 0.3, model: modelOf('plan').from === 'story' ? modelOf('plan').id : CHEAP_MODEL };
+  const ask = { step: 'atlas', ...asked, maxTokens: 12000, temperature: 0.3, reasoning: 'low', model: modelOf('plan').from === 'story' ? modelOf('plan').id : CHEAP_MODEL };
   let cost = 0;
   for (let attempt = 0; attempt < 2; attempt += 1) {
     try {
       const reply = await chatJson(attempt ? { ...ask, user: `${ask.user}\n\nReply with the complete JSON object only.` } : ask);
       cost += reply.cost;
-      const merged = mergeAtlas(before, reply.value, { n, pageCount: panels.length });
+      const merged = mergeAtlas(before, reply.value, { n, pageCount: panels.length, texts: panels.map(panel => panel.caption) });
       if (!merged.atlas.places.length) throw new Error('the map came back empty');
       traceNote('The world map', `${merged.atlas.places.length} places on ${merged.atlas.maps.length} map(s); this chapter shows ${merged.pages.reduce((sum, page) => sum + page.reveal.length, 0)} thing(s) for the first time.`, { pages: merged.pages });
       return { atlas: { map: merged.atlas, pages: merged.pages }, cost };

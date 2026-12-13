@@ -1,8 +1,9 @@
-// The world map beside the story (Lorentz 2026-12-13: a map of the world "like we have internally",
-// "fog of war", "updated as we're scrolling down... as it's being revealed"). Drawn from
-// GET /api/story's `atlas`: only what published pages have shown, each thing stamped with the
-// chapter and page that first showed it. The fog lifts over a thing when the reader reaches that
-// page, once, gently; nothing loops. A ring marks where the page being read happens.
+// The world map of the story (Lorentz 2026-12-13: a map of the world "like we have internally",
+// revealed "as we're scrolling down"). Drawn from GET /api/story's `atlas`: the land (mountains,
+// woods, streams) from the start, unnamed; places people built and named landmarks only once a
+// published page shows them, each stamped with the chapter and page that first showed it. A place
+// inks in once when the reader reaches its page; nothing loops. A ring marks where the page
+// being read happens, with a token for each person there.
 // Two scales: the region, and a local map of each settlement where scenes happen.
 
 const SVG = 'http://www.w3.org/2000/svg';
@@ -34,7 +35,7 @@ function smooth(points) {
   return d;
 }
 
-const WASH = { forest: '#a9b78f', scree: '#c3bcae', water: '#a9c3cc', field: '#d9d0a0', pasture: '#c7cf9c', marsh: '#b4c0a2', snow: '#f6f3ea', rock: '#bdb5a5', town: '#dccbb0', yard: '#d8c8ad' };
+const WASH = { mountains: '#cfc3ad', forest: '#a9b78f', scree: '#c3bcae', water: '#a9c3cc', field: '#d9d0a0', pasture: '#c7cf9c', marsh: '#b4c0a2', snow: '#f6f3ea', rock: '#bdb5a5', town: '#dccbb0', yard: '#d8c8ad' };
 const LINE = {
   road: { stroke: '#5a4630', width: 1.1, double: true }, lane: { stroke: '#6b5539', width: 0.8 }, path: { stroke: '#6b5539', width: 0.45, dash: '1.4 1' },
   track: { stroke: '#6b5539', width: 0.55, dash: '2.4 1.2' }, river: { stroke: '#5f8fa0', width: 1.6 }, stream: { stroke: '#6f9cac', width: 0.6 },
@@ -74,7 +75,11 @@ function area(item, layer, u) {
   const rand = seeded(item.id), count = Math.min(40, Math.round(item.rx * item.ry / 10));
   for (let i = 0; i < count; i += 1) {
     const a = rand() * Math.PI * 2, r = Math.sqrt(rand()) * 0.85, x = item.x + Math.cos(a) * item.rx * r, y = item.y + Math.sin(a) * item.ry * r;
-    if (item.kind === 'forest') g.append(s('path', { d: `M${(x - 0.9).toFixed(2)} ${(y + 0.8).toFixed(2)}L${x.toFixed(2)} ${(y - 1.3).toFixed(2)}L${(x + 0.9).toFixed(2)} ${(y + 0.8).toFixed(2)}Z`, class: 'tree' }));
+    if (item.kind === 'mountains') {
+      if (i % 3) continue;
+      const k = 1.6 + rand() * 1.8;
+      g.append(s('path', { d: `M${(x - 1.6 * k).toFixed(2)} ${(y + k).toFixed(2)}L${x.toFixed(2)} ${(y - 1.4 * k).toFixed(2)}L${(x + 1.6 * k).toFixed(2)} ${(y + k).toFixed(2)}`, class: 'mount' }), s('path', { d: `M${x.toFixed(2)} ${(y - 1.4 * k).toFixed(2)}L${(x + 0.9 * k).toFixed(2)} ${(y + k).toFixed(2)}`, class: 'mount-shade' }));
+    } else if (item.kind === 'forest') g.append(s('path', { d: `M${(x - 0.9).toFixed(2)} ${(y + 0.8).toFixed(2)}L${x.toFixed(2)} ${(y - 1.3).toFixed(2)}L${(x + 0.9).toFixed(2)} ${(y + 0.8).toFixed(2)}Z`, class: 'tree' }));
     else if (item.kind === 'scree' || item.kind === 'rock') g.append(s('circle', { cx: x.toFixed(2), cy: y.toFixed(2), r: (0.18 + rand() * 0.25).toFixed(2), class: 'stone' }));
     else if ((item.kind === 'water') && i < 6) g.append(s('path', { d: `M${(x - 1.2).toFixed(2)} ${y.toFixed(2)}q0.6 -0.5 1.2 0t1.2 0`, class: 'ripple' }));
     else if ((item.kind === 'field' || item.kind === 'pasture' || item.kind === 'marsh') && i < 12) g.append(s('path', { d: `M${(x - 0.8).toFixed(2)} ${y.toFixed(2)}h1.6`, class: 'hatch' }));
@@ -100,7 +105,9 @@ function scaleBar(km) {
 }
 
 let drawCount = 0;
-const before = (item, at) => item.n < at.n || (item.n === at.n && item.page <= at.page);
+// n 0: the land itself, on the map from the start.
+const before = (item, at) => item.n === 0 || item.n < at.n || (item.n === at.n && item.page <= at.page);
+const found = (item, at) => item.n > 0 && before(item, at);
 
 // Draws one map of the atlas, as it stands for a reader at chapter at.n, page at.page.
 // seen: ids drawn before (for the one-time fade of what is new). Returns the svg.
@@ -115,20 +122,7 @@ export function drawMap(atlas, mapId, at, { here = null, who = [], seen = null, 
   defs.innerHTML = `
     <filter id="atlas-rough${u}" x="-5%" y="-5%" width="110%" height="110%"><feTurbulence type="fractalNoise" baseFrequency="0.35" numOctaves="2" seed="3"/><feDisplacementMap in="SourceGraphic" scale="0.9"/></filter>
     <filter id="atlas-paper${u}"><feTurbulence type="fractalNoise" baseFrequency="0.9" numOctaves="3" seed="7" result="n"/><feColorMatrix in="n" type="matrix" values="0 0 0 0 0.45  0 0 0 0 0.38  0 0 0 0 0.28  0 0 0 0.09 0"/><feComposite in2="SourceGraphic" operator="in"/></filter>
-    <filter id="atlas-soft${u}" x="-20%" y="-20%" width="140%" height="140%"><feGaussianBlur stdDeviation="2.6"/></filter>
-    <filter id="atlas-cloud${u}" x="0" y="0" width="100%" height="100%"><feTurbulence type="fractalNoise" baseFrequency="0.06" numOctaves="3" seed="11"/><feColorMatrix type="matrix" values="0 0 0 0 0.93  0 0 0 0 0.91  0 0 0 0 0.86  0 0 0 0.9 0.15"/></filter>
     <clipPath id="atlas-clip${u}"><rect x="0" y="0" width="100" height="100"/></clipPath>`;
-  // The fog: a cloud layer over everything, with soft holes over what the pages have shown.
-  const mask = s('mask', { id: `atlas-fog${u}`, maskUnits: 'userSpaceOnUse', x: -4, y: -4, width: 108, height: 108 });
-  mask.append(s('rect', { x: -4, y: -4, width: 108, height: 108, fill: 'white' }));
-  const holes = s('g', { filter: `url(#atlas-soft${u})` });
-  const hole = (node, id) => { node.setAttribute('class', `hole${fresh(id)}`); holes.append(node); };
-  const radius = map.id === 'region' ? 13 : 11;
-  for (const place of places) { const [x, y] = inside(place.x, place.y) ? [place.x, place.y] : edge(place.x, place.y); hole(s('circle', { cx: x, cy: y, r: inside(place.x, place.y) ? radius : 6, fill: 'black', style: `transform-origin:${x}px ${y}px` }), place.id); }
-  for (const item of lines) hole(s('path', { d: smooth(item.points), stroke: 'black', 'stroke-width': 10, fill: 'none', 'stroke-linecap': 'round' }), item.id);
-  for (const item of areas) hole(s('ellipse', { cx: item.x, cy: item.y, rx: item.rx + 4, ry: item.ry + 4, fill: 'black', style: `transform-origin:${item.x}px ${item.y}px` }), item.id);
-  mask.append(holes);
-  defs.append(mask);
   svg.append(defs);
   svg.append(s('rect', { x: -4, y: -4, width: 108, height: 108, class: 'paper' }), s('rect', { x: -4, y: -4, width: 108, height: 108, filter: `url(#atlas-paper${u})`, fill: '#000' }));
 
@@ -149,9 +143,9 @@ export function drawMap(atlas, mapId, at, { here = null, who = [], seen = null, 
       g.append(s('path', { d: 'M-1.6 -1.3L1.8 0L-1.6 1.3Z', class: 'ink fill', transform: `rotate(${angle.toFixed(1)})` }));
     } else g.append(icon(place.kind));
     const route = off && atlas.lines.find(item => item.map === map.id && item.time && before(item, at) && item.points.some(point => Math.hypot(point[0] - place.x, point[1] - place.y) < 1));
-    const label = `${place.name}${route ? ` · ${route.time}` : ''}`;
+    const label = place.name ? `${place.name}${route ? ` · ${route.time}` : ''}` : '';
     const right = x < 66;
-    g.append(s('text', { x: off ? (right ? 2.8 : -2.8) : right ? 3.2 : -3.2, y: off && y > 90 ? -2.4 : 1.1, 'text-anchor': right ? 'start' : 'end', class: `label${['city', 'town', 'village'].includes(place.kind) ? ' settlement' : ''}` }, label));
+    if (label) g.append(s('text', { x: off ? (right ? 2.8 : -2.8) : right ? 3.2 : -3.2, y: off && y > 90 ? -2.4 : 1.1, 'text-anchor': right ? 'start' : 'end', class: `label${['city', 'town', 'village'].includes(place.kind) ? ' settlement' : ''}` }, label));
     if (onPick) { g.addEventListener('click', () => onPick(place)); g.addEventListener('keydown', event => { if (event.key === 'Enter') onPick(place); }); }
     placeLayer.append(g);
   }
@@ -168,10 +162,7 @@ export function drawMap(atlas, mapId, at, { here = null, who = [], seen = null, 
       placeLayer.append(token);
     });
   }
-  // The fog goes over the land, under the names: whatever has a name here has been shown.
-  const fog = s('g', { mask: `url(#atlas-fog${u})`, class: 'fog' });
-  fog.append(s('rect', { x: -4, y: -4, width: 108, height: 108, fill: '#b3ad9f' }), s('rect', { x: -4, y: -4, width: 108, height: 108, filter: `url(#atlas-cloud${u})` }));
-  svg.append(fog, placeLayer);
+  svg.append(placeLayer);
 
   // Frame, compass, scale.
   svg.append(s('rect', { x: 0, y: 0, width: 100, height: 100, class: 'frame-line' }));
@@ -193,85 +184,13 @@ const readAt = key => { try { const at = JSON.parse(localStorage.getItem(placeKe
 const later = (a, b) => !b || a.n > b.n || (a.n === b.n && a.page > b.page);
 
 export function makeAtlas({ getView, getShown }) {
-  let atlasSig = '', atlas = null, key = null, at = null, here = null, who = [], mapId = null, picked = null, seen = new Set(), focus = null, newSince = false;
-  const button = document.getElementById('map-button'), sheet = document.getElementById('map-sheet'), aside = document.getElementById('map-aside');
-  const boxes = [aside.querySelector('.atlas-box'), sheet.querySelector('.atlas-box')];
-  const wide = matchMedia('(min-width: 1440px)');
-  const notice = aside.querySelector('.atlas-notice'), toast = document.getElementById('map-toast');
+  // The map lives behind a small rolled-up scroll in the corner, closed unless the reader opens it
+  // (Lorentz 2026-12-13: "a scroll icon, which is always closed... when we have discovered a new
+  // area, or if the character has moved to a new area, we can have the scroll shake a little").
+  let atlasSig = '', atlas = null, key = null, at = null, here = null, who = [], mapId = null, picked = null, seen = new Set(), focus = null, first = true;
+  const button = document.getElementById('map-scroll'), sheet = document.getElementById('map-sheet'), box = sheet.querySelector('.atlas-box');
 
-  function maps() { return atlas ? atlas.maps.filter(map => map.id === 'region' || atlas.places.some(place => place.id === map.id && before(place, at))) .filter(map => atlas.places.some(place => place.map === map.id && before(place, at))) : []; }
-  let drawn = '';
-  function draw(force = false) {
-    const visible = Boolean(atlas && at && maps().length);
-    const state = JSON.stringify([visible, at, here, who, picked, focus, mapId, sheet.open, wide.matches, document.body.classList.contains('reading'), atlas?.places.length, atlas?.lines.length, atlas?.areas.length]);
-    if (!force && state === drawn) return;
-    drawn = state;
-    button.hidden = !visible;
-    aside.hidden = !visible || !wide.matches || !document.body.classList.contains('reading');
-    if (!visible) return;
-    const choices = maps();
-    const herePlace = atlas.places.find(place => place.id === here);
-    const auto = herePlace ? (choices.some(map => map.id === herePlace.map) ? herePlace.map : null) : null;
-    mapId = picked && choices.some(map => map.id === picked) ? picked : auto || (choices.some(map => map.id === mapId) ? mapId : choices.at(-1).id);
-    let shownSomewhere = false;
-    for (const box of boxes) {
-      if (box.closest('dialog') === sheet ? !sheet.open : aside.hidden) continue;
-      shownSomewhere = true;
-      const svg = drawMap(atlas, mapId, at, { here, who, seen, focus, onPick: place => { focus = place.id; draw(); } });
-      const tabs = h('div', 'atlas-tabs');
-      for (const map of choices) {
-        const tab = h('button', map.id === mapId ? 'on' : '', map.id === 'region' ? 'The region' : atlas.places.find(place => place.id === map.id)?.name || map.name);
-        tab.type = 'button';
-        tab.onclick = () => { picked = map.id; focus = null; draw(); };
-        tabs.append(tab);
-      }
-      const caption = h('p', 'atlas-note');
-      const focused = atlas.places.find(place => place.id === focus && before(place, at));
-      caption.textContent = focused ? `${focused.name}${focused.note ? `: ${focused.note}` : ''}` : whereNow();
-      box.replaceChildren(svg, ...(choices.length > 1 ? [tabs] : []), caption);
-    }
-    // Everything drawn now is old news on the next draw; what nobody saw drawn stays news.
-    if (shownSomewhere) for (const list of [atlas.places, atlas.lines, atlas.areas]) for (const item of list) if (before(item, at)) seen.add(item.id);
-  }
-
-  // Called after every redraw of the page and on scroll: which page is the reader on?
-  function tick() {
-    const view = getView();
-    const next = view?.atlas || null;
-    if (!next) { atlas = null; draw(); return; }
-    const story = view.story?.key;
-    if (story !== key) { key = story; at = readAt(key); seen = new Set(); first = true; }
-    const sig = JSON.stringify(next);
-    if (sig !== atlasSig) { atlas = next; atlasSig = sig; drawn = ''; }
-    const shown = getShown();
-    const pages = [...document.querySelectorAll('#chapter .panel.page')];
-    let page = -1, current = null;
-    pages.forEach((node, index) => {
-      if (node.classList.contains('later')) return;
-      const box = node.getBoundingClientRect();
-      if (box.top < innerHeight * 0.75 && box.bottom > 0) { page = Math.max(page, index); }
-      if (box.top < innerHeight * 0.5) current = index;
-    });
-    const now = pages.find(node => node.classList.contains('now'));
-    if (now) current = pages.indexOf(now);
-    if (current != null) page = Math.max(page, current); // the page being read has been reached
-    // On first sight of the story the fog over what was already read is not lifted again.
-    if (first) { if (at) for (const list of [atlas.places, atlas.lines, atlas.areas]) for (const item of list) if (before(item, at)) seen.add(item.id); first = false; }
-    if (page >= 0) {
-      const reached = { n: shown, page };
-      if (later(reached, at)) { const was = at; at = reached; try { localStorage.setItem(placeKey(key), JSON.stringify(at)); } catch {} if (was && hasNew(was, at)) flag(); }
-    }
-    const chapter = view.chapters?.find(item => item.n === shown);
-    const panel = chapter?.panels?.[current ?? 0];
-    const nextHere = panel?.at || null, nextWho = panel?.at ? panel.who || [] : who;
-    if (nextHere && (nextHere !== here || nextWho.join() !== who.join())) {
-      const moved = here !== null;
-      here = nextHere; who = nextWho; picked = null; focus = null;
-      if (moved) tell();
-    }
-    draw();
-  }
-  let first = true;
+  const maps = () => (atlas ? atlas.maps.filter(map => atlas.places.some(place => place.map === map.id && found(place, at))) : []);
   // "Nol and Sera, at Mera's Salt-House": where the page being read happens, in words.
   function whereNow() {
     const place = atlas?.places.find(item => item.id === here);
@@ -279,38 +198,88 @@ export function makeAtlas({ getView, getShown }) {
     const names = who.map(name => name.split(/\s+/)[0]);
     return names.length ? `${names.length > 1 ? `${names.slice(0, -1).join(', ')} and ${names.at(-1)}` : names[0]}, at ${place.name}` : `At ${place.name}`;
   }
-  // The place changed under the reader: say so in the small notice (beside the page while the
-  // map is folded during scrolling; at the bottom of a phone screen, for a few seconds).
-  let toastTimer = 0;
-  function tell() {
-    const words = whereNow();
-    notice.textContent = words;
-    if (!words || !aside.hidden || sheet.open) return;
-    toast.textContent = words;
-    toast.hidden = false;
-    toast.classList.remove('gone');
-    clearTimeout(toastTimer);
-    toastTimer = setTimeout(() => { toast.classList.add('gone'); toastTimer = setTimeout(() => { toast.hidden = true; }, 600); }, 3200);
+  let drawn = '';
+  function draw(force = false) {
+    const visible = Boolean(atlas && at && maps().length);
+    button.hidden = !visible || !document.body.classList.contains('reading');
+    button.setAttribute('aria-label', visible ? `Map${whereNow() ? `: ${whereNow()}` : ''}` : 'Map');
+    button.title = whereNow() || 'Map';
+    if (!visible || !sheet.open) return;
+    const state = JSON.stringify([at, here, who, picked, focus, mapId, atlasSig.length]);
+    if (!force && state === drawn) return;
+    drawn = state;
+    const choices = maps();
+    const herePlace = atlas.places.find(place => place.id === here);
+    const auto = herePlace && choices.some(map => map.id === herePlace.map) ? herePlace.map : null;
+    mapId = picked && choices.some(map => map.id === picked) ? picked : auto || (choices.some(map => map.id === mapId) ? mapId : choices.at(-1).id);
+    const svg = drawMap(atlas, mapId, at, { here, who, seen, focus, onPick: place => { focus = place.id; draw(); } });
+    const tabs = h('div', 'atlas-tabs');
+    for (const map of choices) {
+      const tab = h('button', map.id === mapId ? 'on' : '', map.id === 'region' ? 'The region' : atlas.places.find(place => place.id === map.id)?.name || map.name);
+      tab.type = 'button';
+      tab.onclick = () => { picked = map.id; focus = null; draw(); };
+      tabs.append(tab);
+    }
+    const caption = h('p', 'atlas-note');
+    const focused = atlas.places.find(place => place.id === focus && before(place, at));
+    caption.textContent = focused ? `${focused.name}${focused.note ? `: ${focused.note}` : ''}` : whereNow();
+    box.replaceChildren(svg, ...(choices.length > 1 ? [tabs] : []), caption);
+    // What the reader has now seen drawn fades in no more; what they never opened the map for still does.
+    for (const list of [atlas.places, atlas.lines, atlas.areas]) for (const item of list) if (before(item, at)) seen.add(item.id);
   }
-  // While the page is moving the map folds to that notice, and opens again once it rests.
-  let restTimer = 0;
-  function moving() {
-    if (aside.hidden) return;
-    notice.textContent = whereNow();
-    aside.classList.add('compact');
-    clearTimeout(restTimer);
-    restTimer = setTimeout(() => aside.classList.remove('compact'), 900);
+  // A new place on the map, or the people moved: the scroll gives one small shake, and keeps a
+  // dot until it is opened. Nothing repeats.
+  function nudge() {
+    if (sheet.open || button.hidden) return;
+    button.classList.add('news');
+    if (calm) return;
+    button.classList.remove('wiggle'); void button.offsetWidth; button.classList.add('wiggle');
   }
-  const hasNew = (was, now) => atlas && [...atlas.places, ...atlas.lines, ...atlas.areas].some(item => !before(item, was) && before(item, now));
-  function flag() { if (sheet.open || !aside.hidden) return; newSince = true; button.classList.add('new'); button.setAttribute('aria-label', 'Map: something new on it'); }
+  button.addEventListener('animationend', () => button.classList.remove('wiggle'));
 
-  button.onclick = () => { toast.hidden = true; newSince = false; button.classList.remove('new'); button.setAttribute('aria-label', 'Map'); sheet.showModal(); draw(true); };
-  sheet.addEventListener('close', () => { focus = null; draw(); });
-  wide.addEventListener('change', draw);
+  // Called after every redraw of the page, on each reading step and on scroll: which page is the reader on?
+  function tick() {
+    const view = getView();
+    const next = view?.atlas || null;
+    if (!next) { atlas = null; draw(); return; }
+    const story = view.story?.key;
+    if (story !== key) { key = story; at = readAt(key); seen = new Set(); first = true; here = null; }
+    const sig = JSON.stringify(next);
+    if (sig !== atlasSig) { atlas = next; atlasSig = sig; drawn = ''; }
+    const shown = getShown();
+    const pages = [...document.querySelectorAll('#chapter .panel.page')];
+    let page = -1, current = null;
+    pages.forEach((node, index) => {
+      if (node.classList.contains('later')) return;
+      const rect = node.getBoundingClientRect();
+      if (rect.top < innerHeight * 0.75 && rect.bottom > 0) page = Math.max(page, index);
+      if (rect.top < innerHeight * 0.5) current = index;
+    });
+    const now = pages.find(node => node.classList.contains('now'));
+    if (now) current = pages.indexOf(now);
+    if (current != null) page = Math.max(page, current); // the page being read has been reached
+    // On first sight of the story, what was read before is old news.
+    if (first) { if (at) for (const list of [atlas.places, atlas.lines, atlas.areas]) for (const item of list) if (before(item, at)) seen.add(item.id); first = false; }
+    let news = false;
+    if (page >= 0) {
+      const reached = { n: shown, page };
+      if (later(reached, at)) { const was = at; at = reached; try { localStorage.setItem(placeKey(key), JSON.stringify(at)); } catch {} if (was && hasNew(was, at)) news = true; }
+    }
+    const chapter = view.chapters?.find(item => item.n === shown);
+    const panel = chapter?.panels?.[current ?? 0];
+    if (panel?.at && (panel.at !== here || (panel.who || []).join() !== who.join())) {
+      if (here !== null && panel.at !== here) news = true;
+      here = panel.at; who = panel.who || []; picked = null; focus = null;
+    }
+    draw();
+    if (news) nudge();
+  }
+  const hasNew = (was, now) => atlas && atlas.places.some(item => !before(item, was) && before(item, now));
+
+  button.onclick = () => { button.classList.remove('news', 'wiggle'); sheet.showModal(); draw(true); };
+  sheet.addEventListener('close', () => { focus = null; picked = null; });
   let queued = false;
-  addEventListener('scroll', () => { moving(); if (queued) return; queued = true; requestAnimationFrame(() => { queued = false; tick(); }); }, { passive: true });
+  addEventListener('scroll', () => { if (queued) return; queued = true; requestAnimationFrame(() => { queued = false; tick(); }); }, { passive: true });
   document.addEventListener('reader:step', () => tick());
-  toast.onclick = () => button.onclick();
-  aside.addEventListener('click', event => { if (event.target === notice) aside.classList.remove('compact'); });
-  return { tick, open: id => { focus = id; picked = atlas?.places.find(place => place.id === id)?.map || null; if (aside.hidden) sheet.showModal(); draw(true); } };
+  return { tick };
 }
