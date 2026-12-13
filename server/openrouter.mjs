@@ -154,16 +154,18 @@ export function painterKnobs(model, can) {
 }
 
 // references: [{ bytes: Buffer, mediaType }]. Returns { bytes, ext, cost, model }.
-export async function paint({ prompt, references = [], aspectRatio = '16:9', step = null, tag = null, model: chosen = '' }) {
+export async function paint({ prompt, references = [], aspectRatio = '16:9', step = null, tag = null, model: chosen = '', resolution = '' }) {
   // `model`: a one-off painter for a side-by-side trial; otherwise the story's painter.
   const model = chosen || pick('image');
   const can = await painterAbilities(model);
   const sent = can ? references.slice(0, can.references) : references;
+  // `resolution`: a size for this one picture (the novel's grid sheet is painted at 2K and cut in four).
+  const knobs = { ...painterKnobs(model, can), ...(resolution && (can ? can.params.includes('resolution') : false) ? { resolution } : {}) };
   const json = await post('/images', {
     model,
     prompt,
     aspect_ratio: aspectRatio,
-    ...painterKnobs(model, can),
+    ...knobs,
     ...(sent.length ? {
       input_references: sent.map(ref => ({
         type: 'image_url',
@@ -173,7 +175,7 @@ export async function paint({ prompt, references = [], aspectRatio = '16:9', ste
   }, 240_000, step, { role: 'image', ...(tag || {}) }, {
     prompt, pictures: sent.map((ref, index) => ({ what: ref.what || `reference ${index + 1}`, file: ref.file || null })),
     ...(references.length > sent.length ? { left_out: `${references.length - sent.length} reference picture(s): this painter takes at most ${can.references}` } : {}),
-    settings: { model, aspect_ratio: aspectRatio, ...painterKnobs(model, can) },
+    settings: { model, aspect_ratio: aspectRatio, ...knobs },
   });
   const item = json.data?.[0];
   if (!item) throw new Error('OpenRouter /images: no image in the response');

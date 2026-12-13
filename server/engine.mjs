@@ -15,7 +15,7 @@ import { QUESTIONS, builderPrompt, validateBible, cleanSheet, sheetLine, SHEET_S
 import { startJob, getJob } from './jobs.mjs';
 import { chatJson, paint, setMeter, compose, setTracer, markCall } from './openrouter.mjs';
 import * as trace from './trace.mjs';
-import { makeCopy, makeVariants } from './images.mjs';
+import { makeCopy, makeVariants, cutGrid } from './images.mjs';
 import { cleanLevel, cleanStage, cleanChanges, checkStaging, levelBrief, stageBrief, stageLine, designerPrompt, STAGING_RULES, slug, cleanSpot, viewSide, leavingOf, layoutChecks, cameraFacts } from './level.mjs';
 import { planPicture, planIndex, planKey, tagsOf } from './plan-image.mjs';
 import { GENRES, GENRE_IDS, genreOf, genreBrief, cleanKind } from './genres.mjs';
@@ -23,7 +23,7 @@ import { CHEAP_MODEL, LEAN_EDITS, PIPELINES, pipelineOf, coursePrompt, cleanCour
 import { plateChecks, plateCheckPrompt, cleanPlateCheck, STUDIO_EDITS, PLATES_KEPT, plateSide, plateKey, plateBase, plateStage, platePrompt, castLock, keeperPrompt, cleanKeeper, studioChecks, chiefPrompt, cleanChief } from './studio.mjs';
 import { BENCH_ID, BENCH_VERSION, BENCH_STORY, BENCH_CHAPTERS, benchLevel, benchRaw, judgePrompt, readJudge, benchScore } from './bench.mjs';
 import { ROLES, QUALITIES, modelOf, setChooser, catalogue, checkChoices, painterAbilities, cleanId as cleanModelId } from './models.mjs';
-import { writeDraft, audienceOf, buildBible, writeChapterProse, keepMemory, adaptChapter, tailOf } from './novel.mjs';
+import { writeDraft, audienceOf, buildBible, writeChapterProse, keepMemory, adaptChapter, tailOf, gridPrompt, NOVEL_LOOK } from './novel.mjs';
 import {
   admitVoter, appendCost, appendCostNote, readCostNotes, castVote, claim, loadChapter, readCosts, loadStory, readJson, readVote, saveChapter, saveStory, storyDir, tally, writeBytes, writeJson, clearVotes,
   castSuperVote, removeSuperVote, superTally, votersFor,
@@ -908,13 +908,20 @@ async function runChapter({ owner, log }) {
   //    cast, clothes, place and light stay the same across the page. Each finished picture is
   //    saved at once, so a restarted job only paints what is missing.
   if (!chapter.artDone && story.novel) {
-    // Novel mode paints nothing for now (Lorentz 2026-12-13: story first, save the cost): each
-    // panel shows a card saying what its picture will show.
-    chapter.images = chapter.script.panels.map(() => null);
+    // Novel mode paints ONE picture per chapter, a 2 x 2 grid of the pages' pictures, and cuts it
+    // apart (Lorentz 2026-12-13: reinstate the pictures, stay around $0.50 a chapter). With
+    // story.novel.paint === false the pages show what each picture will show instead.
+    phase('paint', { panels: chapter.script.panels.map(panel => (panel.picture ? 'waiting' : 'done')) });
+    mark(chapter.n, 'paint');
+    if (story.novel.paint !== false && chapter.script.panels.some(panel => panel.picture)) {
+      story = await ensureSheet(owner, log);
+      await paintNovel(story, chapter, fail, log);
+      fence(owner);
+    } else traceNote('No paint', 'Painting is off for this story; its pages show what each picture will show instead.', null, 'paint');
+    chapter.images = chapter.images || chapter.script.panels.map(() => null);
     chapter.visions = chapter.script.panels.map(() => null);
     chapter.artDone = true;
     saveChapter(SID(), chapter);
-    traceNote('No paint', 'This story is written prose first; its panels show what the picture will show instead of a painting.', null, 'paint');
   }
   if (!chapter.artDone) {
     story = await ensureSheet(owner, log);
@@ -1041,6 +1048,14 @@ async function runRepaint({ owner, log }, n = null, only = null, wish = '') {
   const story = await ensureSheet(owner, log);
   const chapter = loadChapter(SID(), n || story.current);
   if (!chapter?.script) return { skipped: true };
+  if (chapter.script.novel) {
+    // A picture-book chapter is repainted whole: its pictures are one sheet.
+    let failed = null;
+    await paintNovel(story, chapter, (step, error) => { failed = error; }, log);
+    fence(owner);
+    if (failed) throw failed;
+    return { chapter: chapter.n, repainted: chapter.images.filter(Boolean).length };
+  }
   if (only != null && !chapter.script.panels[only]) return { skipped: true };
   const images = chapter.script.panels.map(() => null);
   const looked = chapter.script.panels.map(() => null);
@@ -1091,6 +1106,44 @@ function saveArt(n, index, art, wide = index === 0) {
     });
   } catch (error) { console.error('resizing failed, serving the original', error); }
   return { file, bytes: art.bytes.length, variants, model: art.model || null, costUsd: art.cost ?? null };
+}
+
+// The novel's one paint a chapter: the pictured pages as a 2 x 2 grid on one 2K sheet, with the
+// cast sheet and the previous chapter's grid as references, cut into four 16:9 pictures. A failed
+// paint leaves the pages with their described pictures; the chapter is never held up.
+async function paintNovel(story, chapter, fail, log) {
+  const pictured = chapter.script.panels.map((panel, index) => (panel.picture ? index : -1)).filter(index => index >= 0).slice(0, 4);
+  const previous = chapter.n > 1 ? loadChapter(SID(), chapter.n - 1) : null;
+  const sheet = sheetReference(story);
+  const before = previous?.grid ? artReference(previous.grid, 'the previous chapter\'s pictures') : [];
+  const prompt = gridPrompt({ look: story.look, cast: story.cast || [], pictures: pictured.map(index => chapter.script.panels[index].picture), sheet: sheet.length > 0, previous: before.length > 0 });
+  pictured.forEach(index => panelStage(index, 'painting'));
+  let art;
+  try {
+    art = await paint({ step: 'paint', prompt, references: [...sheet, ...before], aspectRatio: '16:9', resolution: '2K', tag: { grid: true, panels: pictured.map(index => index + 1) } });
+  } catch (error) {
+    if (error instanceof LeaseLost) throw error;
+    fail('paint', error);
+    pictured.forEach(index => panelStage(index, 'done'));
+    traceNote('No picture could be painted', `The chapter's picture sheet failed (${String(error.message || error).slice(0, 200)}); its pages show what each picture would show.`, null, 'paint');
+    return;
+  }
+  const dir = join(storyDir(SID()), 'img');
+  const base = `c${String(chapter.n).padStart(4, '0')}-grid-${randomBytes(3).toString('hex')}`;
+  const file = `${base}.${art.ext}`;
+  writeBytes(join(dir, file), art.bytes);
+  const cells = cutGrid(art.bytes, { rows: 2, cols: 2, aspect: 16 / 9 }) || [];
+  const images = chapter.script.panels.map(() => null);
+  pictured.forEach((index, k) => {
+    if (!cells[k]) return;
+    images[index] = saveArt(chapter.n, index, { id: `${base}-p${index + 1}`, bytes: cells[k].bytes, ext: 'jpg', model: art.model, cost: k === 0 ? art.cost : 0 }, true);
+  });
+  markCall(art.span, { file, verdict: 'kept', why: `One sheet of ${pictured.length} pictures, cut apart for pages ${pictured.map(index => index + 1).join(', ')}.` });
+  chapter.grid = { file, mediaType: art.mediaType };
+  chapter.images = images;
+  saveChapter(SID(), chapter);
+  pictured.forEach(index => panelStage(index, 'done'));
+  log({ step: 'paint', ok: true, grid: true, cells: cells.length, cost: art.cost });
 }
 
 // After the director changed the art style there is no model sheet in that style yet: paint one
@@ -2611,11 +2664,13 @@ function imageOf(chapter, index, id = SID()) {
 }
 // `keep` is what the page must not cover (faces) or should spare (figures, objects), as
 // fractions of the picture; the page places the bubbles itself, at the size it shows them.
+// A picture-book page shows only its own picture: a page without one never borrows page 1's.
+const pageImage = (chapter, panel, index, id) => (chapter.script.novel && panel.page ? (chapter.images?.[index] ? imageOf(chapter, index, id) : null) : imageOf(chapter, index, id));
 const withLayout = (chapter, id = SID()) => chapter.script.panels.map((panel, index) => ({
   shape: chapter.script.novel ? panel.shape || 'wide' : shapesOf(chapter.script)[index] || 'tall',
   ...(chapter.script.novel && panel.page ? { page: true } : {}),
-  ...(chapter.script.novel && panel.picture && !imageOf(chapter, index, id) ? { placeholder: panel.picture } : {}),
-  caption: panel.caption, lines: panel.lines, image: imageOf(chapter, index, id),
+  ...(chapter.script.novel && panel.picture && !pageImage(chapter, panel, index, id) ? { placeholder: panel.picture } : {}),
+  caption: panel.caption, lines: panel.lines, image: pageImage(chapter, panel, index, id),
   ground: chapter.visions?.[index]?.ground || null,
   ledges: chapter.visions?.[index]?.ledges || null,
   keep: chapter.images?.[index] && !chapter.visions?.[index]?.failed ? chapter.visions?.[index]?.subjects || null : null,
@@ -3840,7 +3895,7 @@ async function runNovelSetup({ owner, log }) {
 // their ordinary lives. The premise, the truth and the why-chains stay with the writers.
 const novelCard = bible => ({
   title: bible.title, tagline: '', concept: bible.blurb || '', objective: '', stakes: '', premise: '', backstory: '', opening: '',
-  look: '', world: [bible.world.setting].filter(Boolean), rules: bible.world.rules,
+  look: NOVEL_LOOK, sheet: null, sheetWanted: true, world: [bible.world.setting].filter(Boolean), rules: bible.world.rules,
   cast: bible.cast.map(member => ({ name: member.name, role: member.role === 'companion' ? 'companion' : 'lead', look: member.look, nature: member.life || member.gifts || '' })),
 });
 
@@ -3871,9 +3926,18 @@ async function writeNovel(story, chapter) {
 // Director: archive the running story and found a novel-mode story from the same founding
 // choices (or those given). draft: adopt the series bible of a finished draft instead of
 // building a new one. Chapter 1 is written at once; after it, readers vote as usual.
-export function startNovelStory({ draft = null, choices: given = null, audience = 'adult', model = null, note = '' } = {}) {
+export function startNovelStory({ draft = null, choices: given = null, audience = 'adult', model = null, note = '', random = false } = {}) {
   const old = loadStory(SID());
   let choices = Array.isArray(given) ? given.map(item => String(item).slice(0, 300)).filter(Boolean).slice(0, 16) : [];
+  // random: a clean slate, one option drawn from every founding question (the genre included).
+  let drawnGenre = null;
+  if (!choices.length && random) {
+    choices = QUESTIONS.filter(question => !['character', 'opening', 'style'].includes(question.id)).map(question => {
+      const option = question.options[Math.floor(Math.random() * question.options.length)];
+      if (question.id === 'genre') drawnGenre = option.genre || null;
+      return `${question.title} (${question.prompt}) ${option.label}. ${option.detail}`;
+    });
+  }
   if (!choices.length && old?.genesis?.result) choices = chosenOf(old).filter(choice => choice.id !== 'style').map(choice => `${choice.title} (${choice.prompt}) ${choice.label}${choice.detail ? `. ${choice.detail}` : ''}`);
   let adopted = null;
   if (draft) {
@@ -3882,7 +3946,7 @@ export function startNovelStory({ draft = null, choices: given = null, audience 
     choices = adopted.choices?.length ? adopted.choices : choices;
   }
   if (!choices.length) throw bad('No founding choices: give "choices", or run the founding vote first.', 400);
-  const genre = adopted?.genre || (GENRES[old?.genre] ? old.genre : null);
+  const genre = adopted?.genre || (random ? (GENRES[drawnGenre] ? drawnGenre : null) : GENRES[old?.genre] ? old.genre : null);
   restartStory({ mode: 'seed' });
   const fresh = loadStory(SID());
   const novel = { choices, audience: audienceOf(audience), model: cleanModelId(model) || null, note: String(note || '').slice(0, 1000), bible: adopted?.bible || null, audit: adopted?.audit || null, memory: null, fromDraft: adopted?.id || null };

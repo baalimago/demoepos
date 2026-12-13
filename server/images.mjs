@@ -129,3 +129,66 @@ export function makeVariants(bytes, aspect, quality = 88) {
   }
   return variants;
 }
+
+// One painted sheet holding a grid of pictures (rows x cols), cut into its cells. The painter is
+// asked for plain light gutters between the cells; the cut looks for them near each expected
+// line (the brightest, flattest band of rows or columns) and falls back to the exact middle.
+// Each cell is then trimmed of any light margin and centre-cropped to `aspect`. Returns
+// [{ bytes: JPEG, w, h }] in reading order, or null when the sheet cannot be read.
+export function cutGrid(bytes, { rows = 2, cols = 2, aspect = 16 / 9, quality = 92 } = {}) {
+  const image = pixelsOf(bytes);
+  if (!image) return null;
+  const { width, height, data } = image;
+  const light = (x, y) => { const i = (y * width + x) * 4; return (data[i] + data[i + 1] + data[i + 2]) / 3; };
+  // Score of one line (a row when horizontal): mean brightness minus spread. Sampled every 2 px.
+  const lineScore = (pos, horizontal, from, to) => {
+    let sum = 0, sq = 0, n = 0;
+    for (let t = from; t < to; t += 2) { const v = horizontal ? light(t, pos) : light(pos, t); sum += v; sq += v * v; n += 1; }
+    const mean = sum / n, spread = Math.sqrt(Math.max(0, sq / n - mean * mean));
+    return { mean, spread, score: mean - 2 * spread };
+  };
+  // A gutter line near `expect` (a fraction of the side). Returns [start, end) of the band, or a 0-wide cut.
+  const gutter = (expect, horizontal, from, to) => {
+    const side = horizontal ? height : width, centre = Math.round(expect * side), reach = Math.round(side * 0.12);
+    const scores = [];
+    for (let pos = Math.max(1, centre - reach); pos < Math.min(side - 1, centre + reach); pos += 1) scores.push({ pos, ...lineScore(pos, horizontal, from, to) });
+    const clean = scores.filter(one => one.mean > 215 && one.spread < 22);
+    if (!clean.length) return [centre, centre];
+    // The longest run of clean lines, nearest the expected place on a tie.
+    let best = null, run = null;
+    for (const one of clean) {
+      if (run && one.pos === run.end) run.end += 1; else run = { start: one.pos, end: one.pos + 1 };
+      if (!best || run.end - run.start > best.end - best.start || (run.end - run.start === best.end - best.start && Math.abs((run.start + run.end) / 2 - centre) < Math.abs((best.start + best.end) / 2 - centre))) best = { ...run };
+    }
+    return [best.start, best.end];
+  };
+  const rowCuts = [0];
+  for (let r = 1; r < rows; r += 1) rowCuts.push(...gutter(r / rows, true, 0, width));
+  rowCuts.push(height);
+  const cells = [];
+  for (let r = 0; r < rows; r += 1) {
+    const top = rowCuts[r * 2], bottom = rowCuts[r * 2 + 1];
+    const colCuts = [0];
+    for (let c = 1; c < cols; c += 1) colCuts.push(...gutter(c / cols, false, top, bottom));
+    colCuts.push(width);
+    for (let c = 0; c < cols; c += 1) {
+      let x0 = colCuts[c * 2], x1 = colCuts[c * 2 + 1], y0 = top, y1 = bottom;
+      // Trim light margins (a frame line or a gutter the search missed), at most 8% a side.
+      const maxX = Math.round((x1 - x0) * 0.08), maxY = Math.round((y1 - y0) * 0.08);
+      const isMargin = (pos, horizontal, a, b) => { const s = lineScore(pos, horizontal, a, b); return s.mean > 225 && s.spread < 18; };
+      for (let k = 0; k < maxY && isMargin(y0, true, x0, x1); k += 1) y0 += 1;
+      for (let k = 0; k < maxY && isMargin(y1 - 1, true, x0, x1); k += 1) y1 -= 1;
+      for (let k = 0; k < maxX && isMargin(x0, false, y0, y1); k += 1) x0 += 1;
+      for (let k = 0; k < maxX && isMargin(x1 - 1, false, y0, y1); k += 1) x1 -= 1;
+      // Inset by 1% so no sliver of gutter or frame line is left at the edge.
+      const ix = Math.round((x1 - x0) * 0.01), iy = Math.round((y1 - y0) * 0.01);
+      x0 += ix; x1 -= ix; y0 += iy; y1 -= iy;
+      let cropW = x1 - x0, cropH = Math.round(cropW / aspect);
+      if (cropH > y1 - y0) { cropH = y1 - y0; cropW = Math.round(cropH * aspect); }
+      const cropX = x0 + Math.floor((x1 - x0 - cropW) / 2), cropY = y0 + Math.floor((y1 - y0 - cropH) / 2);
+      const pixels = resample(data, width, cropX, cropY, cropW, cropH, cropW, cropH);
+      cells.push({ bytes: Buffer.from(encode({ data: pixels, width: cropW, height: cropH }, quality).data), w: cropW, h: cropH });
+    }
+  }
+  return cells;
+}

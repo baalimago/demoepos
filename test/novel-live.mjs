@@ -46,13 +46,21 @@ try {
   assert.equal(chapter.title, 'The Scale');
   assert.equal(chapter.prose, undefined); // readers get the comic, the prose stays behind it
   assert.equal(chapter.panels.length, 4);
-  assert.ok(chapter.panels.every(panel => panel.page && panel.image === null));
-  assert.deepEqual(chapter.panels.map(panel => Boolean(panel.placeholder)), [true, false, true, false]); // two pictures a chapter, never more
+  assert.ok(chapter.panels.every(panel => panel.page));
+  // The three pictured pages are cut from ONE painted sheet; the page without a picture has none.
+  assert.deepEqual(chapter.panels.map(panel => Boolean(panel.image)), [true, false, true, true]);
+  assert.ok(chapter.panels.every(panel => !panel.placeholder));
   assert.match(chapter.panels[0].caption, /^Ines weighed the saffron/);
   assert.equal(chapter.panels[0].lines[0].text, 'Light by three grains.');
   assert.equal(view.ballot.questions.length, 3);
-  // Nothing was painted.
-  assert.equal(stub.calls.filter(c => c.path === '/images' || c.body?.modalities?.includes('image')).length, 0);
+  // Two paints: the cast sheet (once per story) and the chapter's grid of pictures.
+  const paints = stub.calls.filter(c => c.path.endsWith('/images'));
+  assert.equal(paints.length, 2, JSON.stringify(stub.calls.map(c => c.url || c.path)));
+  const grid = paints.at(-1).body;
+  assert.match(grid.prompt, /2 by 2 grid/);
+  assert.match(grid.prompt, /Top left: The barge at dawn/);
+  assert.match(grid.prompt, /Bottom right: A quiet still life/); // the unused fourth cell
+  assert.equal(grid.input_references.length, 1); // the cast sheet
 
   // The panels can be cut again from the same prose while nobody has voted.
   const recut = await call('/api/admin/novel/readapt', {});
