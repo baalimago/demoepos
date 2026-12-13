@@ -3822,11 +3822,13 @@ async function runNovelSetup({ owner, log }) {
   if (!story.novel.bible) {
     phase('world');
     mark(null, 'genesis');
-    const made = await buildBible({ choices: story.novel.choices, genre: story.genre || null, audience: story.novel.audience, note: story.novel.note || '', model: story.novel.model || null });
+    const made = await buildBible({ choices: story.novel.choices, genre: story.genre || null, audience: story.novel.audience, note: story.novel.note || '', model: story.novel.model || null, resume: story.novel.building || null }, {
+      onStage: (stage, state) => { fence(owner); const fresh = loadStory(SID()); saveStory({ ...fresh, novel: { ...fresh.novel, building: state } }); },
+    });
     fence(owner);
     log({ step: 'novel-bible', ok: true, cost: made.cost, holes: made.audit?.problems?.length || 0 });
     traceNote('The series bible', `Built from the founding choices; the hole-check found ${made.audit?.problems?.length || 0} hole(s)${made.audit?.rebuilt ? ' and the bible was rebuilt to close them' : ''}.`, { audit: made.audit });
-    story = { ...loadStory(SID()), ...novelCard(made.bible), novel: { ...story.novel, bible: made.bible, audit: made.audit, memory: null } };
+    story = { ...loadStory(SID()), ...novelCard(made.bible), novel: { ...story.novel, building: null, bible: made.bible, audit: made.audit, memory: null } };
     saveStory(story);
   }
   if (!loadChapter(SID(), 1)) saveChapter(SID(), { n: 1, state: 'generating', attempts: 0, errors: [], createdAt: iso(), chosen: null });

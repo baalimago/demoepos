@@ -321,16 +321,21 @@ export const tailOf = (prose, words = 250) => prose.split(/\s+/).slice(-words).j
 
 // The series bible, audited once for holes and rebuilt to close them. A cut-off or malformed
 // bible is asked for once more before it fails. Returns { bible, audit, cost }.
-export async function buildBible({ choices, genre = null, audience = 'adult', note = '', model = null }, { call = chatJson } = {}) {
+// onStage(stage, state): called after the first bible and after the audit, so a lost job can
+// resume from there (resume: that saved state) instead of paying for the bible again.
+export async function buildBible({ choices, genre = null, audience = 'adult', note = '', model = null, resume = null }, { call = chatJson, onStage = () => {} } = {}) {
   let cost = 0;
   const built = biblePrompt({ choices, genre, audience, note });
+  if (resume?.audited) return { bible: resume.bible, audit: resume.audit, cost: 0 };
   let made, bible;
-  try { made = await call({ step: 'novel-bible', ...built, maxTokens: 32000, timeoutMs: 600_000, reasoning: 'medium', temperature: 0.9, model }); cost += made.cost; bible = cleanBible(made.value); }
+  if (resume?.bible) { made = { value: resume.raw || resume.bible }; bible = resume.bible; }
+  else try { made = await call({ step: 'novel-bible', ...built, maxTokens: 32000, timeoutMs: 600_000, reasoning: 'medium', temperature: 0.9, model }); cost += made.cost; bible = cleanBible(made.value); }
   catch (error) {
     const again = `\n\nAn earlier attempt failed (${String(error.message || error).slice(0, 160)}). Reply with the complete JSON object only, keeping every text short enough that the whole object fits.`;
     made = await call({ step: 'novel-bible', system: built.system, user: built.user + again, maxTokens: 32000, timeoutMs: 600_000, reasoning: 'low', temperature: 0.8, model });
     cost += made.cost; bible = cleanBible(made.value);
   }
+  if (!resume?.bible) onStage('bible', { bible, raw: made.value });
   let audit;
   try {
     const read = await call({ step: 'novel-audit', ...auditPrompt(bible), maxTokens: 12000, timeoutMs: 400_000, temperature: 0.3, reasoning: 'low', model });
@@ -343,6 +348,7 @@ export async function buildBible({ choices, genre = null, audience = 'adult', no
       try { bible = cleanBible(again.value); audit.rebuilt = true; } catch (error) { audit.rebuildError = String(error.message || error).slice(0, 200); }
     }
   } catch (error) { audit = { error: String(error.message || error).slice(0, 200) }; }
+  onStage('audited', { bible, audit, audited: true });
   return { bible, audit, cost };
 }
 
