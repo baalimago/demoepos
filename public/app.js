@@ -625,7 +625,16 @@ function placeSays(page) {
   if (!frame || !panel?.lines) return;
   const W = frame.clientWidth, H = frame.clientHeight;
   if (!W || !H) return;
-  const faces = (panel.faces || []).map(face => ({ name: String(face.name || '').toLowerCase(), x0: face.box[0] * W, y0: face.box[1] * H, x1: face.box[2] * W, y1: face.box[3] * H }));
+  // Face boxes are fractions of the painting, which is drawn larger than the frame (cover, plus
+  // the parallax depth), so map them through where the painting really is.
+  const img = frame.querySelector('img'), f = frame.getBoundingClientRect();
+  let ox = 0, oy = 0, pw = W, ph = H;
+  if (img?.naturalWidth) {
+    const d = (img.closest('.depth') || img).getBoundingClientRect(), s = Math.max(d.width / img.naturalWidth, d.height / img.naturalHeight);
+    pw = img.naturalWidth * s; ph = img.naturalHeight * s;
+    ox = d.left - f.left + (d.width - pw) / 2; oy = d.top - f.top + (d.height - ph) / 2;
+  }
+  const faces = (panel.faces || []).map(face => ({ name: String(face.name || '').toLowerCase(), x0: ox + face.box[0] * pw, y0: oy + face.box[1] * ph, x1: ox + face.box[2] * pw, y1: oy + face.box[3] * ph }));
   const first = name => String(name || '').toLowerCase().split(/\s+/)[0];
   const faceOf = line => faces.find(face => first(line.speaker) && face.name.includes(first(line.speaker)))
     || (line.side === 'left' ? [...faces].sort((a, b) => a.x0 - b.x0)[0] : line.side === 'right' ? [...faces].sort((a, b) => b.x1 - a.x1)[0] : null) || null;
@@ -750,7 +759,7 @@ const firstName = name => String(name || '').trim().split(/\s+/)[0].toLowerCase(
 
 function letter(figure) {
   const panel = figure.panel, frame = figure.querySelector('.frame');
-  if (!panel || !frame) return;
+  if (!panel || !frame || figure.classList.contains('page')) return; // book pages letter themselves (placeSays)
   figure.querySelectorAll('.lettering').forEach(node => node.remove());
   const W = frame.clientWidth, H = frame.clientHeight;
   figure.dataset.w = String(W);
@@ -908,7 +917,8 @@ function bookScroll() {
     const room = figure.querySelector('.talk-room');
     if (room && frame) {
       const passed = innerHeight * PIN_TOP + frame.offsetHeight - room.getBoundingClientRect().top;
-      setTalk(figure, passed < -step * 0.35 ? -1 : Math.floor(Math.max(0, passed) / step));
+      const at = passed < -step * 0.35 ? -1 : Math.floor(Math.max(0, passed) / step);
+      if (String(at) !== figure.dataset.say) { setTalk(figure, at); placeSays(figure); }
     }
     const distance = Math.abs(Math.max(box.top, Math.min(mid, box.bottom)) - mid);
     if (box.top < innerHeight && box.bottom > 0 && distance < best) { best = distance; nearest = figure; }
