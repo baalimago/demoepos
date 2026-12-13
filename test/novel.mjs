@@ -7,6 +7,7 @@ const bibleRaw = {
   world: { setting: 'A river town under jungle.', rules: ['Magic trades heat.', 'No guns.', 'Spells cost warmth.', 'Bridges are tolled.'], home: [{ name: 'The Weighing House', what: 'An apothecary.', who: 'Ines and her apprentice.' }], public: 'The baron rules.', hidden: 'The baron is dying.' },
   cast: [{ name: 'Ines Var', age: 44, role: 'lead', look: 'A woman of forty-four...', voice: 'Short sentences.', life: 'Sells herbs.', want: 'Pay the debt.', need: 'Trust someone.', wound: 'Lost a child.', lie: 'Nobody can be trusted.', secret: 'She forged a licence.', gifts: 'Poisons.', flaws: 'Pride.', first: 'Weighing saffron for a cheating merchant.' }],
   bonds: [], people: [{ name: 'Oro', who: 'The ferryman.' }], truth: 'The steward did it.',
+  causes: [1, 2, 3, 4].map(i => ({ fact: `Fact ${i}`, why: ['a', 'b', 'c', 'd', 'e'] })),
   threads: [{ name: 'The debt', kind: 'character', what: 'Ines owes money.', length: '30' }], parts: [{ title: 'Part one', what: 'The town.', chapters: 20 }],
   outline: [1, 2, 3].map(n => ({ n, pov: 'Ines Var', title: `Beat ${n}`, beat: 'Something.', reader_learns: 'A thing.', introduces: n === 1 ? ['Ines Var'] : [] })),
 };
@@ -27,6 +28,10 @@ assert.match(biblePrompt({ audience: 'young' }).system, /YOUNGER READERS/);
 const cp = chapterPrompt(bible, { n: 1 });
 for (const rule of CRAFT) assert.ok(cp.system.includes(rule));
 assert.match(cp.system, /No announcing/);
+assert.match(cp.system, /14\. Causes/);
+assert.match(cp.user, /WHY-CHAINS/);
+assert.match(bp.system, /FIVE WHYS/);
+assert.throws(() => cleanBible({ ...bibleRaw, causes: [] }), /why-chains/);
 assert.match(cp.user, /Weighing saffron for a cheating merchant/);
 assert.match(cp.user, /reader knows nothing/);
 // The writers are not told how events were chosen (0.62.0 rule).
@@ -45,6 +50,7 @@ const steps = [];
 const call = async ({ step }) => {
   steps.push(step);
   if (step === 'novel-bible') return { value: bibleRaw, cost: 0.1 };
+  if (step === 'novel-audit') return { value: { problems: [{ where: 'chain 1', problem: 'why not go to the guard?', fix: 'the guard is her cousin' }] }, cost: 0.02 };
   if (step === 'novel-edit') return { value: { verdict: 'revise', strengths: ['voice'], notes: [{ quote: 'word1', problem: 'announced', fix: 'show it' }] }, cost: 0.01 };
   if (step === 'novel-keep') return { value: { chapters: [{ n: steps.filter(s => s === 'novel-keep').length, title: 'T', summary: 'S' }], people: [{ name: 'Ines Var', known: 'apothecary' }], places: [], open: ['who did it'], when: 'dusk' }, cost: 0.01 };
   throw new Error(step);
@@ -62,7 +68,9 @@ assert.equal(revisions, 2);
 assert.equal(draft.chapters[0].title, 'Revised');
 assert.equal(draft.chapters[0].review.firstDraftWords, 2200);
 assert.equal(draft.memory.open[0], 'who did it');
-assert.ok(Math.abs(draft.cost - (0.1 + 2 * (0.05 + 0.01 + 0.05 + 0.01))) < 1e-9);
+assert.equal(draft.audit.rebuilt, true);
+assert.equal(steps.filter(s => s === 'novel-bible').length, 2);
+assert.ok(Math.abs(draft.cost - (0.1 + 0.02 + 0.1 + 2 * (0.05 + 0.01 + 0.05 + 0.01))) < 1e-9);
 assert.ok(saved.length >= 5);
 assert.match(memoryBrief(cleanMemory(draft.memory)), /Ines Var \(apothecary\)/);
 // The second chapter hears what came before.
