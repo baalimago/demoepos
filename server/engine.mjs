@@ -2712,7 +2712,6 @@ export function publicView(reader, id = SID()) {
     if (!chapter?.script || chapter.state === 'generating' || chapter.state === 'review') continue;
     chapters.push({
       n, title: chapter.script.title, comments: commentsOf(chapter, id), layout: layoutOf(chapter.script), panels: withLayout(chapter, id), artLate: Boolean(chapter.artLate),
-      ...(chapter.script.prose ? { prose: chapter.script.prose } : {}),
       publishedAt: chapter.publishedAt,
       consequences: chapter.script.consequences || [],
       conditions: chapter.script.state ? { when: chapter.script.state.when, weather: chapter.script.state.weather } : null,
@@ -3888,4 +3887,25 @@ export function startNovelStory({ draft = null, choices: given = null, audience 
   const novel = { choices, audience: audienceOf(audience), model: cleanModelId(model) || null, note: String(note || '').slice(0, 1000), bible: adopted?.bible || null, audit: adopted?.audit || null, memory: null, fromDraft: adopted?.id || null };
   saveStory({ ...fresh, ...(adopted ? novelCard(adopted.bible) : { title: 'A new story', tagline: 'Its world is being written.', cast: [], world: [], rules: [], objective: '', opening: '', look: '' }), genre, status: 'setup', totalChapters: null, novel });
   return { ok: true, fromDraft: adopted?.id || null };
+}
+
+// Director: cut an open, unvoted novel chapter into panels again from its prose (the prose is
+// kept). Used when the adaptation rules change. Returns at once; the chapter changes in place.
+export function readaptNovelChapter({ chapter: n = null } = {}) {
+  const story = loadStory(SID());
+  if (!story?.novel?.bible) throw bad('This story is not written prose first.', 400);
+  const chapter = loadChapter(SID(), Number(n) || story.current);
+  if (!chapter?.script?.prose) throw bad('That chapter has no prose.', 400);
+  if (chapter.state !== 'open' && chapter.state !== 'review') throw bad('Only an open chapter can be cut again.', 409);
+  if (hasVotes(chapter)) throw bad('Readers have voted on this chapter.', 409);
+  (async () => {
+    try {
+      const adapted = await adaptChapter(story.novel.bible, chapter.script.prose, { n: chapter.n, last: isLast(story, chapter.n), model: story.novel.model || null });
+      const fresh = loadChapter(SID(), chapter.n);
+      if (hasVotes(fresh)) return;
+      const script = { ...fresh.script, panels: adapted.panels, questions: adapted.questions, kind: adapted.kind || fresh.script.kind, state: adapted.state, facts: adapted.facts, consequences: adapted.consequences };
+      saveChapter(SID(), { ...fresh, script, images: adapted.panels.map(() => null), visions: adapted.panels.map(() => null), readaptedAt: iso() });
+    } catch (error) { console.error('readapt failed', error); }
+  })();
+  return { ok: true, chapter: chapter.n };
 }

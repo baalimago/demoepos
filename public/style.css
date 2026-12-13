@@ -618,12 +618,6 @@ body.reading .cover { padding-top: 24px; margin-top: 28px; }
 .books dd { margin: 2px 0 0; font-size: 24px; font-weight: 700; }
 .support-back { margin-top: 24px; }
 
-/* Prose-first chapters (novel mode, 0.65.0): the chapter as a book page, then its panels. */
-.prose { max-width: 38rem; margin: 0 auto 2.5rem; font: 1.13rem/1.7 "Iowan Old Style", "Palatino Linotype", Palatino, Georgia, serif; }
-.prose p { margin: 0; text-indent: 1.5em; }
-.prose p.first, .prose p.after { text-indent: 0; }
-.prose p.first::first-letter { font-size: 3em; float: left; line-height: .9; padding: .06em .08em 0 0; font-weight: 600; }
-.prose .prose-break { text-align: center; text-indent: 0; margin: 1.3rem 0; opacity: .6; letter-spacing: .5em; }
-.prose-pages { max-width: 38rem; margin: 0 auto 1rem; font-size: .85rem; opacity: .7; text-align: center; }
+/* Novel mode (0.65.0): panels whose pictures are not painted yet say what they will show. */
 .frame.blank.to-paint { display: flex; align-items: flex-end; }
 .frame .placeholder { margin: 0; padding: .7rem .9rem; width: 100%; font-size: .82rem; line-height: 1.4; font-style: italic; color: #cfdced; background: linear-gradient(transparent, rgba(8,16,26,.85) 35%); }

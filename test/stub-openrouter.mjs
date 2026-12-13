@@ -132,7 +132,7 @@ export function startStub({ fail = () => false, anatomy = () => false, creature 
       if (/You adapt a chapter of a serial novel into comic panels/.test(body.messages[0].content)) {
         const panel = (shape, picture, caption, lines = []) => ({ shape, picture, caption, lines });
         const adapted = {
-          panels: [panel('wide', 'The barge at dawn, Ines Var at her scale under an oilcloth awning.', 'Ines weighed the saffron twice.'), panel('tall', 'Ines frowns at the brass beam.', '', [{ speaker: 'Ines Var', text: 'Light by three grains.' }]), panel('wide', 'The merchant walks off along the pier.', ''), panel('tall', 'Ines alone, rain on the awning.', 'She did not like the answer.')],
+          panels: [panel('wide', 'The barge at dawn, Ines Var at her scale under an oilcloth awning.', 'Ines weighed the saffron twice.'), panel('tall', 'Ines frowns at the brass beam.', '', [{ speaker: 'Ines Var', text: 'Light by three grains.' }]), panel('wide', 'The merchant walks off along the pier.', ''), panel('tall', 'Ines alone, rain on the awning.', 'She did not like the answer.'), ...[5, 6, 7, 8].map(i => panel(i % 2 ? 'wide' : 'tall', `Moment ${i} on the barge.`, `Caption ${i}.`))],
           questions: [1, 2, 3].map(q => ({ about: `Question ${q}?`, options: [1, 2, 3].map(o => ({ label: `Answer ${q}.${o}` })) })),
           kind: 'a day at work', when: 'dusk, day 1', weather: 'rain', facts: ['The merchant cheats.'], consequences: [],
         };
