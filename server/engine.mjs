@@ -7,7 +7,7 @@
 // heartbeat tells a dead job from a slow one, and every save checks the lease is still ours.
 import { createHash, randomBytes } from 'node:crypto';
 import { AsyncLocalStorage } from 'node:async_hooks';
-import { existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import { config } from './config.mjs';
 import { seed } from './seed.mjs';
@@ -3748,9 +3748,12 @@ export function startGenrePreview({ genre, picks = {} } = {}) {
 // on the real models, saved under drafts/ and never touching the live story. Readable at /drafts.
 const draftDir = () => join(config.dataDir, 'drafts');
 const draftFile = id => join(draftDir(), `${id}.json`);
+// A draft whose file has not changed for 25 minutes while it says running was lost (the instance
+// was replaced mid-run); it is shown as stalled.
+const stalled = (draft, file) => { try { return draft.state === 'running' && now() - statSync(file).mtimeMs > 25 * 60_000 ? { ...draft, state: 'stalled' } : draft; } catch { return draft; } };
 export function novelDrafts() {
   if (!existsSync(draftDir())) return { drafts: [] };
-  const drafts = readdirSync(draftDir()).filter(name => name.endsWith('.json')).map(name => readJson(join(draftDir(), name))).filter(Boolean)
+  const drafts = readdirSync(draftDir()).filter(name => name.endsWith('.json')).map(name => { const file = join(draftDir(), name); const draft = readJson(file); return draft ? stalled(draft, file) : null; }).filter(Boolean)
     .map(draft => ({ id: draft.id, state: draft.state, at: draft.at, title: draft.bible?.title || null, premise: draft.bible?.premise || null, genre: draft.genre, audience: draft.audience, model: draft.model, chapters: (draft.chapters || []).length, words: (draft.chapters || []).reduce((sum, chapter) => sum + (chapter.words || 0), 0), cost: draft.cost || 0, error: draft.error || null, from: draft.from }))
     .sort((a, b) => String(b.at).localeCompare(String(a.at)));
   return { drafts };
@@ -3759,7 +3762,7 @@ export function novelDraft(id) {
   if (!/^[a-z0-9-]{4,60}$/.test(String(id))) throw bad('No such draft.', 404);
   const draft = readJson(draftFile(id));
   if (!draft) throw bad('No such draft.', 404);
-  return draft;
+  return stalled(draft, draftFile(id));
 }
 export function startNovelDraft({ genre = null, audience = 'adult', chapters = 3, model = null, from = 'live', note = '', choices: given = null, edit = true } = {}) {
   const costs = costSummary();
