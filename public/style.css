@@ -697,7 +697,13 @@ body.reading .cover { padding-top: 24px; margin-top: 28px; }
 .page-art .say.centre { left: 50%; transform: translate(-50%, 5px) scale(.97); }
 .page-art .say.on { opacity: 1; transform: none; }
 .page-art .say.centre.on { transform: translateX(-50%); }
-.page-art .say::after { content: ''; position: absolute; bottom: -11px; left: 1.6em; border: 6px solid transparent; border-top: 10px solid #14110d; border-bottom: 0; }
+.page-art .say::after { content: ''; position: absolute; bottom: -11px; left: var(--tx, 1.6em); border: 6px solid transparent; border-top: 10px solid #14110d; border-bottom: 0; }
+.page-art .say.placed, .page-art .say.placed.on { right: auto; transform: none; }
+.page-art .say.placed:not(.on) { transform: translateY(5px) scale(.97); }
+.page-art .say.placed::after { right: auto; }
+.page-art .say.placed.tail-up::after { bottom: auto; top: -11px; border-top: 0; border-bottom: 10px solid #14110d; }
+body.arranging .page-art .talk, body.arranging .page-art .say { pointer-events: auto; }
+body.arranging .page-art .say { opacity: .95; cursor: grab; outline: 2px dashed var(--lamp); }
 .page-art .say.right::after { left: auto; right: 1.6em; }
 .page-art .say.centre::after { left: calc(50% - 6px); }
 .panel.page.talky .frame { cursor: pointer; }

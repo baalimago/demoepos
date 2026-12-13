@@ -617,8 +617,67 @@ function waterLayer(src, box) {
   layer.append(water);
   return layer;
 }
+// Where a talk page's bubbles go. The director's spots win; otherwise each bubble sits above its
+// speaker's face (or beside it), clear of every face the picture check found, its tail pointing
+// at the speaker. Positions are fractions of the frame, so they hold at any width.
+function placeSays(page) {
+  const frame = page.querySelector('.page-art'), panel = page.panel;
+  if (!frame || !panel?.lines) return;
+  const W = frame.clientWidth, H = frame.clientHeight;
+  if (!W || !H) return;
+  const faces = (panel.faces || []).map(face => ({ name: String(face.name || '').toLowerCase(), x0: face.box[0] * W, y0: face.box[1] * H, x1: face.box[2] * W, y1: face.box[3] * H }));
+  const first = name => String(name || '').toLowerCase().split(/\s+/)[0];
+  const faceOf = line => faces.find(face => first(line.speaker) && face.name.includes(first(line.speaker)))
+    || (line.side === 'left' ? [...faces].sort((a, b) => a.x0 - b.x0)[0] : line.side === 'right' ? [...faces].sort((a, b) => b.x1 - a.x1)[0] : null) || null;
+  const pad = Math.min(W, H) * 0.03;
+  const hits = (x, y, w, h) => faces.some(face => x < face.x1 + pad && x + w > face.x0 - pad && y < face.y1 + pad && y + h > face.y0 - pad);
+  const inside = (x, y, w, h) => x >= W * 0.015 && y >= H * 0.02 && x + w <= W * 0.985 && y + h <= H * 0.98;
+  page.querySelectorAll('.say').forEach((say, n) => {
+    const line = panel.lines[n], w = say.offsetWidth, h = say.offsetHeight, face = faceOf(line);
+    let x, y;
+    const spot = panel.placed?.[n];
+    if (spot) { x = spot[0] * W; y = spot[1] * H; }
+    else if (face) {
+      const cx = (face.x0 + face.x1) / 2, gap = H * 0.035;
+      const tries = [
+        [cx - w / 2, face.y0 - h - gap], [face.x0 - w * 0.85, face.y0 - h - gap], [face.x1 - w * 0.15, face.y0 - h - gap],
+        [face.x0 - w - gap, face.y0 - h * 0.2], [face.x1 + gap, face.y0 - h * 0.2],
+        [line.side === 'right' ? W * 0.96 - w : W * 0.04, H * 0.05], [line.side === 'right' ? W * 0.04 : W * 0.96 - w, H * 0.05],
+      ].map(([tx, ty]) => [Math.max(W * 0.015, Math.min(W * 0.985 - w, tx)), Math.max(H * 0.02, Math.min(H * 0.98 - h, ty))]);
+      [x, y] = tries.find(([tx, ty]) => inside(tx, ty, w, h) && !hits(tx, ty, w, h)) || tries[0];
+    } else { x = line.side === 'right' ? W * 0.96 - w : line.side === 'left' ? W * 0.04 : (W - w) / 2; y = H * 0.06; }
+    say.classList.add('placed');
+    say.style.left = `${(x / W) * 100}%`; say.style.top = `${(y / H) * 100}%`;
+    // The tail points down at the speaker's face, or under the bubble's middle with no face.
+    const target = face ? (face.x0 + face.x1) / 2 - x : w / 2;
+    say.style.setProperty('--tx', `${Math.max(14, Math.min(w - 26, target - 6))}px`);
+    say.classList.toggle('tail-up', Boolean(face) && y > face.y1);
+  });
+}
+addEventListener('resize', () => document.querySelectorAll('.panel.page.talky').forEach(placeSays));
+// The director drags a talk bubble to where it reads best; saved for all readers.
+function dragSay(page, frame, say, n) {
+  say.onpointerdown = down => {
+    if (!arranging) return;
+    down.preventDefault(); down.stopPropagation();
+    say.setPointerCapture(down.pointerId);
+    const W = frame.clientWidth, H = frame.clientHeight, startX = down.clientX, startY = down.clientY, left = say.offsetLeft, top = say.offsetTop;
+    say.onpointermove = move => {
+      say.style.left = `${Math.max(0, Math.min(W - say.offsetWidth, left + move.clientX - startX)) / W * 100}%`;
+      say.style.top = `${Math.max(0, Math.min(H - say.offsetHeight, top + move.clientY - startY)) / H * 100}%`;
+    };
+    say.onpointerup = async () => {
+      say.onpointermove = null; say.onpointerup = null;
+      const spots = [...page.querySelectorAll('.say')].map(item => [Number((item.offsetLeft / W).toFixed(4)), Number((item.offsetTop / H).toFixed(4))]);
+      page.panel.placed = spots;
+      placeSays(page);
+      await saveLetters(figures().indexOf(page), spots, document.querySelector('.arrange-bar span'));
+    };
+  };
+}
 function drawPage(chapter, panel, index) {
   const page = el('figure', 'panel wide page');
+  page.panel = panel;
   if (panel.image || panel.placeholder) {
     const frame = el('div', `frame page-art${panel.shape === 'tall' ? ' tall-art' : ''}`);
     if (panel.image) {
@@ -654,6 +713,10 @@ function drawPage(chapter, panel, index) {
       });
       frame.append(talk);
       page.classList.add('talky');
+      // Each bubble goes by its speaker's face without covering any face, unless the director placed it.
+      requestAnimationFrame(() => placeSays(page));
+      frame.querySelector('img')?.addEventListener('load', () => placeSays(page), { once: true });
+      talk.querySelectorAll('.say').forEach((say, n) => dragSay(page, frame, say, n));
       // Scrolling plays the talk: the picture pins while this room scrolls under it, a line per step.
       page.style.setProperty('--lines', String(panel.lines.length));
       // A click on the picture plays the conversation again, a line at a time.
@@ -1676,13 +1739,13 @@ function arrangeBar() {
     toggle.textContent = arranging ? 'Done arranging' : 'Arrange lettering';
     reset.hidden = !arranging;
     note.textContent = arranging ? 'Drag a caption or bubble, or pick an effect in a panel\'s corner. Every change is saved for all readers.' : '';
-    document.querySelectorAll('.panel').forEach(figure => { figure.classList.add('seen'); letter(figure); });
+    document.querySelectorAll('.panel').forEach(figure => { figure.classList.add('seen'); if (figure.classList.contains('talky')) placeSays(figure); else letter(figure); });
     if (arranging) { figures().forEach(figure => figure.classList.remove('later')); setNow(null); } stepBar();
   };
   reset.onclick = async () => {
     const figures = [...document.querySelectorAll('#chapter .panel')];
     for (const [index, figure] of figures.entries()) { if (figure.panel.placed) { figure.panel.placed = null; await saveLetters(index, null, note); } }
-    figures.forEach(letter);
+    figures.forEach(figure => (figure.classList.contains('talky') ? placeSays(figure) : letter(figure)));
   };
   bar.append(toggle, reset, note);
   document.body.append(bar);

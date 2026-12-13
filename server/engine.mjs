@@ -1108,7 +1108,7 @@ function saveArt(n, index, art, wide = index === 0) {
 // Moving effects for the four pictures of a novel sheet, from one look at the sheet. Returns
 // [{ fx, water, energy }] in reading order, or null when the look failed (the pages then show still pictures).
 const sheetEffects = () => EFFECTS.filter(kind => !['shake', 'flash', 'none'].includes(kind));
-async function lookSheet(art, count) {
+async function lookSheet(art, count, cast = []) {
   try {
     const copy = makeCopy(art.bytes, 1600, 900);
     const image = copy ? { bytes: Buffer.from(copy.bytes), mediaType: 'image/jpeg', what: 'the sheet of four pictures' } : { bytes: art.bytes, mediaType: art.mediaType, what: 'the sheet of four pictures' };
@@ -1120,14 +1120,16 @@ async function lookSheet(art, count) {
         '"at": [x, y], fractions of THAT picture (0,0 top left), where the effect comes from, for embers, sparks, glare, flicker and fireflies; otherwise null. "wind": "left", "right" or null, the way smoke, rain or mist drifts. "color": "#rrggbb" of embers, sparks or fireflies as painted, else null.',
         '"water": [x0, y0, x1, y1], fractions of that picture, a box around running or rippling water (a stream, river, sea, a pouring pan) so it can shimmer; null if there is none.',
         '"energy": "calm", "tense" or "frantic", the mood of the picture.',
-        'Reply with one JSON object only: { "pictures": [ { "effect": "", "at": null, "wind": null, "color": null, "water": null, "energy": "calm" } ] } with four entries in reading order.',
+        '"faces": every visible face, so speech bubbles never cover one: { "name": "who it is, from the cast if you can tell, else a short description", "box": [x0, y0, x1, y1] } in fractions of that picture, the box tight around the head.',
+        'Reply with one JSON object only: { "pictures": [ { "effect": "", "at": null, "wind": null, "color": null, "water": null, "energy": "calm", "faces": [] } ] } with four entries in reading order.',
       ].join('\n'),
-      user: 'The sheet is attached.',
+      user: `The sheet is attached.${cast.length ? ` The people who may appear: ${cast.map(member => `${member.name} (${String(member.look || '').slice(0, 120)})`).join('; ')}.` : ''}`,
     });
     const list = Array.isArray(reply.value?.pictures) ? reply.value.pictures : [];
     markCall(reply.span, { verdict: 'kept', why: `Moving effects for the ${count} pictures: ${list.slice(0, count).map(one => one?.effect || 'none').join(', ')}.` });
     const box = raw => (Array.isArray(raw) && raw.length === 4 && raw.every(value => Number.isFinite(value) && value >= 0 && value <= 1) && raw[2] - raw[0] > 0.05 && raw[3] - raw[1] > 0.04 ? raw.map(value => Math.round(value * 1000) / 1000) : null);
-    return list.slice(0, count).map(one => ({ fx: cleanFx({ ...(one || {}), kind: one?.effect }), water: box(one?.water), energy: ENERGIES.includes(String(one?.energy || '').toLowerCase()) ? String(one.energy).toLowerCase() : null }));
+    const faces = raw => (Array.isArray(raw) ? raw : []).slice(0, 6).map(face => ({ name: text(face?.name, 60), box: Array.isArray(face?.box) && face.box.length === 4 && face.box.every(value => Number.isFinite(value) && value >= 0 && value <= 1) && face.box[2] > face.box[0] && face.box[3] > face.box[1] ? face.box.map(value => Math.round(value * 1000) / 1000) : null })).filter(face => face.box);
+    return list.slice(0, count).map(one => ({ faces: faces(one?.faces), fx: cleanFx({ ...(one || {}), kind: one?.effect }), water: box(one?.water), energy: ENERGIES.includes(String(one?.energy || '').toLowerCase()) ? String(one.energy).toLowerCase() : null }));
   } catch (error) {
     traceNote('No effects', `The look at the picture sheet failed (${String(error.message || error).slice(0, 200)}); the pages show still pictures.`, null, 'paint');
     return null;
@@ -1167,7 +1169,7 @@ async function paintNovel(story, chapter, fail, log) {
   markCall(art.span, { file, verdict: 'kept', why: `One sheet of ${pictured.length} pictures, cut apart for pages ${pictured.map(index => index + 1).join(', ')}.` });
   // One cheap look at the whole sheet picks each picture's moving effects (weather, embers, glare,
   // running water), so the pages keep the comic's immersion for about a third of a cent.
-  const seen = await lookSheet(art, pictured.length);
+  const seen = await lookSheet(art, pictured.length, story.cast || []);
   chapter.visions = chapter.script.panels.map((_, index) => ({ subjects: [], anatomy: [], skipped: true, ...(seen?.[pictured.indexOf(index)] || {}) }));
   chapter.grid = { file, mediaType: art.mediaType };
   chapter.images = images;
@@ -2703,6 +2705,7 @@ const withLayout = (chapter, id = SID()) => chapter.script.panels.map((panel, in
   caption: panel.caption, lines: panel.lines, image: pageImage(chapter, panel, index, id),
   ground: chapter.visions?.[index]?.ground || null,
   ...(chapter.visions?.[index]?.water ? { water: chapter.visions[index].water } : {}),
+  ...(chapter.script.novel && chapter.visions?.[index]?.faces?.length ? { faces: chapter.visions[index].faces } : {}),
   ledges: chapter.visions?.[index]?.ledges || null,
   keep: chapter.images?.[index] && !chapter.visions?.[index]?.failed ? chapter.visions?.[index]?.subjects || null : null,
   placed: chapter.script.panels[index]?.placed || null,
@@ -3232,7 +3235,7 @@ export function setLetters(n, index, spots) {
   const chapter = loadChapter(SID(), Number(n));
   const panel = chapter?.script?.panels?.[index];
   if (!panel) throw bad('Unknown chapter or panel.', 400);
-  const pieces = (panel.caption ? 1 : 0) + (panel.lines?.length || 0);
+  const pieces = panel.talk ? panel.lines.length : (panel.caption ? 1 : 0) + (panel.lines?.length || 0); // a talk page: one spot per line
   let placed = null;
   if (spots != null) {
     if (!Array.isArray(spots) || spots.length !== pieces || !spots.every(spot => Array.isArray(spot) && spot.length === 2 && spot.every(value => Number.isFinite(value) && value > -1 && value < 2))) throw bad('Send one [x, y] pair per caption and line.', 400);
@@ -4078,7 +4081,7 @@ export async function novelEffects({ chapter: n = null } = {}) {
   if (!chapter?.script?.novel || !chapter.grid) throw bad('That chapter has no picture sheet.', 400);
   const bytes = readFileSync(join(storyDir(SID()), 'img', chapter.grid.file));
   const pictured = chapter.script.panels.map((panel, index) => (chapter.images?.[index] ? index : -1)).filter(index => index >= 0);
-  const seen = await lookSheet({ bytes, mediaType: chapter.grid.mediaType }, pictured.length);
+  const seen = await lookSheet({ bytes, mediaType: chapter.grid.mediaType }, pictured.length, story.cast || []);
   if (!seen) throw bad('The look failed; try again.', 502);
   const fresh = loadChapter(SID(), chapter.n);
   saveChapter(SID(), { ...fresh, visions: fresh.script.panels.map((_, index) => ({ ...(fresh.visions?.[index] || { subjects: [], anatomy: [], skipped: true }), ...(seen[pictured.indexOf(index)] || {}) })) });
