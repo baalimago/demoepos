@@ -26,7 +26,7 @@ function probeRuntime() {
 const TYPES = {
   '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.mjs': 'text/javascript; charset=utf-8',
   '.css': 'text/css; charset=utf-8', '.json': 'application/json', '.svg': 'image/svg+xml', '.png': 'image/png',
-  '.webp': 'image/webp', '.jpg': 'image/jpeg', '.ico': 'image/x-icon', '.txt': 'text/plain; charset=utf-8',
+  '.webp': 'image/webp', '.jpg': 'image/jpeg', '.ico': 'image/x-icon', '.webmanifest': 'application/manifest+json', '.txt': 'text/plain; charset=utf-8',
   '.mp3': 'audio/mpeg', '.wav': 'audio/wav', '.ogg': 'audio/ogg', '.flac': 'audio/flac', '.m4a': 'audio/mp4',
 };
 
@@ -80,19 +80,21 @@ export function shareTags(share, origin, n) {
     `<meta property="og:description" content="${esc(description)}">`,
     `<meta property="og:url" content="${esc(url)}">`,
     `<meta property="og:locale" content="en_US">`,
-    `<meta name="twitter:card" content="${share?.image ? 'summary_large_image' : 'summary'}">`,
+    `<meta name="twitter:card" content="summary_large_image">`,
     `<meta name="twitter:title" content="${esc(title)}">`,
     `<meta name="twitter:description" content="${esc(description)}">`,
   ];
-  if (share?.image) {
-    const alt = `Comic art from ${share.story.title}, chapter ${share.imageOf}`;
+  // No chapter picture yet (a new story, the founding vote): the logo card stands in.
+  const image = share?.image || { src: '/og-default.png', w: 1200, h: 630, type: 'image/png' };
+  {
+    const alt = share?.image ? `Comic art from ${share.story.title}, chapter ${share.imageOf}` : 'The Demoepos logo: an inked open book, a ticked ballot on one page and comic panels on the other';
     tags.push(
-      `<meta property="og:image" content="${esc(origin + share.image.src)}">`,
-      `<meta property="og:image:type" content="image/jpeg">`,
-      `<meta property="og:image:width" content="${share.image.w}">`,
-      `<meta property="og:image:height" content="${share.image.h}">`,
+      `<meta property="og:image" content="${esc(origin + image.src)}">`,
+      `<meta property="og:image:type" content="${image.type || 'image/jpeg'}">`,
+      `<meta property="og:image:width" content="${image.w}">`,
+      `<meta property="og:image:height" content="${image.h}">`,
       `<meta property="og:image:alt" content="${esc(alt)}">`,
-      `<meta name="twitter:image" content="${esc(origin + share.image.src)}">`,
+      `<meta name="twitter:image" content="${esc(origin + image.src)}">`,
       `<meta name="twitter:image:alt" content="${esc(alt)}">`,
     );
   }
@@ -554,6 +556,7 @@ export function createServer() {
       const mediaFile = pathname.match(/^\/media\/([a-z0-9-]{1,40})\/([a-z0-9-]{1,60}\.(?:png|jpg|webp|mp3|wav|ogg|flac|m4a))$/);
       if (mediaFile && req.method === 'GET') return serveMedia(res, mediaFile[1], mediaFile[2]);
       if (pathname.startsWith('/api/admin/')) return await admin(req, res, pathname);
+      if (pathname === '/favicon.ico') return serveStatic(res, '/favicon-32.png');
       if (pathname === '/admin') return serveStatic(res, '/admin.html');
       const chapterPage = pathname.match(/^\/chapter\/([1-9][0-9]{0,4})\/?$/);
       const archivePage = /^\/archive\/archive-[0-9]{14}\/?$/.test(pathname);
