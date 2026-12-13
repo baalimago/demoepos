@@ -1,0 +1,14 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
+<rect width="512" height="512" rx="112" fill="#0b1622"/>
+<!-- left page: the ballot -->
+<path d="M248 124 C196 94 122 90 52 108 V412 C122 394 196 398 248 428 Z" fill="#f7f0df"/>
+<rect x="88" y="170" width="78" height="78" rx="12" fill="none" stroke="#0b1622" stroke-width="16"/>
+<path d="M98 204 l28 30 l62 -82" fill="none" stroke="#ff5a36" stroke-width="26" stroke-linecap="round" stroke-linejoin="round"/>
+<rect x="88" y="290" width="78" height="78" rx="12" fill="none" stroke="#0b1622" stroke-width="16" opacity=".3"/>
+<path d="M190 330 H218" stroke="#0b1622" stroke-width="16" stroke-linecap="round" opacity=".3"/>
+<!-- right page: comic panels -->
+<path d="M264 124 C316 94 390 90 460 108 V412 C390 394 316 398 264 428 Z" fill="#ffc857"/>
+<path d="M292 146 C336 128 386 124 432 132 V238 C386 232 336 236 292 252 Z" fill="#0b1622"/>
+<path d="M292 276 C310 268 330 264 350 262 V376 C330 378 310 382 292 390 Z" fill="#ff5a36"/>
+<path d="M370 260 C392 259 412 260 432 263 V372 C412 370 392 370 370 371 Z" fill="#0b1622"/>
+</svg>
