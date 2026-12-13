@@ -25,6 +25,7 @@ import { BENCH_ID, BENCH_VERSION, BENCH_STORY, BENCH_CHAPTERS, benchLevel, bench
 import { ROLES, QUALITIES, modelOf, setChooser, catalogue, checkChoices, painterAbilities, cleanId as cleanModelId } from './models.mjs';
 import { writeDraft, audienceOf, buildBible, writeChapterProse, keepMemory, adaptChapter, tailOf, gridPrompt, NOVEL_LOOK } from './novel.mjs';
 import { cartographerPrompt, mergeAtlas, publicAtlas, atlasBrief } from './atlas.mjs';
+import { ICONS, ICON_OF, landOf, layoutPicture, mapPrompt, iconSheetPrompt } from './atlas-art.mjs';
 import {
   admitVoter, appendCost, appendCostNote, readCostNotes, castVote, claim, loadChapter, readCosts, loadStory, readJson, readVote, saveChapter, saveStory, storyDir, tally, writeBytes, writeJson, clearVotes,
   castSuperVote, removeSuperVote, superTally, votersFor,
@@ -2843,7 +2844,7 @@ export function publicView(reader, id = SID()) {
       };
     }
   }
-  const atlas = story.novel?.atlas ? publicAtlas(story.novel.atlas, { upTo: chapters.at(-1)?.n || 0 }) : null;
+  const atlas = story.novel?.atlas ? atlasArtView(story, id, publicAtlas(story.novel.atlas, { upTo: chapters.at(-1)?.n || 0 })) : null;
   if (archived) return { story: { ...storyCard(story, id), status: 'archived', archivedAt: story.archivedAt || null }, archive: id, chapters, atlas, ballot: null, generating: false, time: iso() };
   const current = loadChapter(SID(), story.current);
   const founding = story.status === 'genesis' || (story.status === 'paused' && story.resumeTo === 'genesis');
@@ -3949,14 +3950,15 @@ function atlasBefore(story, n) {
 // The cartographer: one cheap call after the pages are cut. A failure leaves the map as it was
 // and the chapter goes on without reveals. Returns { atlas: { map, pages } | null, cost }.
 async function drawAtlas(bible, before, panels, n) {
-  const asked = cartographerPrompt({ setting: bible.world?.setting || '', home: bible.world?.home || [], atlas: before, pages: panels.map(panel => panel.caption), n });
+  const painted = Object.keys(loadStory(SID())?.novel?.atlasArt?.maps || {});
+  const asked = cartographerPrompt({ setting: bible.world?.setting || '', home: bible.world?.home || [], atlas: before, pages: panels.map(panel => panel.caption), n, painted });
   const ask = { step: 'atlas', ...asked, maxTokens: 12000, temperature: 0.3, reasoning: 'low', model: modelOf('plan').from === 'story' ? modelOf('plan').id : CHEAP_MODEL };
   let cost = 0;
   for (let attempt = 0; attempt < 2; attempt += 1) {
     try {
       const reply = await chatJson(attempt ? { ...ask, user: `${ask.user}\n\nReply with the complete JSON object only.` } : ask);
       cost += reply.cost;
-      const merged = mergeAtlas(before, reply.value, { n, pageCount: panels.length, texts: panels.map(panel => panel.caption) });
+      const merged = mergeAtlas(before, reply.value, { n, pageCount: panels.length, texts: panels.map(panel => panel.caption), fixed: painted });
       if (!merged.atlas.places.length) throw new Error('the map came back empty');
       traceNote('The world map', `${merged.atlas.places.length} places on ${merged.atlas.maps.length} map(s); this chapter shows ${merged.pages.reduce((sum, page) => sum + page.reveal.length, 0)} thing(s) for the first time.`, { pages: merged.pages });
       return { atlas: { map: merged.atlas, pages: merged.pages }, cost };
@@ -3967,6 +3969,69 @@ async function drawAtlas(bible, before, panels, n) {
   }
   return { atlas: null, cost };
 }
+
+// The map's paintings (server/atlas-art.mjs): the land of every map readers can open, painted
+// once from a colour layout of the map's own coordinates, and one sheet of 16 place icons cut
+// apart. Only what is missing (or a map whose land changed) is painted. Failures are logged and
+// the reader falls back to the drawn map. Returns the cost.
+async function paintAtlasArt(atlas, upTo = Infinity) {
+  if (!atlas?.places?.length) return 0;
+  let cost = 0;
+  const story = loadStory(SID());
+  const art = { maps: {}, icons: null, ...(story.novel?.atlasArt || {}) };
+  const dir = join(storyDir(SID()), 'img');
+  const open = atlas.maps.filter(map => map.id === 'region' || atlas.places.some(place => place.id === map.id && place.n != null && place.n <= upTo));
+  for (const map of open) {
+    const land = landOf(atlas, map.id);
+    if (art.maps[map.id]?.land === land) continue;
+    try {
+      const layout = layoutPicture(atlas, map.id);
+      const made = await paint({ step: 'map', prompt: mapPrompt({ atlas, mapId: map.id, setting: story.novel?.bible?.world?.setting || '' }), references: [{ bytes: layout, mediaType: 'image/jpeg', what: `the colour layout of the ${map.id} map` }], aspectRatio: '1:1', tag: { map: map.id } });
+      cost += made.cost;
+      const base = `map-${map.id}-${randomBytes(3).toString('hex')}`;
+      writeBytes(join(dir, `${base}.${made.ext}`), made.bytes);
+      const copy = makeCopy(made.bytes, 1024, 1024, 86);
+      if (copy) writeBytes(join(dir, `${base}-1024.jpg`), copy.bytes);
+      art.maps[map.id] = { file: copy ? `${base}-1024.jpg` : `${base}.${made.ext}`, original: `${base}.${made.ext}`, land, at: iso() };
+      markCall(made.span, { file: `${base}.${made.ext}`, verdict: 'kept', why: `The painted land of the ${map.id} map.` });
+    } catch (error) {
+      if (error instanceof LeaseLost) throw error;
+      traceNote('The map could not be painted', `${map.id}: ${String(error.message || error).slice(0, 200)}`);
+    }
+  }
+  if (!art.icons) {
+    try {
+      const made = await paint({ step: 'map', prompt: iconSheetPrompt({ look: story.look || '' }), aspectRatio: '1:1', tag: { icons: true } });
+      cost += made.cost;
+      const base = `map-icons-${randomBytes(3).toString('hex')}`;
+      writeBytes(join(dir, `${base}.${made.ext}`), made.bytes);
+      const cells = cutGrid(made.bytes, { rows: 4, cols: 4, aspect: 1 }) || [];
+      if (cells.length === ICONS.length) {
+        art.icons = Object.fromEntries(ICONS.map(([kind], index) => {
+          const small = makeCopy(cells[index].bytes, 160, 160, 88);
+          const file = `${base}-${kind}.jpg`;
+          writeBytes(join(dir, file), small ? small.bytes : cells[index].bytes);
+          return [kind, file];
+        }));
+        art.iconSheet = `${base}.${made.ext}`;
+      }
+      markCall(made.span, { file: `${base}.${made.ext}`, verdict: art.icons ? 'kept' : 'not cut', why: 'The sheet of map icons, cut into 16.' });
+    } catch (error) {
+      if (error instanceof LeaseLost) throw error;
+      traceNote('The map icons could not be painted', String(error.message || error).slice(0, 200));
+    }
+  }
+  const fresh = loadStory(SID());
+  saveStory({ ...fresh, novel: { ...fresh.novel, atlasArt: art } });
+  return cost;
+}
+// Where the reader finds the paintings.
+const atlasArtView = (story, id, atlas) => {
+  const art = story.novel?.atlasArt;
+  if (!atlas || !art) return atlas;
+  const url = file => `/media/${id}/${file}`;
+  return { ...atlas, art: Object.fromEntries(Object.entries(art.maps || {}).filter(([mapId]) => atlas.maps.some(map => map.id === mapId)).map(([mapId, item]) => [mapId, url(item.file)])), icons: art.icons ? Object.fromEntries(Object.entries(ICON_OF).map(([kind, icon]) => [kind, url(art.icons[icon])])) : null };
+};
 
 async function writeNovel(story, chapter) {
   const novel = story.novel;
@@ -3985,6 +4050,8 @@ async function writeNovel(story, chapter) {
   const adapted = await adaptChapter(novel.bible, written.prose, { n: chapter.n, last, model });
   const kept = await keepMemory(written.prose, { n: chapter.n, title: written.title, memory: novel.memory, model: CHEAP_MODEL });
   const mapped = await drawAtlas(novel.bible, before, adapted.panels, chapter.n);
+  // A newly found settlement gets its map painted now (once); known maps cost nothing.
+  const mapArt = mapped.atlas ? await paintAtlasArt(mapped.atlas.map, chapter.n).catch(error => { if (error instanceof LeaseLost) throw error; return 0; }) : 0;
   traceNote('The chapter, prose first', `${written.words} words${written.review?.firstDraftWords ? `, revised once after the editor's notes (first draft ${written.review.firstDraftWords} words)` : ''}; cut into ${adapted.panels.length} panels.`, { review: written.review });
   const script = {
     novel: true, title: written.title || `Chapter ${chapter.n}`, prose: written.prose, words: written.words, review: written.review,
@@ -3992,7 +4059,7 @@ async function writeNovel(story, chapter) {
     facts: adapted.facts, consequences: adapted.consequences, extras: [], layout: 'wide-top', memory: kept.memory,
     ...(mapped.atlas ? { atlas: mapped.atlas } : {}),
   };
-  return { script, model: written.model, cost: written.cost + adapted.cost + kept.cost + mapped.cost, note: story.nextNote || null, plan: null, level: null, levelLink: null, sceneStart: null, checks: null };
+  return { script, model: written.model, cost: written.cost + adapted.cost + kept.cost + mapped.cost + mapArt, note: story.nextNote || null, plan: null, level: null, levelLink: null, sceneStart: null, checks: null };
 }
 
 // Director: archive the running story and found a novel-mode story from the same founding
@@ -4037,7 +4104,7 @@ export function atlasView() {
 
 // Director: draw the map for chapters written before there was one (or again, with redraw),
 // one cheap call a chapter in order, each starting from the map the chapter before left.
-export async function drawNovelAtlas({ redraw = false } = {}) {
+export async function drawNovelAtlas({ redraw = false, paint: painting = false } = {}) {
   const story = loadStory(SID());
   if (!story?.novel?.bible) throw bad('This story is not written prose first.', 400);
   let cost = 0; const drawn = [];
@@ -4055,7 +4122,11 @@ export async function drawNovelAtlas({ redraw = false } = {}) {
   let last = null;
   for (let n = 1; n <= story.current; n += 1) { const chapter = loadChapter(SID(), n); if (chapter?.script?.atlas?.map && published(chapter)) last = chapter.script.atlas.map; }
   if (last) { const latest = loadStory(SID()); saveStory({ ...latest, novel: { ...latest.novel, atlas: last } }); }
-  return { ok: true, drawn, cost };
+  if (painting && last) {
+    if (painting === 'again') { const latest = loadStory(SID()); saveStory({ ...latest, novel: { ...latest.novel, atlasArt: null } }); }
+    cost += await paintAtlasArt(last);
+  }
+  return { ok: true, drawn, cost, art: loadStory(SID()).novel?.atlasArt || null };
 }
 
 // Director: cut an open, unvoted novel chapter into panels again from its prose (the prose is

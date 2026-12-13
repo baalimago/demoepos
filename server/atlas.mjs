@@ -24,7 +24,7 @@ export const emptyAtlas = () => ({ maps: [], places: [], lines: [], areas: [] })
 // beyond the edge (a city six days away) keeps its true direction, out to 300 from the middle.
 const coord = value => clamp(Math.round(num(value, 50) * 10) / 10, -250, 350);
 
-export function cartographerPrompt({ setting = '', home = [], atlas = null, pages = [], n = 1 }) {
+export function cartographerPrompt({ setting = '', home = [], atlas = null, pages = [], n = 1, painted = [] }) {
   const first = !atlas || !atlas.places?.length;
   const system = [
     'You are the cartographer of a long serial novel. You keep the map of its world, so that where a place is, how far, and in which direction stays the same in every chapter. Readers see this map, cleared of fog bit by bit as the pages show places, so it must agree with the text exactly. Where the text leaves something open (which side of the lane, how far up the slope) choose what is plausible for the land and the people, and keep to it afterwards.',
@@ -33,11 +33,12 @@ export function cartographerPrompt({ setting = '', home = [], atlas = null, page
     'THINGS. "places" are points: { "id", "name", "kind" (' + PLACE_KINDS.join(', ') + '), "map" (the map it is drawn on), "x", "y", "note" (one short line a reader of the pages could write: no secrets, nothing the pages have not shown) }. "lines" are roads, lanes, paths, tracks, rivers, streams, ridges, walls, cliffs: { "id", "name" (or ""), "kind" (' + LINE_KINDS.join(', ') + '), "map", "points": [[x, y], ...] (2 to 8 points, following the land), "from" and "to" (place ids it joins, or ""), "time" (how long on foot, if the text says or implies it, else "") }. "areas": { "id", "name" (or ""), "kind" (' + AREA_KINDS.join(', ') + '), "map", "x", "y", "rx", "ry" (half width and half height) }.',
     'IDS are short, lowercase, words joined by dashes, and never change. Keep everything already on the map where it is; only if the new pages contradict it, move it and say why in "moved".',
     'THE LAND. Readers see the land of every map from the start (mountains, woods, scree, fields, water, rivers, streams, ridges, cliffs); what people built and named landmarks appear only once a page shows them. So draw the land fully and generously on each map, as the setting describes it: mountain ranges (areas of kind "mountains"), woods, slopes, lakes, rivers and streams with their real courses, so the map is a landscape, not an empty page. At least 6 land features on the region map and 5 on each local map, among them every stream, river, slope and wood the text mentions (a place named after a stream also gets that stream as a line), and the road that leads to any far place.',
+    painted.length ? `THESE MAPS ARE ALREADY PAINTED, so their land is fixed (add, move or remove no area, river, stream, ridge or cliff on them; places and lanes may still be added): ${painted.join(', ')}.` : '',
     first ? 'THIS IS THE FIRST CHAPTER WITH A MAP. Lay out the whole home ground of the bible too, also the places the pages have not shown yet (they stay under fog until a page shows them), and the region around it.' : 'Add what the new pages bring: new places, lanes and areas, and anything they make clear about the old ones. Do not repeat things that have not changed.',
     'EVERY SPOT WHERE A SCENE HAPPENS IS A PLACE: a page set on a path, at a rockslide, under a wall gets its own place (kind "spot" if nothing fits) where the text puts it, unless it is plainly inside or right at a place already on the map. A town, city or landmark that is only spoken of is a place too (beyond the edge if it is far).',
     'PAGES. For every page: "here", the id of the place where the page\'s scene is set (standing outside or against a building counts as that building; if the page moves, where it ends; "" only for a page with no place at all), "who", the names of the people present there on the page (as the text names them, at most 4), and "reveal", the ids of the map things this page shows or names for the first time to a reader: the place it happens in, a building entered, the lane or path walked (lines too), the slope or wood crossed (areas too), the stream knelt in, a town spoken of and the road to it. Only what the page\'s own text shows or names, never what the bible knows and the pages do not.',
     'Reply with one JSON object only, no markdown: { "maps": [ { "id": "region", "name": "", "km": 30 } ], "places": [], "lines": [], "areas": [], "moved": [], "pages": [ { "page": 1, "here": "", "who": [], "reveal": [] } ] }',
-  ].join('\n');
+  ].filter(Boolean).join('\n');
   const user = [
     `THE SETTING (the writers' notes): ${setting}`,
     home.length ? `THE HOME GROUND (where most chapters happen):\n${home.map(place => `- ${place.name}: ${place.what}`).join('\n')}` : '',
@@ -57,7 +58,10 @@ const compact = atlas => ({
 
 // Merge the cartographer's reply into the map. Returns { atlas, pages: [{ here, reveal }] } with
 // each newly revealed thing stamped with the chapter and page (counted from 0) that showed it.
-export function mergeAtlas(old, raw, { n, pageCount, texts = [] }) {
+export function mergeAtlas(old, raw, { n, pageCount, texts = [], fixed = [] }) {
+  // Maps whose land is already painted keep their land: no area or river added, moved or dropped.
+  const painted = new Set(fixed);
+  const LAND = ['river', 'stream', 'ridge', 'cliff'];
   const atlas = structuredClone(old && old.places ? old : emptyAtlas());
   const byId = (list, id) => list.find(item => item.id === id);
   for (const item of Array.isArray(raw?.maps) ? raw.maps.slice(0, 12) : []) {
@@ -97,6 +101,7 @@ export function mergeAtlas(old, raw, { n, pageCount, texts = [] }) {
   for (const item of Array.isArray(raw?.lines) ? raw.lines.slice(0, 40) : []) {
     upsert(atlas.lines, item, (line, id, was) => {
       const map = mapOf(line.map, was?.map);
+      if (painted.has(map) && LAND.includes(kindOf(line.kind, LINE_KINDS, was?.kind || 'path'))) return was ? { ...was, name: was.name || text(line.name, 60) } : null;
       const points = (Array.isArray(line.points) ? line.points : []).slice(0, 10).map(point => [coord(point?.[0] ?? point?.x), coord(point?.[1] ?? point?.y)]);
       const from = placeIds.has(slug(line.from)) ? slug(line.from) : was?.from || '', to = placeIds.has(slug(line.to)) ? slug(line.to) : was?.to || '';
       const ends = [from, to].map(end => atlas.places.find(place => place.id === end && place.map === map)).filter(Boolean);
@@ -106,7 +111,7 @@ export function mergeAtlas(old, raw, { n, pageCount, texts = [] }) {
     });
   }
   for (const item of Array.isArray(raw?.areas) ? raw.areas.slice(0, 30) : []) {
-    upsert(atlas.areas, item, (area, id, was) => ({
+    upsert(atlas.areas, item, (area, id, was) => (painted.has(was?.map || mapOf(area.map)) ? (was ? { ...was, name: was.name || text(area.name, 60) } : null) : {
       id, name: text(area.name, 60) || was?.name || '', kind: kindOf(area.kind, AREA_KINDS, was?.kind || 'field'),
       map: mapOf(area.map, was?.map),
       x: coord(area.x ?? was?.x), y: coord(area.y ?? was?.y), rx: clamp(num(area.rx, was?.rx || 10), 2, 70), ry: clamp(num(area.ry, was?.ry || 8), 2, 70),

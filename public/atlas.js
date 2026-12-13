@@ -35,6 +35,7 @@ function smooth(points) {
   return d;
 }
 
+const LAND = ['river', 'stream', 'ridge', 'cliff'];
 const WASH = { mountains: '#cfc3ad', forest: '#a9b78f', scree: '#c3bcae', water: '#a9c3cc', field: '#d9d0a0', pasture: '#c7cf9c', marsh: '#b4c0a2', snow: '#f6f3ea', rock: '#bdb5a5', town: '#dccbb0', yard: '#d8c8ad' };
 const LINE = {
   road: { stroke: '#5a4630', width: 1.1, double: true }, lane: { stroke: '#6b5539', width: 0.8 }, path: { stroke: '#6b5539', width: 0.45, dash: '1.4 1' },
@@ -128,8 +129,17 @@ export function drawMap(atlas, mapId, at, { here = null, who = [], seen = null, 
 
   const land = s('g', { 'clip-path': `url(#atlas-clip${u})` });
   const areaLayer = s('g'), lineLayer = s('g'), placeLayer = s('g');
-  for (const item of areas) area(item, areaLayer, u);
-  for (const item of lines) line(item, lineLayer, u);
+  // With the land painted (server/atlas-art.mjs) the painting is the land: only what people
+  // built is drawn on it, and the names of the land the pages have shown.
+  const painting = atlas.art?.[map.id];
+  if (painting) {
+    svg.append(s('image', { href: painting, x: 0, y: 0, width: 100, height: 100, preserveAspectRatio: 'none', class: 'painting' }));
+    for (const item of areas) if (item.name) areaLayer.append(s('text', { x: item.x, y: item.y, class: 'area-label', 'data-id': item.id }, item.name));
+    for (const item of lines) if (!LAND.includes(item.kind)) line(item, lineLayer, u);
+  } else {
+    for (const item of areas) area(item, areaLayer, u);
+    for (const item of lines) line(item, lineLayer, u);
+  }
   for (const [layer, list] of [[areaLayer, areas], [lineLayer, lines]]) for (const node of layer.children) if (fresh(node.dataset.id)) node.classList.add('fresh');
   land.append(areaLayer, lineLayer);
   svg.append(land);
@@ -138,14 +148,19 @@ export function drawMap(atlas, mapId, at, { here = null, who = [], seen = null, 
     const off = !inside(place.x, place.y);
     const [x, y] = off ? edge(place.x, place.y) : [place.x, place.y];
     const g = s('g', { class: `place place-${place.kind}${off ? ' off' : ''}${place.id === here ? ' here' : ''}${place.id === focus ? ' focus' : ''}${fresh(place.id)}`, transform: `translate(${x.toFixed(2)} ${y.toFixed(2)})`, 'data-id': place.id, tabindex: 0 });
+    let pad = 3.2;
     if (off) {
       const angle = Math.atan2(place.y - 50, place.x - 50) * 180 / Math.PI;
       g.append(s('path', { d: 'M-1.6 -1.3L1.8 0L-1.6 1.3Z', class: 'ink fill', transform: `rotate(${angle.toFixed(1)})` }));
-    } else g.append(icon(place.kind));
+    } else if (atlas.icons?.[place.kind] && !(painting && ['peak', 'pass'].includes(place.kind))) {
+      const big = ['city', 'town', 'village'].includes(place.kind) ? 11 : 8;
+      pad = big / 2 + 0.4;
+      g.append(s('image', { href: atlas.icons[place.kind], x: -big / 2, y: -big * 0.72, width: big, height: big, class: 'sprite' }));
+    } else if (!painting || !['peak', 'pass'].includes(place.kind)) g.append(icon(place.kind));
     const route = off && atlas.lines.find(item => item.map === map.id && item.time && before(item, at) && item.points.some(point => Math.hypot(point[0] - place.x, point[1] - place.y) < 1));
     const label = place.name ? `${place.name}${route ? ` · ${route.time}` : ''}` : '';
     const right = x < 66;
-    if (label) g.append(s('text', { x: off ? (right ? 2.8 : -2.8) : right ? 3.2 : -3.2, y: off && y > 90 ? -2.4 : 1.1, 'text-anchor': right ? 'start' : 'end', class: `label${['city', 'town', 'village'].includes(place.kind) ? ' settlement' : ''}` }, label));
+    if (label) g.append(s('text', { x: off ? (right ? 2.8 : -2.8) : right ? pad : -pad, y: off && y > 90 ? -2.4 : 1.1, 'text-anchor': right ? 'start' : 'end', class: `label${['city', 'town', 'village'].includes(place.kind) ? ' settlement' : ''}` }, label));
     if (onPick) { g.addEventListener('click', () => onPick(place)); g.addEventListener('keydown', event => { if (event.key === 'Enter') onPick(place); }); }
     placeLayer.append(g);
   }
@@ -236,6 +251,13 @@ export function makeAtlas({ getView, getShown }) {
     button.classList.remove('wiggle'); void button.offsetWidth; button.classList.add('wiggle');
   }
   button.addEventListener('animationend', () => button.classList.remove('wiggle'));
+  // Beside the page's right edge, wherever the page column is.
+  function place() {
+    const page = document.getElementById('chapter');
+    const rect = page && !page.hidden ? page.getBoundingClientRect() : null;
+    button.style.left = rect && rect.width && rect.right + 14 + 62 < innerWidth ? `${Math.round(rect.right + 14)}px` : '';
+  }
+  addEventListener('resize', place);
 
   // Called after every redraw of the page, on each reading step and on scroll: which page is the reader on?
   function tick() {
@@ -272,6 +294,7 @@ export function makeAtlas({ getView, getShown }) {
       here = panel.at; who = panel.who || []; picked = null; focus = null;
     }
     draw();
+    place();
     if (news) nudge();
   }
   const hasNew = (was, now) => atlas && atlas.places.some(item => !before(item, was) && before(item, now));

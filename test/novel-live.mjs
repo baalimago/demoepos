@@ -64,7 +64,11 @@ try {
   assert.equal(chapter.panels[0].lines[0].text, 'Light by three grains.');
   assert.equal(view.ballot.questions.length, 3);
   // Two paints: the cast sheet (once per story) and the chapter's grid of pictures.
-  const paints = stub.calls.filter(c => c.path.endsWith('/images'));
+  const isMap = c => /square painted map|map symbols/.test(c.body?.prompt || '');
+  const mapPaints = stub.calls.filter(c => c.path.endsWith('/images') && isMap(c));
+  assert.equal(mapPaints.length, 3); // the region, Saltgate, the icon sheet
+  assert.equal(mapPaints[0].body.input_references.length, 1); // the colour layout
+  const paints = stub.calls.filter(c => c.path.endsWith('/images') && !isMap(c));
   assert.equal(paints.length, 2, JSON.stringify(stub.calls.map(c => c.url || c.path)));
   const grid = paints.at(-1).body;
   assert.match(grid.prompt, /2 by 2 grid/);
@@ -76,6 +80,8 @@ try {
   // The world map: what the pages showed, page by page; the cellar no page named stays hidden.
   const atlas = view.atlas;
   assert.ok(atlas, 'the reader gets a map');
+  assert.match(atlas.art.region, /^\/media\/.+map-region-.+\.jpg$/);
+  assert.ok(atlas.art.saltgate);
   assert.deepEqual(atlas.places.map(place => place.id).sort(), ['quay', 'saltgate', 'weighing-house']);
   assert.doesNotMatch(JSON.stringify(view), /Cellar of Debts/);
   assert.equal(atlas.places.find(place => place.id === 'quay').page, 1);
