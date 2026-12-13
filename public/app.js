@@ -622,9 +622,13 @@ function drawPage(chapter, panel, index) {
       // glow, weather and particles move over it, and running water shimmers.
       const art = el('div', `art drift-${index % 3}`);
       page.classList.add(`energy-${panel.energy || 'calm'}`);
-      art.append(img);
+      // The picture sits a little taller than its frame and moves slower than the page as it
+      // scrolls by (parallax), with its running water moving with it.
+      const depth = el('div', 'depth');
+      depth.append(img);
+      art.append(depth);
       if (!calm) {
-        if (panel.water) art.append(waterLayer(panel.image.src, panel.water));
+        if (panel.water) depth.append(waterLayer(panel.image.src, panel.water));
         addFx(page, art, panel.fx, null, panel.ground, panel.ledges, null);
       }
       frame.append(art);
@@ -643,10 +647,13 @@ function drawPage(chapter, panel, index) {
       });
       frame.append(talk);
       page.classList.add('talky');
+      // Scrolling plays the talk: the picture pins while this room scrolls under it, a line per step.
+      page.style.setProperty('--lines', String(panel.lines.length));
       // A click on the picture plays the conversation again, a line at a time.
-      frame.addEventListener('click', event => { if (page.classList.contains('later')) return; event.stopPropagation(); const at = Number(page.dataset.say ?? 0), n = panel.lines.length; setTalk(page, at >= n ? 0 : at + 1); stepBar(); });
+      frame.addEventListener('click', event => { if (page.classList.contains('later')) return; event.stopPropagation(); if (bookMode()) { bookStep(1); return; } const at = Number(page.dataset.say ?? 0), n = panel.lines.length; setTalk(page, at >= n ? 0 : at + 1); stepBar(); });
     }
     page.append(frame);
+    if (panel.talk && panel.lines?.length) page.append(el('div', 'talk-room'));
   }
   const words = el('div', 'page-words');
   for (const para of String(panel.caption || '').split(/\n\s*\n|\n/)) if (para.trim()) words.append(el('p', 'page-text', para.trim()));
@@ -657,7 +664,7 @@ function drawPage(chapter, panel, index) {
     words.append(said);
   }
   page.append(words);
-  if (calm) page.classList.add('seen'); else seenWatch.observe(page);
+  if (calm) page.classList.add('seen'); else pageWatch.observe(page);
   return page;
 }
 
@@ -793,12 +800,84 @@ const talkAt = figure => Number(figure?.dataset.say ?? talkCount(figure));
 function setTalk(figure, at) {
   const n = talkCount(figure);
   if (!n) return;
-  figure.dataset.say = String(Math.max(0, Math.min(n, at)));
+  figure.dataset.say = String(Math.max(-1, Math.min(n, at)));
   figure.querySelectorAll('.say').forEach((say, i) => say.classList.toggle('on', i === Number(figure.dataset.say)));
   figure.classList.toggle('talk-pending', Number(figure.dataset.say) < n);
 }
 const talkAhead = figure => talkCount(figure) > 0 && talkAt(figure) < talkCount(figure);
 const talkBehind = figure => talkCount(figure) > 0 && talkAt(figure) > 0;
+
+// ---- scroll reading (picture-book chapters) -------------------------------------------------
+// Lorentz 2026-12-13: scrolling and the arrow keys are the same step, and things reveal as you
+// scroll, with a parallax depth. Every page is on the page from the start; each fades in as it
+// comes into view, its picture drifts slower than the words, and a talk page pins its picture
+// while its lines play one per step. The page nearest the middle is .now, and every change of
+// page or line is announced as a 'reader:step' event (the world map follows it).
+const bookMode = () => Boolean($('chapter') && !$('chapter').hidden && $('chapter').querySelector('.panels.book'));
+const PIN_TOP = 0.12, LINE_STEP = 0.42; // the pinned picture's top, and the scroll per line, as parts of the window height
+let bookTick = 0, lastStep = '';
+function bookScroll() {
+  bookTick = 0;
+  if (!bookMode()) return;
+  const all = figures(), mid = innerHeight / 2, step = innerHeight * LINE_STEP;
+  let nearest = null, best = Infinity;
+  for (const figure of all) {
+    const box = figure.getBoundingClientRect();
+    if (box.bottom < -innerHeight || box.top > innerHeight * 2) continue;
+    // Parallax: the picture lags the page by a few percent of its height.
+    const depth = figure.querySelector('.depth'), frame = figure.querySelector('.page-art');
+    if (depth && frame && !calm) {
+      const f = frame.getBoundingClientRect(), off = (f.top + f.height / 2 - mid) / innerHeight;
+      depth.style.transform = `translate3d(0, ${(-off * f.height * 0.09).toFixed(1)}px, 0)`;
+    }
+    const room = figure.querySelector('.talk-room');
+    if (room && frame) {
+      const passed = innerHeight * PIN_TOP + frame.offsetHeight - room.getBoundingClientRect().top;
+      setTalk(figure, passed < -step * 0.35 ? -1 : Math.floor(Math.max(0, passed) / step));
+    }
+    const distance = Math.abs(Math.max(box.top, Math.min(mid, box.bottom)) - mid);
+    if (box.top < innerHeight && box.bottom > 0 && distance < best) { best = distance; nearest = figure; }
+  }
+  if (nearest && !nearest.classList.contains('now')) setNow(nearest);
+  const key = `${shown}:${all.indexOf(nearest)}:${nearest?.dataset.say ?? ''}`;
+  if (nearest && key !== lastStep) {
+    lastStep = key;
+    document.dispatchEvent(new CustomEvent('reader:step', { detail: { chapter: shown, page: all.indexOf(nearest), line: nearest.dataset.say == null ? null : Number(nearest.dataset.say) } }));
+  }
+}
+addEventListener('scroll', () => { if (!bookTick) bookTick = requestAnimationFrame(bookScroll); }, { passive: true });
+addEventListener('resize', () => { if (!bookTick) bookTick = requestAnimationFrame(bookScroll); });
+// The scroll positions of every step: each page's top, each line of a talk, and the words after it.
+function bookStops() {
+  const stops = [], step = innerHeight * LINE_STEP, top = y => Math.max(0, Math.round(y + scrollY));
+  for (const figure of figures()) {
+    const box = figure.getBoundingClientRect();
+    stops.push(top(box.top - innerHeight * 0.08));
+    const room = figure.querySelector('.talk-room'), frame = figure.querySelector('.page-art');
+    if (room && frame) {
+      const start = room.getBoundingClientRect().top - innerHeight * PIN_TOP - frame.offsetHeight;
+      for (let k = 1; k <= talkCount(figure); k += 1) stops.push(top(start + k * step + 2));
+      const words = figure.querySelector('.page-words');
+      if (words) stops.push(top(words.getBoundingClientRect().top - innerHeight * 0.3));
+    } else {
+      // A page taller than the window gets a second stop at its words.
+      const words = figure.querySelector('.page-words');
+      if (words && box.height > innerHeight * 0.9 && frame) stops.push(top(words.getBoundingClientRect().top - innerHeight * 0.25));
+    }
+  }
+  // Stops closer than a tenth of the window are one step.
+  return stops.sort((a, b) => a - b).filter((stop, i, list) => i === 0 || stop - list[i - 1] > innerHeight * 0.1);
+}
+function bookStep(by) {
+  const stops = bookStops(), y = scrollY;
+  const target = by > 0 ? stops.find(stop => stop > y + 8) : [...stops].reverse().find(stop => stop < y - 8);
+  if (target != null) { scrollTo({ top: target, behavior: calm ? 'auto' : 'smooth' }); return; }
+  if (by > 0) {
+    const after = [$('onward'), $('ballot')].find(node => node && !node.hidden);
+    if (after && after.getBoundingClientRect().top > innerHeight * 0.6) after.scrollIntoView({ block: 'center', behavior: calm ? 'auto' : 'smooth' });
+    else if (view && shown < view.chapters.length) go(shown + 1);
+  } else if (shown > 1) go(shown - 1);
+}
 const setSays = (figure, all) => setTalk(figure, all ? talkCount(figure) : 0);
 function stepBar() {
   let bar = $('step');
@@ -810,7 +889,7 @@ function stepBar() {
     bar.append(next, all, again); document.body.append(bar);
   }
   const all = figures(), waiting = all.some(figure => figure.classList.contains('later')) || talkAhead(nowFigure());
-  bar.hidden = arranging || !$('chapter') || $('chapter').hidden || all.length < 2;
+  bar.hidden = arranging || !$('chapter') || $('chapter').hidden || all.length < 2 || bookMode();
   bar.querySelector('.step-next').hidden = !waiting;
   bar.querySelector('.step-all:not(.step-replay)').hidden = !waiting;
   bar.querySelector('.step-replay').hidden = waiting;
@@ -825,6 +904,12 @@ function replayChapter() {
   $('chapter').scrollIntoView({ block: 'start', behavior: calm ? 'auto' : 'smooth' });
 }
 function startReveal() {
+  if (bookMode()) {
+    for (const figure of figures()) { figure.classList.remove('later'); setTalk(figure, -1); }
+    stepBar();
+    requestAnimationFrame(bookScroll);
+    return;
+  }
   const all = figures(), whole = arranging || archive || readChapters().includes(shown);
   all.forEach((figure, index) => { figure.classList.toggle('later', !whole && index > 0); setSays(figure, whole); });
   setNow(whole ? null : all[0] || null);
@@ -872,6 +957,10 @@ function stepPanel(by) {
   else if (view && shown < view.chapters.length) go(shown + 1);
 }
 
+// Book pages can be taller than the window (a talk page's scroll room), so they count as seen early.
+const pageWatch = new IntersectionObserver(entries => {
+  for (const entry of entries) if (entry.isIntersecting) { pageWatch.unobserve(entry.target); entry.target.classList.add('seen'); }
+}, { threshold: 0, rootMargin: '0px 0px -12% 0px' });
 const seenWatch = new IntersectionObserver(entries => {
   for (const entry of entries) {
     if (!entry.isIntersecting) continue;
@@ -1441,6 +1530,11 @@ document.addEventListener('keydown', event => {
   // The keys online comic and manga readers share: arrows or A/D to turn, Home/End for the
   // ends, F for full screen. Space and the up/down arrows scroll, as the browser does anyway.
   const last = view.chapters.length, key = event.key.length === 1 ? event.key.toLowerCase() : event.key;
+  if (bookMode() && !arranging && ['ArrowLeft', 'ArrowRight', 'a', 'd', ' ', 's', 'j', 'w', 'k'].includes(key)) {
+    event.preventDefault();
+    bookStep(key === 'ArrowLeft' || key === 'a' || key === 'w' || key === 'k' || (key === ' ' && event.shiftKey) ? -1 : 1);
+    return;
+  }
   // Left and right step through the panels (pages) first, and turn the chapter only at its ends
   // (Lorentz 2026-12-13: the left arrow should move back a panel).
   if (key === 'ArrowLeft' || key === 'a') {
