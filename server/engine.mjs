@@ -3769,7 +3769,7 @@ export function startNovelDraft({ genre = null, audience = 'adult', chapters = 3
   let pickedGenre = GENRES[genre] ? genre : null;
   if (!choices.length && from === 'live') {
     const story = loadStory(SID());
-    choices = (story?.founding || []).map(question => { const won = question.options?.[question.winner]; return won ? `${question.title} (${question.prompt}) ${won.label}${won.detail ? `. ${won.detail}` : ''}` : null; }).filter(Boolean);
+    try { choices = story?.genesis?.result ? chosenOf(story).filter(choice => choice.id !== 'style').map(choice => `${choice.title} (${choice.prompt}) ${choice.label}${choice.detail ? `. ${choice.detail}` : ''}`) : []; } catch { choices = []; }
     pickedGenre = pickedGenre || (GENRES[story?.genre] ? story.genre : null);
   }
   if (!choices.length) {
