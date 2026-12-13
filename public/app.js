@@ -744,7 +744,17 @@ function drawPage(chapter, panel, index) {
     said.append(el('span', 'page-speaker', line.speaker), document.createTextNode(`\u201c${String(line.text).replace(/^["\u201c]+|["\u201d]+$/g, '')}\u201d`));
     words.append(said);
   }
-  page.append(words);
+  // A talk page reads in time order: what leads up to the talk, the picture with the talk, then what follows.
+  const stage = page.querySelector('.talk-stage');
+  if (stage) {
+    page.insertBefore(words, stage);
+    words.classList.add('before');
+    if (panel.after) {
+      const after = el('div', 'page-words after');
+      for (const para of String(panel.after).split(/\n\s*\n|\n/)) if (para.trim()) after.append(el('p', 'page-text', para.trim()));
+      page.append(after);
+    }
+  } else page.append(words);
   if (calm) page.classList.add('seen'); else pageWatch.observe(page);
   return page;
 }
@@ -941,8 +951,8 @@ function bookStops() {
     const room = figure.querySelector('.talk-room'), frame = figure.querySelector('.page-art');
     if (room && frame) {
       const start = room.getBoundingClientRect().top - innerHeight * PIN_TOP - frame.offsetHeight;
-      for (let k = 1; k <= talkCount(figure); k += 1) stops.push(top(start + k * step + 2));
-      const words = figure.querySelector('.page-words');
+      for (let k = 0; k <= talkCount(figure); k += 1) stops.push(top(start + k * step + 2));
+      const words = figure.querySelector('.page-words.after');
       if (words) stops.push(top(words.getBoundingClientRect().top - innerHeight * 0.3));
     } else {
       // A page taller than the window gets a second stop at its words.

@@ -54,6 +54,7 @@ try {
   assert.equal(chapter.panels[2].talk, true);
   assert.deepEqual(chapter.panels[2].lines.map(line => line.side), ['left', 'right', 'left']);
   assert.equal(chapter.panels[0].talk, undefined);
+  assert.equal(chapter.panels[2].after, 'He walked off without the saffron.'); // what follows the talk, shown after it
   // One cheap look at the sheet gives the pictures their moving effects and running water.
   assert.deepEqual(chapter.panels[0].water, [0.1, 0.6, 0.7, 0.98]);
   assert.equal(chapter.panels[0].fx.kind, 'fog');
