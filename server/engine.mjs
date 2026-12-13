@@ -2613,7 +2613,8 @@ function imageOf(chapter, index, id = SID()) {
 // fractions of the picture; the page places the bubbles itself, at the size it shows them.
 const withLayout = (chapter, id = SID()) => chapter.script.panels.map((panel, index) => ({
   shape: chapter.script.novel ? panel.shape || 'wide' : shapesOf(chapter.script)[index] || 'tall',
-  ...(chapter.script.novel && !imageOf(chapter, index, id) ? { placeholder: panel.picture || '' } : {}),
+  ...(chapter.script.novel && panel.page ? { page: true } : {}),
+  ...(chapter.script.novel && panel.picture && !imageOf(chapter, index, id) ? { placeholder: panel.picture } : {}),
   caption: panel.caption, lines: panel.lines, image: imageOf(chapter, index, id),
   ground: chapter.visions?.[index]?.ground || null,
   ledges: chapter.visions?.[index]?.ledges || null,

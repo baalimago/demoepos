@@ -129,10 +129,9 @@ export function startStub({ fail = () => false, anatomy = () => false, creature 
       }
       if (/You are the editor of a serial novel/.test(body.messages[0].content)) return reply(200, { id: 'gen-nedit', model: body.model, choices: [{ message: { content: JSON.stringify({ verdict: 'keep', strengths: ['voice'], notes: [] }) } }], usage: { cost: 0.002 } });
       if (/You keep the continuity notes of a serial novel/.test(body.messages[0].content)) return reply(200, { id: 'gen-nkeep', model: body.model, choices: [{ message: { content: JSON.stringify({ chapters: [{ n: 1, title: 'The Scale', summary: 'Ines weighs saffron.' }], people: [{ name: 'Ines Var', known: 'apothecary' }], places: [], open: ['who cheats?'], when: 'dusk, day 1' }) } }], usage: { cost: 0.002 } });
-      if (/You adapt a chapter of a serial novel into comic panels/.test(body.messages[0].content)) {
-        const panel = (shape, picture, caption, lines = []) => ({ shape, picture, caption, lines });
+      if (/You turn a chapter of a serial novel into the pages of an illustrated book/.test(body.messages[0].content)) {
         const adapted = {
-          panels: [panel('wide', 'The barge at dawn, Ines Var at her scale under an oilcloth awning.', 'Ines weighed the saffron twice.'), panel('tall', 'Ines frowns at the brass beam.', '', [{ speaker: 'Ines Var', text: 'Light by three grains.' }]), panel('wide', 'The merchant walks off along the pier.', ''), panel('tall', 'Ines alone, rain on the awning.', 'She did not like the answer.'), ...[5, 6, 7, 8].map(i => panel(i % 2 ? 'wide' : 'tall', `Moment ${i} on the barge.`, `Caption ${i}.`))],
+          pages: [{ text: 'Ines weighed the saffron twice and did not like the answer. '.repeat(6), lines: [{ speaker: 'Ines Var', text: 'Light by three grains.' }], picture: 'The barge at dawn, Ines Var at her scale under an oilcloth awning.', shape: 'wide' }, { text: 'The merchant walked off along the pier.', lines: [], picture: '' }, { text: 'Rain came.', lines: [], picture: 'Ines alone, rain on the awning.', shape: 'tall' }, { text: 'She did not like the answer.', lines: [], picture: 'A third picture that is over budget.' }],
           questions: [1, 2, 3].map(q => ({ about: `Question ${q}?`, options: [1, 2, 3].map(o => ({ label: `Answer ${q}.${o}` })) })),
           kind: 'a day at work', when: 'dusk, day 1', weather: 'rain', facts: ['The merchant cheats.'], consequences: [],
         };

@@ -45,20 +45,21 @@ try {
   const chapter = view.chapters[0];
   assert.equal(chapter.title, 'The Scale');
   assert.equal(chapter.prose, undefined); // readers get the comic, the prose stays behind it
-  assert.equal(chapter.panels.length, 8);
-  assert.deepEqual(chapter.panels.slice(0, 4).map(panel => panel.shape), ['wide', 'tall', 'wide', 'tall']);
-  assert.ok(chapter.panels.every(panel => panel.image === null && panel.placeholder));
-  assert.equal(chapter.panels[1].lines[0].text, 'Light by three grains.');
+  assert.equal(chapter.panels.length, 4);
+  assert.ok(chapter.panels.every(panel => panel.page && panel.image === null));
+  assert.deepEqual(chapter.panels.map(panel => Boolean(panel.placeholder)), [true, false, true, false]); // two pictures a chapter, never more
+  assert.match(chapter.panels[0].caption, /^Ines weighed the saffron/);
+  assert.equal(chapter.panels[0].lines[0].text, 'Light by three grains.');
   assert.equal(view.ballot.questions.length, 3);
   // Nothing was painted.
   assert.equal(stub.calls.filter(c => c.path === '/images' || c.body?.modalities?.includes('image')).length, 0);
 
   // The panels can be cut again from the same prose while nobody has voted.
-  const adaptsBefore = stub.calls.filter(c => /You adapt a chapter/.test(c.body?.messages?.[0]?.content || '')).length;
+  const adaptsBefore = stub.calls.filter(c => /You turn a chapter of a serial novel/.test(c.body?.messages?.[0]?.content || '')).length;
   assert.equal((await call('/api/admin/novel/readapt', {})).status, 200);
-  for (let i = 0; i < 100 && stub.calls.filter(c => /You adapt a chapter/.test(c.body?.messages?.[0]?.content || '')).length === adaptsBefore; i += 1) await sleep(20);
+  for (let i = 0; i < 100 && stub.calls.filter(c => /You turn a chapter of a serial novel/.test(c.body?.messages?.[0]?.content || '')).length === adaptsBefore; i += 1) await sleep(20);
   await sleep(100);
-  assert.equal((await call('/api/story')).body.chapters[0].panels.length, 8);
+  assert.equal((await call('/api/story')).body.chapters[0].panels.length, 4);
 
   // A vote, the poll closes, chapter 2 is written from what was voted.
   assert.equal((await call('/api/vote', { chapter: 1, question: 0, option: 1 })).status, 200);

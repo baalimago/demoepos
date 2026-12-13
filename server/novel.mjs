@@ -389,40 +389,51 @@ export async function keepMemory(prose, { n, title = '', memory = null, model = 
   }
 }
 
-// The comic page cut from the prose: the moments worth a picture, the words for them taken from
-// the text, and the questions readers vote on about what happens next.
+// The picture book cut from the prose (Lorentz 2026-12-13: "more text and fewer panels, more like
+// a picture book", and a chapter with its pictures must stay at $0.50 or less). Readers see only
+// the pages: 4 to 6 of them, each a passage of the chapter's own text with its dialogue, and two
+// pictures in the whole chapter. Stored as script.panels (one per page) so the rest of the engine
+// (poll, publish, desk) works unchanged; panel.caption is the page's text.
+export const PICTURES_PER_CHAPTER = 2;
 export function adaptPrompt(bible, prose, { n, last = false }) {
   const system = [
-    'You adapt a chapter of a serial novel into comic panels and write the questions its readers vote on. You add nothing to the story: every caption and line comes from the chapter.',
-    'PANELS: 8 to 12 moments in the order they happen. Readers see ONLY the panels, never the prose, so the panels must tell the whole chapter: every scene, every turn, what the point-of-view character notices and thinks when it matters. For each:',
-    '- "shape": "wide" for a place or a group, "tall" for one or two people close.',
-    '- "picture": what the picture shows, for a painter: where, who (by name, with one look detail), what they are doing, the light. 25 to 45 words.',
-    '- "caption": a narration box in the chapter\'s own words (close to the prose, past tense, the point-of-view character\'s idiom), at most 35 words, or "" if the picture and the lines say enough. Never announce the plot or explain what the chapter does not; keep the chapter\'s restraint.',
-    '- "lines": 0 to 3 spoken lines taken word for word (or trimmed) from the chapter\'s dialogue, in the order spoken: { "speaker": "the name as in the chapter", "text": "" }. Only people in that picture speak.',
-    last ? 'This is the last chapter: no questions.' : 'QUESTIONS: exactly 3 questions about what could happen next, each with 3 answers of one sentence. One about what a lead does or decides, one about what someone else or the world does, one about how a lead feels or what they make of something. Every answer must be plausible from what is on the page, follow from causes the chapter has shown, and be possible together with any answer to the other questions. No answer may hand the heroes a lucky break. Name only people and places the chapter has shown.',
+    'You turn a chapter of a serial novel into the pages of an illustrated book and write the questions its readers vote on. Readers see ONLY these pages, never the full chapter, so the pages must carry the whole chapter: every scene, every turn, what the point-of-view character notices and thinks when it matters. You add nothing to the story.',
+    'PAGES: 4 to 6, in order. Each page:',
+    '- "text": a passage of the chapter in its own words and voice, 80 to 160 words of narration: keep the best sentences as written and trim the rest. Past tense, the point-of-view character\'s idiom, the chapter\'s restraint. Never announce the plot or explain what the chapter does not. No dialogue in the text.',
+    '- "lines": 0 to 4 spoken lines from that passage, word for word (or trimmed), in the order spoken: { "speaker": "the name as in the chapter", "text": "" }.',
+    `- "picture": a description for a painter, or "" for no picture. Exactly ${PICTURES_PER_CHAPTER} pages in the chapter get a picture: the first page (a wide view that sets the place) and the page with the chapter\'s key moment. A picture description says where, who (by name, with one look detail), what they are doing and the light, 25 to 45 words.`,
+    '- "shape": "wide" or "tall", for the picture (the first is wide).',
+    last ? 'This is the last chapter: no questions.' : 'QUESTIONS: exactly 3 questions about what could happen next, each with 3 answers of one sentence. One about what a lead does or decides, one about what someone else or the world does, one about how a lead feels or what they make of something. Every answer must be plausible from what is on the pages, follow from causes the chapter has shown, and be possible together with any answer to the other questions. No answer may hand the heroes a lucky break. Name only people and places the pages have shown.',
     'Also: "kind" (what kind of chapter it was, 2 to 5 words), "when" (time of day and day of the story at the end), "weather" (a few words), "facts" (up to 5 lasting facts established on the page), "consequences" (up to 3 lasting changes, or none).',
-    'Reply with one JSON object only: { "panels": [...], "questions": [ { "about": "the question", "options": [ { "label": "" }, { "label": "" }, { "label": "" } ] } ], "kind": "", "when": "", "weather": "", "facts": [], "consequences": [] }',
+    'Reply with one JSON object only: { "pages": [ { "text": "", "lines": [], "picture": "", "shape": "wide" } ], "questions": [ { "about": "the question", "options": [ { "label": "" }, { "label": "" }, { "label": "" } ] } ], "kind": "", "when": "", "weather": "", "facts": [], "consequences": [] }',
   ].join('\n');
   const names = bible.cast.map(member => `${member.name}: ${member.look}`).join('\n');
   return { system, user: `THE LEADS (for the painter):\n${names}\n\nCHAPTER ${n}:\n${prose}` };
 }
 
 export function cleanAdaptation(raw, { last = false } = {}) {
-  const panels = (Array.isArray(raw?.panels) ? raw.panels : []).slice(0, 12).map(panel => ({
-    shape: panel?.shape === 'tall' ? 'tall' : 'wide',
-    picture: text(panel?.picture, 400), caption: text(panel?.caption, 260),
-    lines: (Array.isArray(panel?.lines) ? panel.lines : []).slice(0, 3).map(line => ({ speaker: text(line?.speaker, 60), text: text(line?.text, 220) })).filter(line => line.speaker && line.text),
-  })).filter(panel => panel.picture);
+  const source = Array.isArray(raw?.pages) ? raw.pages : Array.isArray(raw?.panels) ? raw.panels : [];
+  const panels = source.slice(0, 6).map(page => ({
+    page: true,
+    shape: page?.shape === 'tall' ? 'tall' : 'wide',
+    caption: String(page?.text ?? page?.caption ?? '').replace(/[ \t]+/g, ' ').trim().slice(0, 1400),
+    picture: text(page?.picture, 400),
+    lines: (Array.isArray(page?.lines) ? page.lines : []).slice(0, 4).map(line => ({ speaker: text(line?.speaker, 60), text: text(line?.text, 260) })).filter(line => line.speaker && line.text),
+  })).filter(page => page.caption || page.lines.length);
+  // Never more pictures than the budget allows: the first page's and the next one described.
+  let pictures = 0;
+  for (const page of panels) { if (page.picture && pictures < PICTURES_PER_CHAPTER) pictures += 1; else page.picture = ''; }
   const questions = last ? [] : (Array.isArray(raw?.questions) ? raw.questions : []).slice(0, 3).map(ask => ({ about: text(ask?.about, 160), options: (Array.isArray(ask?.options) ? ask.options : []).slice(0, 3).map(option => ({ label: text(option?.label ?? option, 200) })).filter(option => option.label) })).filter(ask => ask.about && ask.options.length >= 2);
   const problems = [];
-  if (panels.length < 6) problems.push('8 to 12 panels are needed');
+  if (panels.length < 3) problems.push('4 to 6 pages are needed');
+  if (!pictures) problems.push(`${PICTURES_PER_CHAPTER} pages need a picture`);
   if (!last && questions.length < 3) problems.push('exactly 3 questions with 3 answers each are needed');
   if (problems.length) throw new Error(`adaptation rejected: ${problems.join('; ')}`);
   return { panels, questions, kind: text(raw?.kind, 60), state: { when: text(raw?.when, 120), weather: text(raw?.weather, 120) }, facts: list(raw?.facts, 5, 240), consequences: list(raw?.consequences, 3, 240) };
 }
 
 export async function adaptChapter(bible, prose, { n, last = false, model = null }, { call = chatJson } = {}) {
-  const ask = { step: 'novel-adapt', ...adaptPrompt(bible, prose, { n, last }), maxTokens: 12000, temperature: 0.5, reasoning: 'low', model };
+  const ask = { step: 'novel-adapt', ...adaptPrompt(bible, prose, { n, last }), maxTokens: 10000, temperature: 0.5, model };
   let made;
   try { made = await call(ask); return { ...cleanAdaptation(made.value, { last }), cost: made.cost }; }
   catch (error) {

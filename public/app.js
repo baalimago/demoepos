@@ -492,7 +492,9 @@ function drawChapter(chapter) {
   const strip = el('div', `panels lay-${chapter.layout || 'wide-top'}`);
   const beside = chapter.layout === 'tall-left' || chapter.layout === 'tall-right'; // strips at half the page's width
   const ambient = ambientOf(chapter.panels) || (AIR.includes(chapter.panels.find(panel => panel.air)?.air) ? chapter.panels.find(panel => panel.air).air : null);
+  if (chapter.panels.some(panel => panel.page)) strip.classList.add('book');
   chapter.panels.forEach((panel, index) => {
+    if (panel.page) { strip.append(drawPage(chapter, panel, index)); return; }
     const shape = panel.shape || (index === 0 ? 'wide' : 'tall');
     const figure = el('figure', `panel ${shape}${shape === 'wide' && beside ? ' half' : ''}`);
     const frame = el('div', 'frame');
@@ -586,6 +588,36 @@ function drawChapter(chapter) {
   if (chapter.poll && chapter.comments?.length) parts.push(drawComments(chapter, null));
   if (chapter.artLate) parts.push(el('p', 'late', 'The art for this chapter is late, so the story runs over the previous picture.'));
   return parts;
+}
+
+// A page of a picture-book chapter (novel mode): a passage of the story, its dialogue, and now
+// and then a picture. Two pictures a chapter keep a chapter within its budget. The page steps in
+// like a panel; it has no lettering on a picture, so letter() leaves it alone.
+function drawPage(chapter, panel, index) {
+  const page = el('figure', 'panel wide page');
+  if (panel.image || panel.placeholder) {
+    const frame = el('div', `frame page-art${panel.shape === 'tall' ? ' tall-art' : ''}`);
+    if (panel.image) {
+      const img = el('img');
+      if (panel.image.srcset) { img.srcset = panel.image.srcset; img.sizes = '(max-width: 1000px) 100vw, 950px'; }
+      img.src = panel.image.src; img.alt = `Chapter ${chapter.n}, picture on page ${index + 1}`; img.loading = index === 0 ? 'eager' : 'lazy';
+      frame.append(img);
+    } else {
+      frame.classList.add('blank', 'to-paint');
+      frame.append(el('p', 'placeholder', panel.placeholder));
+    }
+    page.append(frame);
+  }
+  const words = el('div', 'page-words');
+  for (const para of String(panel.caption || '').split(/\n\s*\n|\n/)) if (para.trim()) words.append(el('p', 'page-text', para.trim()));
+  for (const line of panel.lines || []) {
+    const said = el('p', 'bubble page-line');
+    said.append(el('span', 'page-speaker', line.speaker), document.createTextNode(line.text));
+    words.append(said);
+  }
+  page.append(words);
+  if (calm) page.classList.add('seen'); else seenWatch.observe(page);
+  return page;
 }
 
 // ---- lettering ---------------------------------------------------------------------------
