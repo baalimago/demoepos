@@ -429,7 +429,7 @@ async function admin(req, res, pathname) {
     }
     case 'novel/draft': return send(res, 200, engine.startNovelDraft(body));
     case 'novel/start': return send(res, 200, engine.startNovelStory(body));
-    case 'novel/readapt': return send(res, 200, engine.readaptNovelChapter(body));
+    case 'novel/readapt': return send(res, 200, await engine.readaptNovelChapter(body));
     case 'genre/preview': return send(res, 200, engine.startGenrePreview({ genre: body.genre, picks: body.picks || {} }));
     case 'dials': engine.setDials(body); break;
     case 'models': await engine.setModels(body); break;

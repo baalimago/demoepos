@@ -3892,21 +3892,21 @@ export function startNovelStory({ draft = null, choices: given = null, audience 
 
 // Director: cut an open, unvoted novel chapter into panels again from its prose (the prose is
 // kept). Used when the adaptation rules change. Returns at once; the chapter changes in place.
-export function readaptNovelChapter({ chapter: n = null } = {}) {
+export async function readaptNovelChapter({ chapter: n = null } = {}) {
   const story = loadStory(SID());
   if (!story?.novel?.bible) throw bad('This story is not written prose first.', 400);
   const chapter = loadChapter(SID(), Number(n) || story.current);
   if (!chapter?.script?.prose) throw bad('That chapter has no prose.', 400);
   if (chapter.state !== 'open' && chapter.state !== 'review') throw bad('Only an open chapter can be cut again.', 409);
   if (hasVotes(chapter)) throw bad('Readers have voted on this chapter.', 409);
-  (async () => {
-    try {
+  {
+    {
       const adapted = await adaptChapter(story.novel.bible, chapter.script.prose, { n: chapter.n, last: isLast(story, chapter.n), model: story.novel.model || null });
       const fresh = loadChapter(SID(), chapter.n);
-      if (hasVotes(fresh)) return;
+      if (hasVotes(fresh)) throw bad('Readers voted while the chapter was being cut.', 409);
       const script = { ...fresh.script, panels: adapted.panels, questions: adapted.questions, kind: adapted.kind || fresh.script.kind, state: adapted.state, facts: adapted.facts, consequences: adapted.consequences };
       saveChapter(SID(), { ...fresh, script, images: adapted.panels.map(() => null), visions: adapted.panels.map(() => null), readaptedAt: iso() });
-    } catch (error) { console.error('readapt failed', error); }
-  })();
-  return { ok: true, chapter: chapter.n };
+      return { ok: true, chapter: chapter.n, pages: adapted.panels.length, cost: adapted.cost };
+    }
+  }
 }

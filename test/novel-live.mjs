@@ -55,10 +55,9 @@ try {
   assert.equal(stub.calls.filter(c => c.path === '/images' || c.body?.modalities?.includes('image')).length, 0);
 
   // The panels can be cut again from the same prose while nobody has voted.
-  const adaptsBefore = stub.calls.filter(c => /You turn a chapter of a serial novel/.test(c.body?.messages?.[0]?.content || '')).length;
-  assert.equal((await call('/api/admin/novel/readapt', {})).status, 200);
-  for (let i = 0; i < 100 && stub.calls.filter(c => /You turn a chapter of a serial novel/.test(c.body?.messages?.[0]?.content || '')).length === adaptsBefore; i += 1) await sleep(20);
-  await sleep(100);
+  const recut = await call('/api/admin/novel/readapt', {});
+  assert.equal(recut.status, 200);
+  assert.equal(recut.body.pages, 4);
   assert.equal((await call('/api/story')).body.chapters[0].panels.length, 4);
 
   // A vote, the poll closes, chapter 2 is written from what was voted.
