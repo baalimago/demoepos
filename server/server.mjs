@@ -302,7 +302,7 @@ async function account(req, res, pathname) {
 // The director's API. What each action needs, as a permission: roles are sets of these
 // (db/migrations/001_iam.sql), so who may do what is data, not code.
 const DESK = {
-  dials: 'story.direct', models: 'story.direct', 'draft/save': 'story.direct', 'draft/publish': 'story.direct', option: 'story.direct', pause: 'story.direct', resume: 'story.direct',
+  dials: 'story.direct', 'genre/preview': 'story.direct', models: 'story.direct', 'draft/save': 'story.direct', 'draft/publish': 'story.direct', option: 'story.direct', pause: 'story.direct', resume: 'story.direct',
   'soundtrack/remove': 'story.direct', 'genesis/close': 'story.direct', 'pitch/count': 'story.direct', 'pitch/proceed': 'story.direct', 'pitch/reroll': 'story.direct',
   generate: 'story.generate', 'draft/rewrite': 'story.generate', repaint: 'story.generate', trial: 'story.generate', bench: 'story.generate', 'cast/sheets': 'story.generate', soundtrack: 'story.generate', 'chapter/rewrite': 'story.generate', relayout: 'story.generate',
   restart: 'story.restart', letters: 'story.letter', effect: 'story.letter', level: 'story.direct',
@@ -359,6 +359,7 @@ async function admin(req, res, pathname) {
     }
     if (action === 'models') return send(res, 200, await engine.modelsView(new URL(req.url, 'http://localhost').searchParams.get('fresh') === '1'));
     if (action === 'costs') return send(res, 200, engine.costReport());
+    if (action === 'genre/previews') return send(res, 200, engine.genrePreviews());
     if (action === 'trials') return send(res, 200, engine.trialsView());
     if (action === 'bench') return send(res, 200, engine.benchView());
     // The pipeline view: every generation run, and one run step by step (from `after` on, for following a run that is under way).
@@ -426,6 +427,7 @@ async function admin(req, res, pathname) {
       changed = { ...(await iam.deleteUser(user, target.id)), removed };
       break;
     }
+    case 'genre/preview': return send(res, 200, engine.startGenrePreview({ genre: body.genre, picks: body.picks || {} }));
     case 'dials': engine.setDials(body); break;
     case 'models': await engine.setModels(body); break;
     case 'generate': job = engine.generateNow(body); break;

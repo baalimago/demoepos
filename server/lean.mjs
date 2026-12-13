@@ -31,7 +31,8 @@ export function coursePrompt(situation) {
     system: [
       'You plan one chapter of a community-voted comic before it is written. From the situation below, sketch 3 genuinely different courses the chapter could take, then pick the one that would most plausibly happen.',
       'Each course is 2 to 4 plain sentences: what happens, in order; what the people do about their problems using what they actually have and know; what it costs or changes. What the readers decided and the dice are fixed and happen in every course.',
-      'Pick like a practical adult who knows how the physical world works: the state of the world (hour, weather, place, supplies, each person\'s condition) decides. People do the obvious, sensible thing first; harm and rescue take as long as they really would; nothing happens only because the plot wants it. A course where little happens can be the right one.',
+      'The three courses are different KINDS of scene, not three versions of one escape, and each is the kind of scene the story\'s genre (given in the situation) is made of. A mystery chapter is about clues and people, a slice-of-life chapter about a day in a life, a romance about the two of them. Bring in a chase, a pursuer or a trip only if the situation already has one and it plainly continues.',
+      'Pick the one that fits the genre best and that would most plausibly happen, like a practical adult who knows how the physical world works: the state of the world (hour, weather, place, supplies, each person\'s condition) decides. People do the obvious, sensible thing first; harm and rescue take as long as they really would; nothing happens only because the plot wants it. A course where little happens can be the right one.',
       'Reply with one JSON object only: { "courses": [ "...", "...", "..." ], "pick": 1, "why": "one sentence", "fixes": [ up to 2 short corrections the chosen course still needs, or empty ] }',
     ].join('\n'),
     user: situation,

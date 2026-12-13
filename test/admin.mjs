@@ -173,7 +173,7 @@ try {
   assert.equal((await call('/api/admin/restart', { mode: 'genesis', minutes: 77 })).status, 200);
   state = (await call('/api/admin/state')).body;
   assert.equal(state.story.status, 'genesis');
-  assert.equal(state.genesis.questions.length, 12);
+  assert.equal(state.genesis.questions.length, 13);
   assert.equal(state.genesis.minutes, 77);
   assert.equal(state.story.pollMinutes, pollBefore); // the dials carry over
   assert.equal(state.archive.length, 1);
@@ -189,7 +189,8 @@ try {
   assert.equal((await fetch(`${base}/archive/${shelf.stories[0].id}`)).status, 200);
   // The reader page shows the ballot; a reader answers two questions and changes one answer.
   let page = await story();
-  assert.equal(page.genesis.questions[0].id, 'era');
+  assert.equal(page.genesis.questions[0].id, 'genre');
+  assert.equal(page.genesis.questions[1].id, 'era');
   assert.equal(page.chapters.length, 0);
   assert.match(await (await fetch(`${base}/`)).text(), /<title>Vote on the next story · Demoepos<\/title>/);
   const ballot = async (body, readerCookie) => {
@@ -198,9 +199,9 @@ try {
   };
   const one = await ballot({ genesis: 'era', option: 2, label: 'The age of steam' });
   assert.equal(one.status, 200);
-  assert.equal(one.body.genesis.questions[0].myVote, 2);
+  assert.equal(one.body.genesis.questions[1].myVote, 2);
   assert.equal((await ballot({ genesis: 'magic', option: 0 }, one.cookie)).status, 200);
-  assert.equal((await ballot({ genesis: 'magic', option: 1 }, one.cookie)).body.genesis.questions[3].options[1].votes, 1);
+  assert.equal((await ballot({ genesis: 'magic', option: 1 }, one.cookie)).body.genesis.questions[4].options[1].votes, 1);
   assert.equal((await ballot({ genesis: 'era', option: 2, label: 'Something else' }, one.cookie)).status, 409);
   assert.equal((await ballot({ genesis: 'nope', option: 0 }, one.cookie)).status, 400);
   assert.equal((await ballot({ genesis: 'era', option: 9 }, one.cookie)).status, 400);
@@ -237,7 +238,7 @@ try {
   assert.equal((await call('/api/admin/suggestion/approve', { id: 'nope' })).status, 404);
   page = await story();
   assert.deepEqual(artOf(page).options[6], { label: 'Woodcut print', detail: 'Thick carved black lines on cream paper, two colours only.', votes: 0, reader: true });
-  assert.equal(page.genesis.questions.find(question => question.id === 'place').options.length, 4);
+  assert.equal(page.genesis.questions.find(question => question.id === 'place').options.length, 5);
   assert.equal(page.genesis.questions.find(question => question.id === 'tone').options[4].gone, true);
   assert.equal((await ballot({ genesis: 'tone', option: 4 }, one.cookie)).status, 400); // a removed option takes no votes
   assert.equal((await ballot({ genesis: 'style', option: 6, label: 'Woodcut print' }, one.cookie)).status, 200);
@@ -254,7 +255,7 @@ try {
   assert.equal(await from({ genesis: 'place', option: 1 }, '198.51.100.20'), 200); // another network may
   assert.equal(await from({ genesis: 'physics', option: 0 }), 200); // the cap is per question
   assert.equal((await ballot({ genesis: 'era', option: 2 }, one.cookie)).status, 200); // a reader already counted can still change their answer
-  assert.deepEqual((await story()).genesis.questions[1].options.map(option => option.votes), [3, 1, 0, 0]);
+  assert.deepEqual((await story()).genesis.questions[2].options.map(option => option.votes), [3, 1, 0, 0, 0]);
   // And a script hammering the endpoint is cut off for the minute.
   const hammer = [];
   for (let i = 0; i < 83; i += 1) hammer.push(await from({ genesis: 'nope', option: 0 }, '192.0.2.77'));
@@ -316,7 +317,8 @@ try {
   page = await story();
   assert.equal(page.genesis, null);
   assert.equal(page.story.objective, state.story.objective);
-  assert.equal(page.story.premise.length, 12);
+  assert.equal(page.story.premise.length, 13);
+  assert.match(narrator.body.messages[1].content, /THE GENRE: [A-Z]/); // the genre won by chance and its playbook reaches the narrator
   assert.match(page.story.backstory, /sold the city its hours/);
   assert.match(narrator.body.messages[1].content, /BACKSTORY \(readers have seen this\)[^]*This is the first chapter/);
   assert.equal((await ballot({ pitch: 'proceed' }, one.cookie)).status, 409); // and so is the pitch

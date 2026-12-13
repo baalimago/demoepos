@@ -18,6 +18,7 @@ import * as trace from './trace.mjs';
 import { makeCopy, makeVariants } from './images.mjs';
 import { cleanLevel, cleanStage, cleanChanges, checkStaging, levelBrief, stageBrief, stageLine, designerPrompt, STAGING_RULES, slug, cleanSpot, viewSide, leavingOf, layoutChecks, cameraFacts } from './level.mjs';
 import { planPicture, planIndex, planKey, tagsOf } from './plan-image.mjs';
+import { GENRES, GENRE_IDS, genreOf, genreBrief, cleanKind } from './genres.mjs';
 import { CHEAP_MODEL, LEAN_EDITS, PIPELINES, pipelineOf, coursePrompt, cleanCourse, editorPrompt, applyEdits, editPrompt } from './lean.mjs';
 import { plateChecks, plateCheckPrompt, cleanPlateCheck, STUDIO_EDITS, PLATES_KEPT, plateSide, plateKey, plateBase, plateStage, platePrompt, castLock, keeperPrompt, cleanKeeper, studioChecks, chiefPrompt, cleanChief } from './studio.mjs';
 import { BENCH_ID, BENCH_VERSION, BENCH_STORY, BENCH_CHAPTERS, benchLevel, benchRaw, judgePrompt, readJudge, benchScore } from './bench.mjs';
@@ -516,6 +517,8 @@ async function runGenesis({ owner, log }) {
     // The drawing style the readers chose leads; the world-builder adds palette and mood.
     look: [choices.find(choice => choice.id === 'style')?.look, bible.look].filter(Boolean).join(' '),
     premise: choices.map(choice => ({ title: choice.title, label: choice.label, by: choice.by })),
+    // The genre's playbook (server/genres.mjs) shapes every chapter's course and script.
+    genre: choices.find(choice => choice.id === 'genre')?.genre || null,
     // "Straight into the action": no backstory on the page, and chapter 1 starts mid-scene.
     coldOpen: story.genesis.result.find(row => row.id === 'opening')?.winner === 1,
     // The founding note was for the world-builder; the narrator starts with a clean slate.
@@ -1742,6 +1745,16 @@ const TEMPO_BRIEF = {
   rising: 'THIS CHAPTER BUILDS ("tempo": "rising"). Things get more complicated or a problem comes into view, but nothing explodes: no battle, no chase, no monster attack. What readers vote on stays at human scale.',
   free: 'TEMPO IS YOURS TO CHOOSE ("tempo": "quiet", "rising" or "peak"). Use "peak" (open danger, a confrontation, something breaks) only if the story so far has earned it and the voted action leads straight into it; otherwise "rising".',
 };
+// A peak is what is big in this genre (a reveal, a confession, a match), not always a danger.
+function tempoBrief(tempo, story) {
+  const genre = GENRES[genreOf(story)];
+  if (!genre) return TEMPO_BRIEF[tempo];
+  if (tempo === 'free') return `TEMPO IS YOURS TO CHOOSE ("tempo": "quiet", "rising" or "peak"). Use "peak" (in this genre: ${genre.peak}) only if the story so far has earned it and the voted action leads straight into it; otherwise "rising".`;
+  if (tempo === 'rising') return `THIS CHAPTER BUILDS ("tempo": "rising"). Things get more complicated or a problem comes into view, but the big moment of this genre (${genre.peak}) is still ahead. What readers vote on stays at human scale.`;
+  return TEMPO_BRIEF[tempo];
+}
+// What kind of scene each recent chapter was, so the next one is a different kind.
+const recentKinds = earlier => earlier.slice(-3).map(past => past.script.kind || past.script.title).filter(Boolean);
 
 // The page: which panels are landscape (16:9) and which portrait (4:5), and how they sit.
 // Code rotates through them so no two chapters in a row look alike.
@@ -1810,9 +1823,10 @@ function narratorPrompt(story, chapter) {
   const tempo = last ? 'free' : tempoFor(earlier);
   const asking = styleOf(story) === 'questions';
   const layout = layoutFor(earlier);
+  const genre = GENRES[genreOf(story)];
   const system = [
-    'You are the narrator of a community-voted adventure comic. Readers vote on what the heroes do, a d20 decides how well it goes, and you write the next chapter.',
-    'Write tight, concrete comic writing in plain words: short captions, dialogue that sounds spoken. One chapter is one scene in one place, in which one thing happens and one problem comes to a head. Do not cram: introduce at most one new name (person, place, creature or thing) per chapter and say in plain words what it is the moment it appears. A reader who knows only this chapter must be able to follow it. Keep it suitable for a general audience (adventure peril is fine, nothing graphic).',
+    `You are the narrator of a community-voted ${genre ? `${genre.label.toLowerCase()} ` : ''}comic. Readers vote on what happens next, a d20 decides how well it goes, and you write the next chapter. The genre, given in the user message, decides what a chapter is made of: follow it.`,
+    'Write tight, concrete comic writing in plain words: short captions, dialogue that sounds spoken. One chapter is one scene in one place, in which one thing happens and one problem comes to a head. Do not cram: introduce at most one new name (person, place, creature or thing) per chapter and say in plain words what it is the moment it appears. A reader who knows only this chapter must be able to follow it. Keep it suitable for a general audience (peril is fine, nothing graphic).',
     'Stay consistent with the world, the cast and the facts so far. Never contradict an established fact. Honour the voted action and the dice outcome exactly: do not soften a failure or undo a success.',
     [
       'HOW THINGS TURN OUT. This is not a fairy tale, and it is not a morality play either. What happens follows from the state of the world (given in the user message: the hour, the weather and temperature, the place, the supplies, what unseen forces are doing, and each person\'s condition), from what the readers decided, and from the dice.',
@@ -1829,6 +1843,7 @@ function narratorPrompt(story, chapter) {
     'Reply with one JSON object only, no markdown, in this shape:',
     '{',
     '  "title": "chapter title, at most 6 words",',
+    '  "kind": "what kind of chapter this is, 2 to 6 words, e.g. questioning a witness / a walk with the dog / a sparring match / a date that goes wrong",',
     '  "recap": "one or two sentences of what happened, for your own memory",',
     '  "panels": [ exactly 3 panels: { "picture": "what the painter paints: who is in it (at most 3 characters, by name; often 1 or 2 is better), exactly what each is doing with their hands and eyes, the expression on each face and what their body shows (e.g. wide-eyed and flinching back; jaw set, shoulders hunched; slumped and grey with tiredness), and the few things around them that matter. Plain and physical, at most 60 words. No adjectives of grandeur. No text in the picture.", "shot": { "size": "wide | full | medium | close | detail | over-shoulder", "angle": "eye | low | high | top | side | behind", "light": "where the light comes from and how strong, at most 12 words", "mood": "at most 4 words, matching what happens in this panel, e.g. tense and still / weary / playful / sudden alarm", "sfx": "almost always empty. At most one panel in a chapter, and only at a true peak (a blast, a crash, a blow), may carry one comic sound word of at most 10 letters such as KRAK! or WHAM!; it bursts across the whole screen as that panel is revealed", "effect": "none | rain | snow | fog | dust | ash | frost | wet | dark | sparks | embers | fireflies | glare | flicker | shake | flash: a light moving effect the page lays over this picture. Only what is physically in this very panel. Atmosphere is welcome wherever the scene has it: rain or snow falling or blown where the picture is, fog, steam or cold breath drifting, dust in a beam of light, ash falling, frost when the place is freezing and getting colder (ice creeps over the picture), wet when it is hot, humid or thawing (water beads and runs down the picture), dark when someone or something lurks half seen in the dark (shadow gathers over it), embers from a fire, fireflies, glare from the sun or a strong lamp, flicker from a failing lamp. Impact is rare: sparks from a weld, a short circuit or crackling magic (it wins over weather: the page keeps the weather of the place falling under it), shake for one hard impact or blast, flash for lightning or an explosion. none when the air is clear and still." }, "caption": "narration box, at most 20 words, or empty string", "lines": [ { "speaker": "name", "text": "at most 16 words" } ], "must": [ 2 to 5 short statements that anyone could check by looking at this picture alone; see WHAT EACH PICTURE MUST SHOW ] } ],',
     last
@@ -1846,16 +1861,19 @@ function narratorPrompt(story, chapter) {
       'CLARITY COMES FIRST. The reader sees only the three pictures, the captions and the lines. Nothing in your plan, the recap or the course you were given reaches them. A chapter nobody can follow has failed, however good the idea.',
       '- The three panels are three moments of one scene, minutes apart, each following from the one before. Do not summarise a journey, a fight and its aftermath in three panels; pick the one stretch that matters and show it. If the place changes between two panels, the caption of the later one opens by saying where they are now.',
       '- Nobody acts on the heroes from off the page. Whoever stops, helps, threatens or captures them is seen in a picture, and named for what they are in that panel\'s caption or lines (for example: "Fort guards level their bayonets."), before or as they act.',
-      '- A danger that is near stays on the page until it is dealt with. Once a creature, a pursuer or a hazard is within sight or earshot in this chapter, EVERY later panel accounts for it. Each picture says where it is relative to the heroes, with a direction and a rough distance tied to a landmark ("ten metres behind them at the far end of the bridge, half inside the booth, its back to them"), and that position only changes if a panel shows it move. If it is not in the frame, the caption of that panel still says where it is and what it is doing right now. The reader must never wonder where the monster went.',
-      '- Say why the heroes are not dead yet. If a danger is close and the heroes do anything other than flee or fight, the same panel states in plain words the fact that makes that sensible, even if an earlier chapter already said it: "It is blind. It hunts by sound, and right now the rattling door has all its attention." A hero who goes still, hides or waits is shown doing it as a tactic, with the reason in the caption, never as idling. Nobody adjusts a coat, tucks hands away or looks around mildly while something that can kill them is a few steps off, unless the caption says exactly why that small act matters for survival.',
-      '- What a creature can and cannot do is shown, then said. A trait the story leans on (it is blind, it hunts by sound, it fears light) must be visible in how the creature is drawn and must be said in plain words in a caption or a line of THIS chapter the first time it matters here. Never rely on the reader remembering it, and never leave it only in your notes.',
-      '- What a creature is paying attention to is part of the picture: say what it faces and what it is busy with. A hunter that has not noticed the heroes faces away from them and is occupied; one that has noticed them faces them, and then they react at once.',
-      '- A danger in a picture is never background. If a creature, a pursuer or a hazard is in the frame, the picture says who has seen it and how their body shows it (looking back, flinching, running, bracing a door), and a caption or a line in that panel says in plain words what it is and what it wants ("The Undertow\'s blind hunter has found them."). People who are being chased look chased. If nobody has noticed it yet, the caption says so. Jargon in a line ("hunter clearance: three seconds") does not count as telling the reader.',
       '- People act. What a person feels in a panel must be visible on their face and in their body, and the picture says it for each person in it: fear, strain, pain, relief, anger, cold, exhaustion. Nobody stands or walks about neutrally while something is at stake. Keep it true to size: terror when chased, a tight mouth when annoyed, ease when it really is a quiet moment.',
       '- Each picture says who is in it by name, where each of them stands and who faces whom. If one person points a weapon at another, say exactly who holds it and at whom. Every hero who is present is named in the picture; do not leave one out and do not let the painter guess.',
       '- A lie, a bluff, a disguise or a trick is invisible in a drawing, so a caption says it outright in plain words (for example: "Maren lies: she passes herself off as an officer with two prisoners."). The same goes for a plan, a thought or a reason that the pictures cannot show.',
       '- Captions tell what happens, literally: who does what. No hints, no themes, no poetry ("gambles on her faded coat" tells the reader nothing). A caption does not repeat what the picture already shows, and does not pack in three facts.',
       '- Before you answer, read only your captions and lines in order, as a stranger. Could they say what happened, who each speaker is, and why the chapter ends where it does? If not, rewrite.',
+    ].join('\n'),
+    [
+      'WHEN THERE IS A DANGER. Only when a creature, a pursuer or a physical hazard is really in this chapter; many chapters and many genres have none, and then these rules do not apply. Never add a danger so that they do.',
+      '- A danger that is near stays on the page until it is dealt with. Once a creature, a pursuer or a hazard is within sight or earshot in this chapter, EVERY later panel accounts for it. Each picture says where it is relative to the heroes, with a direction and a rough distance tied to a landmark ("ten metres behind them at the far end of the bridge, half inside the booth, its back to them"), and that position only changes if a panel shows it move. If it is not in the frame, the caption of that panel still says where it is and what it is doing right now. The reader must never wonder where the monster went.',
+      '- Say why the heroes are not dead yet. If a danger is close and the heroes do anything other than flee or fight, the same panel states in plain words the fact that makes that sensible, even if an earlier chapter already said it: "It is blind. It hunts by sound, and right now the rattling door has all its attention." A hero who goes still, hides or waits is shown doing it as a tactic, with the reason in the caption, never as idling. Nobody adjusts a coat, tucks hands away or looks around mildly while something that can kill them is a few steps off, unless the caption says exactly why that small act matters for survival.',
+      '- What a creature can and cannot do is shown, then said. A trait the story leans on (it is blind, it hunts by sound, it fears light) must be visible in how the creature is drawn and must be said in plain words in a caption or a line of THIS chapter the first time it matters here. Never rely on the reader remembering it, and never leave it only in your notes.',
+      '- What a creature is paying attention to is part of the picture: say what it faces and what it is busy with. A hunter that has not noticed the heroes faces away from them and is occupied; one that has noticed them faces them, and then they react at once.',
+      '- A danger in a picture is never background. If a creature, a pursuer or a hazard is in the frame, the picture says who has seen it and how their body shows it (looking back, flinching, running, bracing a door), and a caption or a line in that panel says in plain words what it is and what it wants ("The Undertow\'s blind hunter has found them."). People who are being chased look chased. If nobody has noticed it yet, the caption says so. Jargon in a line ("hunter clearance: three seconds") does not count as telling the reader.',
     ].join('\n'),
     [
       'WHAT EACH PICTURE MUST SHOW ("must"). Each painted picture is checked against this list by someone who sees only the picture, and painted again if an item is not plainly there. So every item is one short statement about what can be seen, true to the story at this moment:',
@@ -1871,7 +1889,7 @@ function narratorPrompt(story, chapter) {
       : asking ? [
         'THE VOTE. Readers do not choose a plan for the heroes. They decide what happens next, in three small separate questions, and the winner of every question will happen in the next chapter. Write the three questions after the panels:',
         '- Each alternative is one short sentence in plain words, present tense, third person, stating a thing that happens or that someone does or feels. No reasons, no "but", no risks spelled out, no consequences explained. For example: "Tomas warms his hands in his armpits." / "Tomas lights a fire with the last oil." / "Tomas gets frostbite."',
-        '- The three questions are about three different things. Usually: one about what a hero does about the most pressing thing; one about what the world does next (the weather, the enemy, a stranger, plain luck good or bad); one about how another hero takes it (their mood, loyalty or initiative). Vary this from chapter to chapter.',
+        '- The three questions are about three different things, the kind of thing this genre turns on (the user message says what readers usually vote on in it). For example: one about what a hero does or says about the most pressing thing; one about what the world or someone else does next (a witness, a rival, a neighbour, the dog, the weather, plain luck good or bad); one about how another hero takes it (their mood, loyalty or initiative). Vary this from chapter to chapter.',
         '- Within a question the three alternatives are really different turns, not shades of one. Include the plain common-sense one where there is one, and at least one that is bad or awkward for the heroes. Ordinary and small alternatives are welcome; they do not all have to be dramatic.',
         '- The questions are independent: any alternative must be able to happen together with any alternative of the other two questions, in any of the 27 combinations. So no alternative may settle, repeat or contradict what another question asks.',
         '- Every alternative follows from what this chapter shows and respects the lasting consequences; it uses only people, places and things the chapter has shown or named.',
@@ -1894,6 +1912,7 @@ function narratorPrompt(story, chapter) {
     `CAST:\n${castLines(story)}`,
     story.rules?.length ? `RULES OF THIS WORLD (never break them):\n${story.rules.map(line => `- ${line}`).join('\n')}` : '',
     story.objective ? `THE HEROES' OBJECTIVE: ${story.objective}${story.stakes ? `\nIF THEY FAIL: ${story.stakes}` : ''}${story.opposition ? `\nIN THEIR WAY: ${story.opposition}` : ''}\nA reader should always know what they are after, but not every chapter has to advance it: some chapters are about the people, and some set the heroes back for good.` : '',
+    genreBrief(story, recentKinds(earlier)),
     stateBrief(story),
     story.marks?.length ? `LASTING CONSEQUENCES OF EARLIER CHOICES (all still true; they limit the heroes now, and this chapter must respect and show them where they apply):\n${story.marks.map(mark => `- (chapter ${mark.n}) ${mark.text}`).join('\n')}` : '',
     Object.keys(story.extras || {}).length ? `PEOPLE AND CREATURES MET SO FAR (if one returns, use exactly the same name and copy the same look word for word; its size never changes, and the picture says how big it is against the heroes):\n${Object.entries(story.extras).map(([name, look]) => `- ${name}: ${look}`).join('\n')}` : '',
@@ -1905,9 +1924,9 @@ function narratorPrompt(story, chapter) {
         ? `THE READERS DECIDED WHAT HAPPENS NEXT. All of these happen in this chapter, exactly as worded, and the chapter is about them:\n${chapter.chosen.picks.map((pick, index) => `${index + 1}. (${pick.about}) ${pick.label}`).join('\n')}\nFORTUNE: d20 = ${chapter.chosen.d20}, which means ${chapter.chosen.outcome}.\nWeave the three into one scene with cause and effect between them. Every action needs a reason the page gives: if they pull people apart, say why each goes where they go, keep what each carries with them, and show any regrouping or hand-over on the page. If one of them is a piece of luck, that is the readers' doing and it stands; you add no luck of your own. Show what each one costs or changes.`
         : `THE READERS VOTED: "${chapter.chosen.label}" (${chapter.chosen.detail})\nTHE DICE: d20 = ${chapter.chosen.d20}, which means ${chapter.chosen.outcome}.\nShow this action and this exact outcome first, and make its cost visible on the page.`
       : story.coldOpen
-        ? `${story.backstory ? `BACKSTORY (readers have NOT seen this; let it surface over later chapters): ${story.backstory}\n\n` : ''}OPENING SITUATION: ${story.opening}\n\nThis is the first chapter and the readers chose a cold open: start in the middle of a scene, with no narrated history and no formal introductions. In the middle of a scene does not mean in the middle of a chase, a fight or an escape: open on the heroes at what they were doing when the first sign of trouble shows, so that the reader meets them as people before anything hunts them. The danger may be glimpsed or felt at the end of the chapter; it does not catch up with them yet. A cold open still has to be understood: the first caption says in one plain sentence what is happening this minute and what the heroes are getting away from or toward. Let names and what the heroes are after come out in what they say and do under pressure. End on the first decision.`
+        ? `${story.backstory ? `BACKSTORY (readers have NOT seen this; let it surface over later chapters): ${story.backstory}\n\n` : ''}OPENING SITUATION: ${story.opening}\n\nThis is the first chapter and the readers chose a cold open: start in the middle of a scene, with no narrated history and no formal introductions. In the middle of a scene does not mean in the middle of a chase, a fight or an escape: open on the heroes at what they were doing when the story's first turn shows (a clue, a letter, a stranger, a puppy, a rival, a bad sign), so that the reader meets them as people first. A cold open still has to be understood: the first caption says in one plain sentence what is happening this minute and what the heroes want. Let names and what the heroes are after come out in what they say and do under pressure. End on the first decision.`
         : `${story.backstory ? `BACKSTORY (readers have seen this): ${story.backstory}\n\n` : ''}OPENING SITUATION: ${story.opening}\n\nThis is the first chapter, and the reader knows nothing yet. Panel 1 establishes the world. Introduce each hero by name, show who they are to each other, and make what they are after and what it will cost unmistakable in a caption or a line. The adventure has not begun yet: nothing has been stolen, won or escaped from off the page. Show the trouble or the chance arriving, and end on the first decision, which is the heroes' first step.`,
-    last ? '' : TEMPO_BRIEF[tempo],
+    last ? '' : tempoBrief(tempo, story),
     `PAGE LAYOUT FOR THIS CHAPTER: ${LAYOUTS[layout].map((shape, index) => `panel ${index + 1} is ${shape === 'wide' ? 'landscape (16:9)' : 'portrait (4:5)'}`).join(', ')}.`,
     story.direction ? `DIRECTOR'S STANDING DIRECTION (follow it, never mention it):\n${story.direction}` : '',
     note ? `DIRECTOR'S NOTE FOR THIS CHAPTER (work it in, never mention it):\n${note}` : '',
@@ -1929,6 +1948,7 @@ export function validateScript(raw, { last = false, strict = false, known = '', 
     panels: [], options: [], facts: [], layout: layoutOf({ layout: layout || raw?.layout }),
     tempo: ['quiet', 'rising', 'peak'].includes(String(raw?.tempo).toLowerCase().trim()) ? String(raw.tempo).toLowerCase().trim() : (tempo === 'free' ? 'rising' : tempo),
     consequences: (Array.isArray(raw?.consequences) ? raw.consequences : []).map(item => text(item, 220)).filter(Boolean).slice(0, 3),
+    kind: cleanKind(raw?.kind),
   };
   if (strict && tempo !== 'free' && script.tempo !== tempo) problems.push(`this chapter must be "tempo": "${tempo}", and its panels and dilemma must really be that`);
   if (!script.title) problems.push('"title" is missing');
@@ -2810,7 +2830,7 @@ export function directorView() {
       look: story.look || '', backstory: story.backstory || null, objective: story.objective || null, stakes: story.stakes || null, opposition: story.opposition || null, rules: story.rules || [], world: story.world || [], premise: story.premise || null,
       cast: story.cast || [], resumeTo: story.resumeTo || null,
       id: story.id, title: story.title, status: story.status, error: story.error || story.setupError || null, current: story.current,
-      totalChapters: story.totalChapters, pollMinutes: story.pollMinutes, pollStyle: styleOf(story), pipeline: pipelineOf(story), review: Boolean(story.review), direction: story.direction || '',
+      totalChapters: story.totalChapters, pollMinutes: story.pollMinutes, pollStyle: styleOf(story), pipeline: pipelineOf(story), review: Boolean(story.review), direction: story.direction || '', genre: genreOf(story), genres: GENRE_IDS.map(id => ({ id, label: GENRES[id].label, detail: GENRES[id].detail })),
       nextNote: story.nextNote || '', facts: story.facts, spendUsd: costSummary().totalUsd, sheet: story.sheet ? `${media(story.sheet)}?v=${Date.parse(story.createdAt)}` : null, createdAt: story.createdAt, audio: story.audio ? { ...story.audio, src: media(story.audio) } : null, state: story.state || null, audioError: story.audioError || null, soundNote: story.soundNote || '',
     },
     planCamera: planCamera(story), pipeline: pipelineOf(story), levels: Object.values(story.levels || {}).map(withViews), scene: story.scene || null,
@@ -2818,7 +2838,7 @@ export function directorView() {
   };
 }
 
-export function setDials({ review, direction, nextNote, pollMinutes, budgetUsd, chapters, look, pollStyle, planCamera, painterGuide, pipeline }) {
+export function setDials({ review, direction, nextNote, pollMinutes, budgetUsd, chapters, look, pollStyle, planCamera, painterGuide, pipeline, genre }) {
   const story = loadStory(SID());
   if (!story) throw bad('There is no story yet.');
   if (typeof review === 'boolean') story.review = review;
@@ -2827,6 +2847,7 @@ export function setDials({ review, direction, nextNote, pollMinutes, budgetUsd, 
   if (painterGuide !== undefined) delete story.painterGuide; // the 3D sketch is gone; an old setting is cleared
   if (pollStyle === 'questions' || pollStyle === 'decision') story.pollStyle = pollStyle; // applies from the next chapter written
   if (typeof direction === 'string') story.direction = text(direction, 2000);
+  if (genre !== undefined) story.genre = GENRES[genre] ? genre : null; // applies from the next chapter written; empty = no genre playbook
   if (typeof nextNote === 'string') story.nextNote = text(nextNote, 1000);
   if (typeof look === 'string' && text(look, 700) && text(look, 700) !== story.look && story.status !== 'genesis') {
     // A new art style needs a new model sheet in that style; it is painted before the next picture.
@@ -3676,3 +3697,47 @@ try {
     saveStory({ ...story, sheet: { ...story.sheet, file } });
   }
 } catch (error) { console.error('renaming the cast sheet failed', error); }
+
+// ---- genre previews ------------------------------------------------------------------------
+// A dry run of what a genre produces with the real models: a pitch (world-builder) and a first
+// chapter's words (course + narrator, no floor plan, no paint), saved to a file and never to a
+// story. About $0.05 to $0.10 each. Lets the director compare genres before founding a story.
+const previewFile = () => join(config.dataDir, 'genre-previews.json');
+export const genrePreviews = () => readJson(previewFile()) || { previews: [] };
+export function startGenrePreview({ genre, picks = {} } = {}) {
+  if (!GENRES[genre]) throw bad(`Unknown genre. One of: ${GENRE_IDS.join(', ')}`, 400);
+  const id = `${genre}-${randomBytes(3).toString('hex')}`;
+  const save = entry => { const all = genrePreviews(); writeJson(previewFile(), { previews: [entry, ...all.previews.filter(item => item.id !== id)].slice(0, 30) }); };
+  save({ id, genre, state: 'running', at: iso() });
+  (async () => {
+    let cost = 0;
+    try {
+      const choices = QUESTIONS.filter(question => !['character', 'opening'].includes(question.id)).map(question => {
+        const option = question.id === 'genre' ? question.options.find(item => item.genre === genre) : question.options[picks[question.id]] || question.options[Math.floor(Math.random() * question.options.length)];
+        return { id: question.id, title: question.title, prompt: question.prompt, ...option };
+      });
+      const built = builderPrompt(choices, '', [], {});
+      const made = await chatJson({ step: 'genesis', ...built, maxTokens: 24000, reasoning: 'low' });
+      cost += made.cost;
+      const bible = validateBible(made.value);
+      const story = { ...bible, id: 'preview', genre, facts: [], marks: [], extras: {}, state: null, coldOpen: false, totalChapters: null };
+      const prompt = narratorPrompt(story, { n: 1 });
+      let plan = null;
+      try { const course = await chatJson({ step: 'plan', ...coursePrompt(prompt.user), maxTokens: 3000, temperature: 0.8, model: CHEAP_MODEL }); cost += course.cost; plan = cleanCourse(course.value); } catch {}
+      const user = plan?.course ? `${prompt.user}\n\nTHE COURSE OF THIS CHAPTER, chosen as what would most plausibly happen. Follow it:\n${plan.course}` : prompt.user;
+      const written = await chatJson({ system: prompt.system, user, reasoning: 'low' });
+      cost += written.cost;
+      const script = validateScript(written.value, { last: false, strict: false, tempo: prompt.tempo, asking: prompt.asking, layout: prompt.layout });
+      save({
+        id, genre, state: 'done', at: iso(), cost,
+        choices: choices.map(choice => `${choice.title}: ${choice.label}`),
+        pitch: { title: bible.title, tagline: bible.tagline, concept: bible.concept, objective: bible.objective, opposition: bible.opposition, opening: bible.opening, cast: bible.cast.map(member => `${member.name} (${member.role}): ${member.nature}`) },
+        course: plan ? { courses: plan.courses, pick: plan.pick } : null,
+        chapter: { title: script.title, kind: script.kind, tempo: script.tempo, panels: script.panels.map(panel => ({ picture: panel.picture, caption: panel.caption, lines: panel.lines })), questions: (script.questions || []).map(ask => ({ about: ask.about, options: ask.options.map(option => option.label) })) },
+      });
+    } catch (error) {
+      save({ id, genre, state: 'failed', at: iso(), cost, error: String(error.message || error).slice(0, 400) });
+    }
+  })();
+  return { id };
+}

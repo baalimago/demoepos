@@ -571,10 +571,11 @@ function direction(story) {
   const minutes = h('input', { type: 'number', min: 1, max: 10080, step: 1, value: story.pollMinutes });
   const style = h('select', { onchange: mark }, h('option', { value: 'questions', selected: story.pollStyle === 'questions' }, 'Three short questions'), h('option', { value: 'decision', selected: story.pollStyle === 'decision' }, 'One decision for the heroes'));
   const pipeline = h('select', { onchange: mark }, h('option', { value: 'v3', selected: story.pipeline !== 'full' && story.pipeline !== 'lean' }, 'Studio (v3): sets, continuity ledger, chief check'), h('option', { value: 'lean', selected: story.pipeline === 'lean' }, 'Lean (v2)'), h('option', { value: 'full', selected: story.pipeline === 'full' }, 'Full chain of checks (v1)'));
+  const genre = h('select', { onchange: mark }, h('option', { value: '', selected: !story.genre }, 'None (older stories)'), ...(story.genres || []).map(item => h('option', { value: item.id, selected: story.genre === item.id }, `${item.label}: ${item.detail}`)));
   const length = h('input', { type: 'number', min: 1, max: 10000, step: 1, value: story.totalChapters || '', placeholder: 'open-ended' });
   const standing = h('textarea', { rows: 5, maxLength: 2000, placeholder: 'Where the story should head over the coming chapters. For example: build toward the lantern being a beacon for a drowned fleet; Odo betrays the Tidewardens by chapter 8.' }, story.direction);
   const next = h('textarea', { rows: 3, maxLength: 1000, placeholder: 'A one-off beat for the next chapter. For example: a storm hits mid-scene.' }, story.nextNote);
-  [[review, 'checked'], [minutes], [style], [pipeline], [length], [standing], [next]].forEach(([node, prop], at) => keep(`dir-${at}`, node, prop));
+  [[review, 'checked'], [minutes], [style], [pipeline], [length], [standing], [next], [genre]].forEach(([node, prop], at) => keep(`dir-${at}`, node, prop));
   const unsaved = Object.keys(drafts).some(key => key.startsWith('dir-'));
   return h('section', { class: 'card' },
     h('h2', {}, 'Direction'),
@@ -582,12 +583,13 @@ function direction(story) {
     field('Upcoming storyline', standing, 'The narrator follows this in every chapter from now on. Readers never see it.'),
     field('Note for the next chapter only', next, 'Cleared once that chapter is published.'),
     h('h3', {}, 'How the next chapters are made'),
+    field('Genre', genre, 'What kind of story this is. The course and the narrator follow its playbook (what a chapter is made of, what a big moment is, what to avoid). Applies from the next chapter that is written.'),
     field('What readers vote on', style, 'Three short questions about what happens next, or one decision for the heroes with a few plans. Applies from the next chapter that is written.'),
     field('Pipeline version', pipeline, 'Lean: one editor, a cheap picture check, at most one edit per panel. Full: every check of v1. Applies from the next chapter that is written.'),
     field('Poll length in minutes', minutes, 'Applies from the next poll. 1440 is one chapter a day.'),
     field('Story length in chapters', length, 'Leave empty for an open-ended story. With a number, the narrator steers toward a finale in that chapter.'),
     h('div', { class: 'row-actions' }, h('button', { class: 'primary', type: 'button',
-      onclick: () => act('dials', { review: review.checked, direction: standing.value, nextNote: next.value, pollMinutes: Number(minutes.value), pollStyle: style.value, pipeline: pipeline.value, chapters: length.value.trim() ? Number(length.value) : null }, 'Direction saved.').then(ok => { if (ok) { forget('dir-'); draw(); } }) }, 'Save direction'),
+      onclick: () => act('dials', { review: review.checked, direction: standing.value, nextNote: next.value, pollMinutes: Number(minutes.value), pollStyle: style.value, pipeline: pipeline.value, genre: genre.value, chapters: length.value.trim() ? Number(length.value) : null }, 'Direction saved.').then(ok => { if (ok) { forget('dir-'); draw(); } }) }, 'Save direction'),
       h('span', { class: 'chip warn', id: 'dir-unsaved', hidden: !unsaved }, 'Unsaved changes')),
     story.facts.length ? h('details', {}, h('summary', {}, `Canon so far (${story.facts.length} facts)`), h('ul', { class: 'user-facts' }, story.facts.map(fact => h('li', {}, fact)))) : null,
   );

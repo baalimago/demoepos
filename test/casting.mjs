@@ -45,9 +45,9 @@ try {
   const page = (await call('/api/story')).body;
   const byId = Object.fromEntries(page.genesis.questions.map(question => [question.id, question]));
   assert.deepEqual(byId.era.options.map(option => option.label), ['Age 1', 'Age 2', 'Age 3', 'Age 4']);
-  assert.equal(byId.against.options[0].label, 'A ruthless institution'); // an unusable reply keeps the built-in options
+  assert.equal(byId.against.options[0].label, 'Someone powerful'); // an unusable reply keeps the built-in options
   assert.equal(byId.style.options[0].label, 'Bold ink, flat colour');    // fixed questions stay fixed
-  assert.equal(page.genesis.questions.length, 12);
+  assert.equal(page.genesis.questions.length, 13);
   assert.equal(system(/You write the options readers vote on/).length, 1);
   assert.equal((await call('/api/vote', { genesis: 'era', option: 3, label: 'Age 4' })).status, 200);
   assert.equal((await call('/api/vote', { genesis: 'era', option: 3, label: 'An age of myth' })).status, 409);

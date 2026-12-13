@@ -4,17 +4,23 @@
 // world, its rules, a cast and an objective the reader can see. The questions are fixed and
 // written here, so opening a founding vote costs nothing.
 
+import { GENRE_QUESTION, genreForBuilder } from './genres.mjs';
+
 export const QUESTIONS = [
+  // The genre comes first and is fixed: its options carry the playbook ids (server/genres.mjs).
+  GENRE_QUESTION,
   { id: 'era', title: 'The age', prompt: 'When does it happen?', options: [
     { label: 'An age of myth', detail: 'Bronze blades, city-states, the map still has edges.' },
     { label: 'The age of sail', detail: 'Tall ships, black powder, empires and smugglers.' },
     { label: 'The age of steam', detail: 'Rail, telegraph, soot and brass, around 1890.' },
+    { label: 'Here and now', detail: 'Our own world, today: phones, rent, neighbours.' },
     { label: 'A few decades from now', detail: 'Our world, bent: drones, networks, rising seas.' },
     { label: 'The far future', detail: 'Centuries on, among other worlds.' },
   ] },
   { id: 'place', title: 'The place', prompt: 'Where are we?', options: [
     { label: 'Open sea and islands', detail: 'Harbours, reefs, weather and distance.' },
     { label: 'One vast city', detail: 'Layers, districts, crowds, secrets behind doors.' },
+    { label: 'A small town', detail: 'Everyone knows everyone, and everyone has a secret.' },
     { label: 'A wild frontier', detail: 'Mountains, forest or desert; help is days away.' },
     { label: 'Underground or enclosed', detail: 'Mines, vaults, a ship, a station: no easy way out.' },
   ] },
@@ -47,19 +53,22 @@ export const QUESTIONS = [
     { label: 'A soldier who walked away', detail: 'Capable, tired, owed a debt by dangerous people.' },
     { label: 'A healer who breaks rules', detail: 'Will help anyone, which makes enemies.' },
     { label: 'A young nobody', detail: 'No name, no training, nothing to lose.' },
+    { label: 'An ordinary grown-up', detail: 'A job, a flat, a routine, and one thing about to change it.' },
   ] },
-  { id: 'objective', title: 'The objective', prompt: 'What are they after?', options: [
-    { label: 'Find what was lost', detail: 'A place, a thing or a person the world has given up on.' },
-    { label: 'Get home', detail: 'A long road back, and home may have changed.' },
-    { label: 'Bring down a tyrant', detail: 'Someone powerful must fall, and they know it.' },
-    { label: 'Solve the mystery', detail: 'Something impossible happened. Find out how, and who.' },
+  { id: 'objective', title: 'The heart of it', prompt: 'What is it about?', options: [
+    { label: 'Find out the truth', detail: 'Something happened that nobody can explain. Who, how and why?' },
+    { label: 'Become the best', detail: 'A dream, a title or a contest, and a long way to grow.' },
+    { label: 'Look after someone', detail: 'A child, a dog, an old friend: someone who depends on them.' },
+    { label: 'Win someone\'s heart', detail: 'Two people who should not work, and might.' },
     { label: 'Pull off the impossible job', detail: 'One prize, one plan, everything that can go wrong.' },
+    { label: 'Set something right', detail: 'An old wrong, a fallen home, a powerful person who must answer.' },
   ] },
-  { id: 'against', title: 'The opposition', prompt: 'What stands in the way?', options: [
-    { label: 'A ruthless institution', detail: 'A crown, church, guild or company with long arms.' },
+  { id: 'against', title: 'The trouble', prompt: 'What makes it hard?', options: [
+    { label: 'Someone powerful', detail: 'A boss, a family, a crown or a company with long arms.' },
     { label: 'A brilliant rival', detail: 'After the same thing, one step ahead.' },
-    { label: 'The world itself', detail: 'Weather, distance, hunger, a thing that hunts.' },
-    { label: 'A traitor close by', detail: 'Someone in the company is not what they seem.' },
+    { label: 'Their own worst habits', detail: 'Pride, fear, a temper, a secret they keep from themselves.' },
+    { label: 'Time and money', detail: 'Rent is due, the clock runs, and life does not wait.' },
+    { label: 'A secret close by', detail: 'Someone near them is not what they seem.' },
   ] },
   // The drawing style. `look` is what the painter is told; readers see label and detail.
   { id: 'style', title: 'The art', prompt: 'How should it be drawn?', options: [
@@ -127,7 +136,8 @@ export function sheetLine(sheet) {
 export const FRESH = ['era', 'place', 'physics', 'magic', 'tone', 'lead', 'objective', 'against'];
 export function foundingPrompt(earlier = []) {
   const system = [
-    'You write the options readers vote on to found a new community-voted adventure comic. The questions are fixed; you write fresh alternatives for each, so that no two founding votes offer the same choices.',
+    'You write the options readers vote on to found a new community-voted comic. The questions are fixed; you write fresh alternatives for each, so that no two founding votes offer the same choices.',
+    'Readers also vote on the genre in the same ballot, from: mystery, fantasy quest, action thriller, anime epic, slice of life, romance, comedy, horror. So your options must suit any of them: in every question include at least one everyday, homely option (a flat, a school, a family business, a small town, today) next to the bolder ones. Do not make every option about danger, pursuit or a journey.',
     'Reply with one JSON object only, no markdown: { "questions": { "<question id>": [ 4 options: { "label": "2 to 5 plain words", "detail": "one plain sentence of at most 16 words saying what it means for the story" } ] } }, with every question id you are given.',
     'Rules for the options:',
     '- Within a question the four are really different from each other and cover a wide range; a reader should be able to prefer one at a glance.',
@@ -214,10 +224,12 @@ export function recastPrompt(story, changes) {
 export function builderPrompt(choices, note = '', rejected = [], { picks = false } = {}) {
   const style = choices.find(choice => choice.id === 'style');
   const wanted = choices.find(choice => choice.id === 'character' && choice.label !== 'Surprise us');
+  const genre = choices.find(choice => choice.id === 'genre' && choice.genre);
   const system = [
-    'You are the world-builder of a community-voted adventure comic. Readers have voted on what kind of story they want. Turn their choices into a story bible that a narrator and a painter will work from for many chapters.',
+    'You are the world-builder of a community-voted comic. Readers have voted on what kind of story they want. Turn their choices into a story bible that a narrator and a painter will work from for many chapters.',
     'Honour every choice exactly: none may be dropped, softened or contradicted. Make the choices work together into one specific, original setting with its own names. Do not reuse existing franchises, characters or places.',
-    'The objective is the heart of it: one concrete goal a reader can repeat in a sentence and can tell whether the heroes are closer to or further from. Suitable for a general audience (adventure peril is fine, nothing graphic).',
+    'The objective is the heart of it: one thing the heroes want (a question to answer, a dream to reach, someone to win or look after, a job to pull off) that a reader can repeat in a sentence and can tell whether the heroes are closer to or further from. It is not a trip from one place to another unless the genre is a quest. Suitable for a general audience (peril is fine, nothing graphic).',
+    ...(genre ? [genreForBuilder(genre.genre)] : []),
     'Reply with one JSON object only, no markdown, in this shape:',
     '{',
     '  "title": "the story\'s title, at most 5 words",',
@@ -232,7 +244,7 @@ export function builderPrompt(choices, note = '', rejected = [], { picks = false
     '  "rules": [ 4 to 6 short rules of this world that every chapter must obey: the technology of the age, how hard the physics are, exactly what magic can and cannot do and what it costs (or that there is none), what cannot be done ],',
     '  "cast": [ the heroes, as many as the readers chose (2 or 3): { "name": "full name", "role": "lead" or "companion", "look": "what the painter needs, starting with A woman or A man (or what else they are): age, build, skin, hair, clothes, one unmistakable item, at most 45 words", "nature": "who they are and what they want, at most 30 words", "sheet": ' + SHEET_SHAPE + ' } ],',
     SHEET_RULES,
-    '  "opposition": "who or what stands in the way, one sentence",',
+    '  "opposition": "who or what makes it hard, one sentence; in a slice-of-life or a romance this can be circumstance or the heroes themselves, not a villain",',
     '  "backstory": "the prologue a reader sees before chapter one: 3 to 5 plain sentences of HISTORY only: how the world came to be this way, what life was like for the heroes before, and what ordinary business brought them to the place where the story starts. It must not repeat the concept: nothing about the event that starts the adventure, the task, or the obstacle, and no sentence that says the same as a sentence of the concept. Only things that were true long before the adventure. It must NOT contain anything the heroes did to start this adventure: no heist already pulled, no ship already stolen, no escape already made, no crew already gathered for the job. Those are chapters, and readers want to play them.",',
     '  "opening": "the situation the first chapter opens on, 2 or 3 sentences. The story starts at its true beginning: the day the trouble arrives or the plan is first spoken, with the heroes where they ordinarily are and holding none of what the adventure will win them (no ship, map, key or ally they would have had to earn). Their very first step toward the objective is still ahead and is what the first vote decides."',
     '}',
