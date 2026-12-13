@@ -99,6 +99,7 @@ export function biblePrompt({ choices = [], genre = null, audience = 'adult', no
     'Reply with one JSON object only, no markdown, in this shape:',
     `{
   "title": "the series title, at most 5 words",
+  "blurb": "the back-cover blurb readers see before chapter 1: 2 or 3 sentences about who we follow and the world they live in, ending on the first unease. It gives away nothing beyond the first two chapters: no murder, frame-up, villain or twist that has not happened yet.",
   "premise": "3 or 4 plain sentences for a stranger: who we follow, the world they live in, what goes wrong and what it will cost them. Explain every invented name.",
   "theme": "what the story is really about underneath, as a question, e.g. 'Can a person who has lied all her life be trusted to tell the truth that matters?'",
   "world": {
@@ -148,7 +149,7 @@ export function biblePrompt({ choices = [], genre = null, audience = 'adult', no
 export function cleanBible(raw) {
   const world = raw?.world || {};
   const bible = {
-    title: text(raw?.title, 80), premise: text(raw?.premise, 900), theme: text(raw?.theme, 300),
+    title: text(raw?.title, 80), blurb: text(raw?.blurb, 600), premise: text(raw?.premise, 900), theme: text(raw?.theme, 300),
     world: {
       setting: text(world.setting, 1400), rules: list(world.rules, 6, 300),
       home: (Array.isArray(world.home) ? world.home : []).slice(0, 5).map(place => ({ name: text(place?.name, 60), what: text(place?.what, 400), who: text(place?.who, 300) })).filter(place => place.name),
@@ -235,7 +236,7 @@ export function chapterPrompt(bible, { n, memory = null, previous = '', audience
     previous ? `\nTHE LAST PAGE OF THE PREVIOUS CHAPTER (continue from here in time and mood, without repeating it):\n${previous}` : '',
     beat ? `\nTHIS CHAPTER (${n}) IN THE OUTLINE: point of view ${beat.pov}. "${beat.title}": ${beat.beat}\nBy the end the reader learns: ${beat.learns}\nFirst appearances: ${beat.introduces.join(', ') || 'none'}` : `\nTHIS IS CHAPTER ${n}. The outline has run out: continue the threads at a long novel's pace.`,
     n === 1 ? `\nOPENING. Begin inside ${beat?.pov || bible.cast[0]?.name}'s ordinary day: ${bible.cast.find(member => member.name === beat?.pov)?.first || bible.cast[0]?.first}. The first paragraph puts us in a body, a place and a moment, not in the plot.` : '',
-    events ? `\nWHAT HAPPENS IN THIS CHAPTER (it must happen, told in your own way):\n${events}` : '',
+    events ? `\nWHAT HAPPENS IN THIS CHAPTER (it must happen, told in your own way; where it differs from the outline, this wins and the outline bends; give it causes that agree with the why-chains):\n${events}` : '',
     '\nWrite the chapter.',
   ].filter(Boolean).join('\n');
   return { system, user };
@@ -316,64 +317,128 @@ export function splitChapter(raw) {
 // The last ~250 words, so the next chapter picks up the thread.
 export const tailOf = (prose, words = 250) => prose.split(/\s+/).slice(-words).join(' ');
 
-// One draft: a bible and the first `chapters` chapters, each edited and revised once. `call` and
-// `callText` are the model calls (injected so tests can run without OpenRouter). `save` gets every
-// intermediate state so a reader can watch it fill.
-export async function writeDraft({ choices, genre, audience = 'adult', note = '', chapters = 3, model = null, cheapModel = null, edit = true }, { save = () => {}, call = chatJson, callText = chatText } = {}) {
+// ---- the steps, used by drafts (writeDraft) and by the live story (engine.mjs, novel mode) -----
+
+// The series bible, audited once for holes and rebuilt to close them. A cut-off or malformed
+// bible is asked for once more before it fails. Returns { bible, audit, cost }.
+export async function buildBible({ choices, genre = null, audience = 'adult', note = '', model = null }, { call = chatJson } = {}) {
   let cost = 0;
-  const out = { bible: null, chapters: [], memory: null };
   const built = biblePrompt({ choices, genre, audience, note });
-  // A cut-off or malformed bible is asked for once more before the draft fails.
-  let made;
-  try { made = await call({ step: 'novel-bible', ...built, maxTokens: 32000, timeoutMs: 600_000, reasoning: 'medium', temperature: 0.9, model }); cost += made.cost; out.bible = cleanBible(made.value); }
+  let made, bible;
+  try { made = await call({ step: 'novel-bible', ...built, maxTokens: 32000, timeoutMs: 600_000, reasoning: 'medium', temperature: 0.9, model }); cost += made.cost; bible = cleanBible(made.value); }
   catch (error) {
-    const note = `\n\nAn earlier attempt failed (${String(error.message || error).slice(0, 160)}). Reply with the complete JSON object only, keeping every text short enough that the whole object fits.`;
-    made = await call({ step: 'novel-bible', system: built.system, user: built.user + note, maxTokens: 32000, timeoutMs: 600_000, reasoning: 'low', temperature: 0.8, model });
-    cost += made.cost; out.bible = cleanBible(made.value);
+    const again = `\n\nAn earlier attempt failed (${String(error.message || error).slice(0, 160)}). Reply with the complete JSON object only, keeping every text short enough that the whole object fits.`;
+    made = await call({ step: 'novel-bible', system: built.system, user: built.user + again, maxTokens: 32000, timeoutMs: 600_000, reasoning: 'low', temperature: 0.8, model });
+    cost += made.cost; bible = cleanBible(made.value);
   }
-  save({ ...out, cost });
+  let audit;
   try {
-    const audit = await call({ step: 'novel-audit', ...auditPrompt(out.bible), maxTokens: 12000, timeoutMs: 400_000, temperature: 0.3, reasoning: 'low', model });
-    cost += audit.cost;
-    const problems = (Array.isArray(audit.value?.problems) ? audit.value.problems : []).slice(0, 10).map(item => ({ where: text(item?.where, 120), problem: text(item?.problem, 400), fix: text(item?.fix, 400) })).filter(item => item.problem);
-    out.audit = { problems };
+    const read = await call({ step: 'novel-audit', ...auditPrompt(bible), maxTokens: 12000, timeoutMs: 400_000, temperature: 0.3, reasoning: 'low', model });
+    cost += read.cost;
+    const problems = (Array.isArray(read.value?.problems) ? read.value.problems : []).slice(0, 10).map(item => ({ where: text(item?.where, 120), problem: text(item?.problem, 400), fix: text(item?.fix, 400) })).filter(item => item.problem);
+    audit = { problems };
     if (problems.length) {
       const again = await call({ step: 'novel-bible', system: built.system, user: `${built.user}\n\nYOUR EARLIER BIBLE:\n${JSON.stringify(made.value)}\n\nA SCEPTICAL READER FOUND THESE HOLES:\n${problems.map(item => `- ${item.where}: ${item.problem} ${item.fix}`).join('\n')}\n\nWrite the whole bible again in the same shape, keeping what works and closing every hole.`, maxTokens: 32000, timeoutMs: 600_000, reasoning: 'medium', temperature: 0.7, model });
       cost += again.cost;
-      try { out.bible = cleanBible(again.value); out.audit.rebuilt = true; } catch (error) { out.audit.rebuildError = String(error.message || error).slice(0, 200); }
+      try { bible = cleanBible(again.value); audit.rebuilt = true; } catch (error) { audit.rebuildError = String(error.message || error).slice(0, 200); }
     }
-  } catch (error) { out.audit = { error: String(error.message || error).slice(0, 200) }; }
+  } catch (error) { audit = { error: String(error.message || error).slice(0, 200) }; }
+  return { bible, audit, cost };
+}
+
+// One chapter of prose: written, read by the editor as a stranger, revised once if the editor
+// asks. Returns { title, prose, words, review, cost, model }.
+export async function writeChapterProse(bible, { n, memory = null, previous = '', audience = 'adult', genre = null, events = '', model = null, cheapModel = null, edit = true }, { call = chatJson, callText = chatText } = {}) {
+  let cost = 0;
+  const prompt = chapterPrompt(bible, { n, memory, previous, audience, genre, events });
+  const first = await callText({ step: 'novel-chapter', ...prompt, maxTokens: 9000, temperature: 0.85, reasoning: 'low', model });
+  cost += first.cost;
+  let draft = splitChapter(first.text), review = null, used = first.model;
+  if (draft.words < 300) throw new Error(`the chapter came back too short (${draft.words} words)`);
+  if (edit) {
+    try {
+      const ask = { step: 'novel-edit', ...editorPrompt(bible, draft.prose, { n, memory }), maxTokens: 8000, temperature: 0.3, model: cheapModel || model };
+      let read;
+      try { read = await call(ask); } catch { read = await call({ ...ask, user: `${ask.user}\n\nReply with valid JSON only; keep each note short.` }); }
+      cost += read.cost;
+      review = { verdict: read.value?.verdict === 'keep' ? 'keep' : 'revise', strengths: list(read.value?.strengths, 3, 300), notes: (Array.isArray(read.value?.notes) ? read.value.notes : []).slice(0, 8).map(note => ({ quote: text(note?.quote, 200), problem: text(note?.problem, 300), fix: text(note?.fix, 300) })) };
+      if (review.verdict === 'revise' && review.notes.length) {
+        const again = await callText({ step: 'novel-chapter', ...revisePrompt(prompt, `${draft.title}\n\n${draft.prose}`, review.notes), maxTokens: 9000, temperature: 0.8, reasoning: 'low', model });
+        cost += again.cost;
+        const revised = splitChapter(again.text);
+        if (revised.words > WORDS.min * 0.6) { review.firstDraftWords = draft.words; draft = revised; used = again.model; }
+      }
+    } catch (error) { review = { error: String(error.message || error).slice(0, 200) }; }
+  }
+  return { ...draft, review, cost, model: used };
+}
+
+// What the reader now knows. Returns { memory, cost }.
+export async function keepMemory(prose, { n, title = '', memory = null, model = null }, { call = chatJson } = {}) {
+  try {
+    const kept = await call({ step: 'novel-keep', ...keeperPrompt(prose, { n, memory }), maxTokens: 6000, temperature: 0.2, model });
+    return { memory: cleanMemory(kept.value, memory), cost: kept.cost };
+  } catch {
+    return { memory: { ...(memory || { people: [], places: [], open: [], when: '' }), chapters: [...(memory?.chapters || []), { n, title, summary: tailOf(prose, 120) }] }, cost: 0 };
+  }
+}
+
+// The comic page cut from the prose: the moments worth a picture, the words for them taken from
+// the text, and the questions readers vote on about what happens next.
+export function adaptPrompt(bible, prose, { n, last = false }) {
+  const system = [
+    'You adapt a chapter of a serial novel into comic panels and write the questions its readers vote on. You add nothing to the story: every caption and line comes from the chapter.',
+    'PANELS: 4 to 6 moments in the order they happen, chosen so that someone who only looked at the panels would follow the chapter. For each:',
+    '- "shape": "wide" for a place or a group, "tall" for one or two people close.',
+    '- "picture": what the picture shows, for a painter: where, who (by name, with one look detail), what they are doing, the light. 25 to 45 words.',
+    '- "caption": a short narration box in the chapter\'s own words, at most 22 words, or "" if the picture and the lines say enough. It never announces what the chapter does not.',
+    '- "lines": 0 to 2 spoken lines taken word for word (or trimmed) from the chapter\'s dialogue: { "speaker": "the name as in the chapter", "text": "" }. Only people in that picture speak.',
+    last ? 'This is the last chapter: no questions.' : 'QUESTIONS: exactly 3 questions about what could happen next, each with 3 answers of one sentence. One about what a lead does or decides, one about what someone else or the world does, one about how a lead feels or what they make of something. Every answer must be plausible from what is on the page, follow from causes the chapter has shown, and be possible together with any answer to the other questions. No answer may hand the heroes a lucky break. Name only people and places the chapter has shown.',
+    'Also: "kind" (what kind of chapter it was, 2 to 5 words), "when" (time of day and day of the story at the end), "weather" (a few words), "facts" (up to 5 lasting facts established on the page), "consequences" (up to 3 lasting changes, or none).',
+    'Reply with one JSON object only: { "panels": [...], "questions": [ { "about": "the question", "options": [ { "label": "" }, { "label": "" }, { "label": "" } ] } ], "kind": "", "when": "", "weather": "", "facts": [], "consequences": [] }',
+  ].join('\n');
+  const names = bible.cast.map(member => `${member.name}: ${member.look}`).join('\n');
+  return { system, user: `THE LEADS (for the painter):\n${names}\n\nCHAPTER ${n}:\n${prose}` };
+}
+
+export function cleanAdaptation(raw, { last = false } = {}) {
+  const panels = (Array.isArray(raw?.panels) ? raw.panels : []).slice(0, 6).map(panel => ({
+    shape: panel?.shape === 'tall' ? 'tall' : 'wide',
+    picture: text(panel?.picture, 400), caption: text(panel?.caption, 200),
+    lines: (Array.isArray(panel?.lines) ? panel.lines : []).slice(0, 2).map(line => ({ speaker: text(line?.speaker, 60), text: text(line?.text, 220) })).filter(line => line.speaker && line.text),
+  })).filter(panel => panel.picture);
+  const questions = last ? [] : (Array.isArray(raw?.questions) ? raw.questions : []).slice(0, 3).map(ask => ({ about: text(ask?.about, 160), options: (Array.isArray(ask?.options) ? ask.options : []).slice(0, 3).map(option => ({ label: text(option?.label ?? option, 200) })).filter(option => option.label) })).filter(ask => ask.about && ask.options.length >= 2);
+  const problems = [];
+  if (panels.length < 3) problems.push('at least 4 panels are needed');
+  if (!last && questions.length < 3) problems.push('exactly 3 questions with 3 answers each are needed');
+  if (problems.length) throw new Error(`adaptation rejected: ${problems.join('; ')}`);
+  return { panels, questions, kind: text(raw?.kind, 60), state: { when: text(raw?.when, 120), weather: text(raw?.weather, 120) }, facts: list(raw?.facts, 5, 240), consequences: list(raw?.consequences, 3, 240) };
+}
+
+export async function adaptChapter(bible, prose, { n, last = false, model = null }, { call = chatJson } = {}) {
+  const ask = { step: 'novel-adapt', ...adaptPrompt(bible, prose, { n, last }), maxTokens: 8000, temperature: 0.5, reasoning: 'low', model };
+  let made;
+  try { made = await call(ask); return { ...cleanAdaptation(made.value, { last }), cost: made.cost }; }
+  catch (error) {
+    const again = await call({ ...ask, user: `${ask.user}\n\nThe earlier reply was refused (${String(error.message || error).slice(0, 160)}). Reply with the complete JSON object only.` });
+    return { ...cleanAdaptation(again.value, { last }), cost: (made?.cost || 0) + again.cost };
+  }
+}
+
+// One draft: a bible and the first `chapters` chapters, saved as it goes (never the live story).
+export async function writeDraft({ choices, genre, audience = 'adult', note = '', chapters = 3, model = null, cheapModel = null, edit = true }, { save = () => {}, call = chatJson, callText = chatText } = {}) {
+  const out = { bible: null, chapters: [], memory: null };
+  const made = await buildBible({ choices, genre, audience, note, model }, { call });
+  let cost = made.cost;
+  out.bible = made.bible; out.audit = made.audit;
   save({ ...out, cost });
   for (let n = 1; n <= chapters; n += 1) {
-    const prompt = chapterPrompt(out.bible, { n, memory: out.memory, previous: out.chapters.length ? tailOf(out.chapters.at(-1).prose) : '', audience, genre });
-    const first = await callText({ step: 'novel-chapter', ...prompt, maxTokens: 9000, temperature: 0.85, reasoning: 'low', model });
-    cost += first.cost;
-    let draft = splitChapter(first.text);
-    let review = null;
-    if (edit) {
-      try {
-        const ask = { step: 'novel-edit', ...editorPrompt(out.bible, draft.prose, { n, memory: out.memory }), maxTokens: 8000, temperature: 0.3, model: cheapModel || model };
-        let read;
-        try { read = await call(ask); } catch { read = await call({ ...ask, user: `${ask.user}\n\nReply with valid JSON only; keep each note short.` }); }
-        cost += read.cost;
-        review = { verdict: read.value?.verdict === 'keep' ? 'keep' : 'revise', strengths: list(read.value?.strengths, 3, 300), notes: (Array.isArray(read.value?.notes) ? read.value.notes : []).slice(0, 8).map(note => ({ quote: text(note?.quote, 200), problem: text(note?.problem, 300), fix: text(note?.fix, 300) })) };
-        if (review.verdict === 'revise' && review.notes.length) {
-          const again = await callText({ step: 'novel-chapter', ...revisePrompt(prompt, `${draft.title}\n\n${draft.prose}`, review.notes), maxTokens: 9000, temperature: 0.8, reasoning: 'low', model });
-          cost += again.cost;
-          const revised = splitChapter(again.text);
-          if (revised.words > WORDS.min * 0.6) { review.firstDraftWords = draft.words; draft = revised; }
-        }
-      } catch (error) { review = { error: String(error.message || error).slice(0, 200) }; }
-    }
-    out.chapters.push({ n, ...draft, review });
+    const written = await writeChapterProse(out.bible, { n, memory: out.memory, previous: out.chapters.length ? tailOf(out.chapters.at(-1).prose) : '', audience, genre, model, cheapModel, edit }, { call, callText });
+    cost += written.cost;
+    out.chapters.push({ n, title: written.title, prose: written.prose, words: written.words, review: written.review });
     save({ ...out, cost });
-    try {
-      const kept = await call({ step: 'novel-keep', ...keeperPrompt(draft.prose, { n, memory: out.memory }), maxTokens: 4000, temperature: 0.2, model: cheapModel || model });
-      cost += kept.cost;
-      out.memory = cleanMemory(kept.value, out.memory);
-    } catch {
-      out.memory = { ...(out.memory || { people: [], places: [], open: [], when: '' }), chapters: [...(out.memory?.chapters || []), { n, title: draft.title, summary: tailOf(draft.prose, 120) }] };
-    }
+    const kept = await keepMemory(written.prose, { n, title: written.title, memory: out.memory, model: cheapModel || model }, { call });
+    cost += kept.cost; out.memory = kept.memory;
     save({ ...out, cost });
   }
   return { ...out, cost };

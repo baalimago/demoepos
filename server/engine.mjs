@@ -23,7 +23,7 @@ import { CHEAP_MODEL, LEAN_EDITS, PIPELINES, pipelineOf, coursePrompt, cleanCour
 import { plateChecks, plateCheckPrompt, cleanPlateCheck, STUDIO_EDITS, PLATES_KEPT, plateSide, plateKey, plateBase, plateStage, platePrompt, castLock, keeperPrompt, cleanKeeper, studioChecks, chiefPrompt, cleanChief } from './studio.mjs';
 import { BENCH_ID, BENCH_VERSION, BENCH_STORY, BENCH_CHAPTERS, benchLevel, benchRaw, judgePrompt, readJudge, benchScore } from './bench.mjs';
 import { ROLES, QUALITIES, modelOf, setChooser, catalogue, checkChoices, painterAbilities, cleanId as cleanModelId } from './models.mjs';
-import { writeDraft, audienceOf } from './novel.mjs';
+import { writeDraft, audienceOf, buildBible, writeChapterProse, keepMemory, adaptChapter, tailOf } from './novel.mjs';
 import {
   admitVoter, appendCost, appendCostNote, readCostNotes, castVote, claim, loadChapter, readCosts, loadStory, readJson, readVote, saveChapter, saveStory, storyDir, tally, writeBytes, writeJson, clearVotes,
   castSuperVote, removeSuperVote, superTally, votersFor,
@@ -795,6 +795,7 @@ async function runSetup({ owner, log }) {
   }
   story.setupAttempts += 1;
   saveStory(story);
+  if (story.novel) return runNovelSetup({ owner, log });
   if (!progress) startProgress('founding', story.sheet ? ['write', 'paint', 'publish'] : ['cast', 'write', 'paint', 'publish']);
   if (story.recast?.length) {
     // The readers recast a part: the story's own words must name the people they chose.
@@ -880,7 +881,7 @@ async function runChapter({ owner, log }) {
     try {
       phase('write');
       mark(chapter.n, 'write');
-      const written = pipelineOf(story) !== 'full' ? await writeLean(story, chapter) : await writeScript(story, chapter);
+      const written = story.novel ? await writeNovel(story, chapter) : pipelineOf(story) !== 'full' ? await writeLean(story, chapter) : await writeScript(story, chapter);
       fence(owner);
       chapter.script = written.script;
       chapter.textModel = written.model;
@@ -906,6 +907,15 @@ async function runChapter({ owner, log }) {
   //    and 3 are then painted side by side with the model sheet and panel 1 as references, so
   //    cast, clothes, place and light stay the same across the page. Each finished picture is
   //    saved at once, so a restarted job only paints what is missing.
+  if (!chapter.artDone && story.novel) {
+    // Novel mode paints nothing for now (Lorentz 2026-12-13: story first, save the cost): each
+    // panel shows a card saying what its picture will show.
+    chapter.images = chapter.script.panels.map(() => null);
+    chapter.visions = chapter.script.panels.map(() => null);
+    chapter.artDone = true;
+    saveChapter(SID(), chapter);
+    traceNote('No paint', 'This story is written prose first; its panels show what the picture will show instead of a painting.', null, 'paint');
+  }
   if (!chapter.artDone) {
     story = await ensureSheet(owner, log);
     const images = chapter.images || chapter.script.panels.map(() => null);
@@ -997,6 +1007,7 @@ function publish(story, chapter) {
     extras: Object.fromEntries(Object.entries({ ...(story.extras || {}), ...Object.fromEntries((chapter.script.extras || []).map(extra => [extra.name, extra.look])) }).slice(-20)),
     marks: [...(story.marks || []), ...(chapter.script.consequences || []).map(text => ({ n: chapter.n, text }))].slice(-30),
     ...(chapter.script.ledger ? { ledger: chapter.script.ledger } : {}),
+    ...(story.novel && chapter.script.memory ? { novel: { ...story.novel, memory: chapter.script.memory } } : {}),
   });
 }
 
@@ -2601,7 +2612,8 @@ function imageOf(chapter, index, id = SID()) {
 // `keep` is what the page must not cover (faces) or should spare (figures, objects), as
 // fractions of the picture; the page places the bubbles itself, at the size it shows them.
 const withLayout = (chapter, id = SID()) => chapter.script.panels.map((panel, index) => ({
-  shape: shapesOf(chapter.script)[index] || 'tall',
+  shape: chapter.script.novel ? panel.shape || 'wide' : shapesOf(chapter.script)[index] || 'tall',
+  ...(chapter.script.novel && !imageOf(chapter, index, id) ? { placeholder: panel.picture || '' } : {}),
   caption: panel.caption, lines: panel.lines, image: imageOf(chapter, index, id),
   ground: chapter.visions?.[index]?.ground || null,
   ledges: chapter.visions?.[index]?.ledges || null,
@@ -2700,6 +2712,7 @@ export function publicView(reader, id = SID()) {
     if (!chapter?.script || chapter.state === 'generating' || chapter.state === 'review') continue;
     chapters.push({
       n, title: chapter.script.title, comments: commentsOf(chapter, id), layout: layoutOf(chapter.script), panels: withLayout(chapter, id), artLate: Boolean(chapter.artLate),
+      ...(chapter.script.prose ? { prose: chapter.script.prose } : {}),
       publishedAt: chapter.publishedAt,
       consequences: chapter.script.consequences || [],
       conditions: chapter.script.state ? { when: chapter.script.state.when, weather: chapter.script.state.weather } : null,
@@ -3795,4 +3808,82 @@ export function startNovelDraft({ genre = null, audience = 'adult', chapters = 3
     }
   })();
   return { id };
+}
+
+// ---- novel mode: the live story written prose first (server/novel.mjs) ------------------------
+// Lorentz 2026-12-13: run a real story on the writers' room, readable on the normal reader, with
+// no paint for now. The founding builds a series bible (audited for holes) instead of the comic
+// bible; each chapter is prose written from what readers voted, then cut into panels whose
+// pictures are described, not painted, and closed with three questions.
+
+async function runNovelSetup({ owner, log }) {
+  let story = loadStory(SID());
+  if (!progress) startProgress('founding', ['world', 'write', 'publish']);
+  if (!story.novel.bible) {
+    phase('world');
+    mark(null, 'genesis');
+    const made = await buildBible({ choices: story.novel.choices, genre: story.genre || null, audience: story.novel.audience, note: story.novel.note || '', model: story.novel.model || null });
+    fence(owner);
+    log({ step: 'novel-bible', ok: true, cost: made.cost, holes: made.audit?.problems?.length || 0 });
+    traceNote('The series bible', `Built from the founding choices; the hole-check found ${made.audit?.problems?.length || 0} hole(s)${made.audit?.rebuilt ? ' and the bible was rebuilt to close them' : ''}.`, { audit: made.audit });
+    story = { ...loadStory(SID()), ...novelCard(made.bible), novel: { ...story.novel, bible: made.bible, audit: made.audit, memory: null } };
+    saveStory(story);
+  }
+  if (!loadChapter(SID(), 1)) saveChapter(SID(), { n: 1, state: 'generating', attempts: 0, errors: [], createdAt: iso(), chosen: null });
+  saveStory({ ...withStatus(loadStory(SID()), 'running'), current: 1 });
+  return runChapter({ owner, log });
+}
+
+// What the reader page shows of the bible: the title, a blurb without spoilers, and the leads by
+// their ordinary lives. The premise, the truth and the why-chains stay with the writers.
+const novelCard = bible => ({
+  title: bible.title, tagline: '', concept: bible.blurb || '', objective: '', stakes: '', premise: '', backstory: '', opening: '',
+  look: '', world: [bible.world.setting].filter(Boolean), rules: bible.world.rules,
+  cast: bible.cast.map(member => ({ name: member.name, role: member.role === 'companion' ? 'companion' : 'lead', look: member.look, nature: member.life || member.gifts || '' })),
+});
+
+async function writeNovel(story, chapter) {
+  const novel = story.novel;
+  if (!novel?.bible) throw new Error('this story has no series bible');
+  const previous = chapter.n > 1 ? loadChapter(SID(), chapter.n - 1) : null;
+  const chosen = chapter.chosen;
+  const events = [
+    ...(chosen ? (chosen.picks?.length ? chosen.picks.map(pick => `- ${pick.label}`) : [`- ${chosen.label}${chosen.detail ? `: ${chosen.detail}` : ''}`]) : []),
+    ...(chosen?.outcome ? [`FORTUNE: ${chosen.outcome}`] : []),
+    ...([story.direction, story.nextNote].filter(Boolean).map(line => `- ${line}`)),
+  ].join('\n');
+  const model = novel.model || null;
+  const written = await writeChapterProse(novel.bible, { n: chapter.n, memory: novel.memory, previous: previous?.script?.prose ? tailOf(previous.script.prose) : '', audience: novel.audience, genre: story.genre || null, events, model, cheapModel: CHEAP_MODEL });
+  const last = isLast(story, chapter.n);
+  const adapted = await adaptChapter(novel.bible, written.prose, { n: chapter.n, last, model });
+  const kept = await keepMemory(written.prose, { n: chapter.n, title: written.title, memory: novel.memory, model: CHEAP_MODEL });
+  traceNote('The chapter, prose first', `${written.words} words${written.review?.firstDraftWords ? `, revised once after the editor's notes (first draft ${written.review.firstDraftWords} words)` : ''}; cut into ${adapted.panels.length} panels.`, { review: written.review });
+  const script = {
+    novel: true, title: written.title || `Chapter ${chapter.n}`, prose: written.prose, words: written.words, review: written.review,
+    panels: adapted.panels, questions: adapted.questions, options: [], kind: adapted.kind, state: adapted.state,
+    facts: adapted.facts, consequences: adapted.consequences, extras: [], layout: 'wide-top', memory: kept.memory,
+  };
+  return { script, model: written.model, cost: written.cost + adapted.cost + kept.cost, note: story.nextNote || null, plan: null, level: null, levelLink: null, sceneStart: null, checks: null };
+}
+
+// Director: archive the running story and found a novel-mode story from the same founding
+// choices (or those given). draft: adopt the series bible of a finished draft instead of
+// building a new one. Chapter 1 is written at once; after it, readers vote as usual.
+export function startNovelStory({ draft = null, choices: given = null, audience = 'adult', model = null, note = '' } = {}) {
+  const old = loadStory(SID());
+  let choices = Array.isArray(given) ? given.map(item => String(item).slice(0, 300)).filter(Boolean).slice(0, 16) : [];
+  if (!choices.length && old?.genesis?.result) choices = chosenOf(old).filter(choice => choice.id !== 'style').map(choice => `${choice.title} (${choice.prompt}) ${choice.label}${choice.detail ? `. ${choice.detail}` : ''}`);
+  let adopted = null;
+  if (draft) {
+    adopted = novelDraft(draft);
+    if (!adopted.bible) throw bad('That draft has no series bible.', 400);
+    choices = adopted.choices?.length ? adopted.choices : choices;
+  }
+  if (!choices.length) throw bad('No founding choices: give "choices", or run the founding vote first.', 400);
+  const genre = adopted?.genre || (GENRES[old?.genre] ? old.genre : null);
+  restartStory({ mode: 'seed' });
+  const fresh = loadStory(SID());
+  const novel = { choices, audience: audienceOf(audience), model: cleanModelId(model) || null, note: String(note || '').slice(0, 1000), bible: adopted?.bible || null, audit: adopted?.audit || null, memory: null, fromDraft: adopted?.id || null };
+  saveStory({ ...fresh, ...(adopted ? novelCard(adopted.bible) : { title: 'A new story', tagline: 'Its world is being written.', cast: [], world: [], rules: [], objective: '', opening: '', look: '' }), genre, status: 'setup', totalChapters: null, novel });
+  return { ok: true, fromDraft: adopted?.id || null };
 }

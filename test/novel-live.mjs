@@ -1,0 +1,71 @@
+// Novel mode on the live loop, against a stub OpenRouter: the director founds a prose-first story,
+// chapter 1 is written as prose with described (unpainted) panels and three questions, a vote
+// closes the poll and chapter 2 is written from it.
+import assert from 'node:assert/strict';
+import { mkdtempSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import bcrypt from '../server/vendor/bcryptjs.mjs';
+import { startStub } from './stub-openrouter.mjs';
+import { startDatabase } from './pg.mjs';
+
+const database = await startDatabase();
+const stub = await startStub();
+const dataDir = mkdtempSync(join(tmpdir(), 'demoepos-novel-'));
+const KEY = 'correct-horse-battery';
+Object.assign(process.env, {
+  DATA_DIR: dataDir, OPENROUTER_API_KEY: 'test-key', OPENROUTER_BASE_URL: stub.url, POLL_MINUTES: '60', POLL_STYLE: 'questions', FOUNDING_OPTIONS: 'fixed', HERO_PICKS: 'off',
+  AUTH_JSON: JSON.stringify({ users: [{ name: 'tester', hash: bcrypt.hashSync(KEY, 4), role: 'owner' }] }),
+});
+const { createServer } = await import('../server/server.mjs');
+const server = createServer().listen(0);
+await new Promise(resolve => server.once('listening', resolve));
+const base = `http://127.0.0.1:${server.address().port}`;
+const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
+let cookie = '';
+async function call(path, body) {
+  const response = await fetch(base + path, body === undefined ? { headers: { cookie } } : { method: 'POST', headers: { 'content-type': 'application/json', cookie }, body: JSON.stringify(body) });
+  return { status: response.status, body: await response.json().catch(() => null), setCookie: response.headers.get('set-cookie') };
+}
+async function until(check, label) {
+  for (let i = 0; i < 400; i += 1) { await fetch(`${base}/api/tick`, { method: 'POST' }); const view = (await call('/api/story')).body; if (check(view)) return view; await sleep(25); }
+  throw new Error(`timed out waiting for ${label}`);
+}
+
+try {
+  const login = await call('/api/admin/login', { name: 'tester', key: KEY });
+  cookie = login.setCookie.split(';')[0];
+  // Without a founding vote behind it, the story needs its choices given.
+  assert.equal((await call('/api/admin/novel/start', {})).status, 400);
+  assert.equal((await call('/api/admin/novel/start', { choices: ['The genre: Mystery.', 'The age: medieval.'] })).status, 200);
+  const view = await until(v => v.chapters?.length === 1 && v.ballot, 'chapter 1');
+  assert.equal(view.story.title, 'The Weighing House');
+  assert.match(view.story.concept, /weighs saffron/); // the blurb, not the spoiling premise
+  assert.doesNotMatch(JSON.stringify(view.story), /framed/);
+  const chapter = view.chapters[0];
+  assert.equal(chapter.title, 'The Scale');
+  assert.match(chapter.prose, /^Paragraph 1\./);
+  assert.equal(chapter.panels.length, 4);
+  assert.deepEqual(chapter.panels.map(panel => panel.shape), ['wide', 'tall', 'wide', 'tall']);
+  assert.ok(chapter.panels.every(panel => panel.image === null && panel.placeholder));
+  assert.equal(chapter.panels[1].lines[0].text, 'Light by three grains.');
+  assert.equal(view.ballot.questions.length, 3);
+  // Nothing was painted.
+  assert.equal(stub.calls.filter(c => c.path === '/images' || c.body?.modalities?.includes('image')).length, 0);
+
+  // A vote, the poll closes, chapter 2 is written from what was voted.
+  assert.equal((await call('/api/vote', { chapter: 1, question: 0, option: 1 })).status, 200);
+  await call('/api/admin/generate', {});
+  await until(v => v.chapters?.length === 2, 'chapter 2');
+  const second = stub.calls.filter(c => /You are the novelist/.test(c.body?.messages?.[0]?.content || '')).at(-1).body.messages[1].content;
+  assert.match(second, /WHAT HAPPENS IN THIS CHAPTER/);
+  assert.match(second, /Answer 1\.2/);
+  assert.match(second, /FORTUNE: /);
+  assert.match(second, /THE STORY SO FAR/);
+  assert.match(second, /Ines weighs saffron/); // the keeper's memory came along
+  assert.doesNotMatch(second, /d20|voted/i);
+  console.log('novel-live: ok');
+} finally {
+  server.close(); await stub.close?.(); await database.stop?.();
+}
+process.exit(0);

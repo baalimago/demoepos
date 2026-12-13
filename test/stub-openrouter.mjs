@@ -109,6 +109,35 @@ export function startStub({ fail = () => false, anatomy = () => false, creature 
         const verdict = { checks: Array.from({ length: count }, (_, i) => ({ n: i + 1, shown: i !== 1, why: i === 1 ? 'stub: not there' : 'stub: seen' })), breaks: ['stub: the door moved'] };
         return reply(200, { id: 'gen-judge', model: body.model, choices: [{ message: { content: JSON.stringify(verdict) } }], usage: { prompt_tokens: 900, completion_tokens: 120, total_tokens: 1020, cost: 0.003 } });
       }
+      // The writers' room (server/novel.mjs).
+      if (/You are the head writer of a long serial novel/.test(body.messages[0].content)) {
+        const bible = {
+          title: 'The Weighing House', blurb: 'Ines Var weighs saffron and secrets in a river town sealed by floods.', premise: 'Ines is framed for the steward\'s death.', theme: 'Can a liar tell the truth that matters?',
+          world: { setting: 'A river town under jungle canopy.', rules: ['Magic trades heat.', 'Iron stops magic.', 'No guns.', 'The river closes in the rains.'], home: [{ name: 'The Weighing House', what: 'An apothecary.', who: 'Ines.' }], public: 'The baron rules.', hidden: 'The steward skims.' },
+          cast: [{ name: 'Ines Var', age: 44, role: 'lead', look: 'A woman of forty-four, lean, grey braid, indigo-stained thumb.', voice: 'Short.', life: 'Sells herbs from a barge.', want: 'Pay her debt.', need: 'Trust.', wound: 'A lost child.', lie: 'Nobody helps.', secret: 'A forged licence.', gifts: 'Poisons.', flaws: 'Pride.', first: 'Weighing saffron for a cheating merchant.' }],
+          bonds: [], people: [{ name: 'Oro', who: 'The ferryman.' }], truth: 'The steward poisoned himself by mistake.',
+          causes: [1, 2, 3, 4].map(i => ({ fact: `Fact ${i}`, why: ['a', 'b', 'c', 'd', 'e'] })),
+          threads: [{ name: 'Debt', kind: 'character', what: 'Ines owes.', length: '20' }], parts: [{ title: 'One', what: 'The town.', chapters: 20 }],
+          outline: [1, 2, 3].map(n => ({ n, pov: 'Ines Var', title: `Beat ${n}`, beat: 'Something.', reader_learns: 'A thing.', introduces: [] })),
+        };
+        return reply(200, { id: 'gen-nbible', model: body.model, choices: [{ message: { content: JSON.stringify(bible) } }], usage: { cost: 0.03 } });
+      }
+      if (/sharp, sceptical reader and a continuity editor/.test(body.messages[0].content)) return reply(200, { id: 'gen-naudit', model: body.model, choices: [{ message: { content: JSON.stringify({ problems: [] }) } }], usage: { cost: 0.01 } });
+      if (/You are the novelist writing a long serial novel/.test(body.messages[0].content)) {
+        const prose = Array.from({ length: 12 }, (_, i) => `Paragraph ${i + 1}. ` + 'Ines weighed the saffron twice and did not like the answer. '.repeat(20)).join('\n\n');
+        return reply(200, { id: 'gen-nchapter', model: body.model, choices: [{ message: { content: `The Scale\n\n${prose}` } }], usage: { cost: 0.02 } });
+      }
+      if (/You are the editor of a serial novel/.test(body.messages[0].content)) return reply(200, { id: 'gen-nedit', model: body.model, choices: [{ message: { content: JSON.stringify({ verdict: 'keep', strengths: ['voice'], notes: [] }) } }], usage: { cost: 0.002 } });
+      if (/You keep the continuity notes of a serial novel/.test(body.messages[0].content)) return reply(200, { id: 'gen-nkeep', model: body.model, choices: [{ message: { content: JSON.stringify({ chapters: [{ n: 1, title: 'The Scale', summary: 'Ines weighs saffron.' }], people: [{ name: 'Ines Var', known: 'apothecary' }], places: [], open: ['who cheats?'], when: 'dusk, day 1' }) } }], usage: { cost: 0.002 } });
+      if (/You adapt a chapter of a serial novel into comic panels/.test(body.messages[0].content)) {
+        const panel = (shape, picture, caption, lines = []) => ({ shape, picture, caption, lines });
+        const adapted = {
+          panels: [panel('wide', 'The barge at dawn, Ines Var at her scale under an oilcloth awning.', 'Ines weighed the saffron twice.'), panel('tall', 'Ines frowns at the brass beam.', '', [{ speaker: 'Ines Var', text: 'Light by three grains.' }]), panel('wide', 'The merchant walks off along the pier.', ''), panel('tall', 'Ines alone, rain on the awning.', 'She did not like the answer.')],
+          questions: [1, 2, 3].map(q => ({ about: `Question ${q}?`, options: [1, 2, 3].map(o => ({ label: `Answer ${q}.${o}` })) })),
+          kind: 'a day at work', when: 'dusk, day 1', weather: 'rain', facts: ['The merchant cheats.'], consequences: [],
+        };
+        return reply(200, { id: 'gen-nadapt', model: body.model, choices: [{ message: { content: JSON.stringify(adapted) } }], usage: { cost: 0.005 } });
+      }
       if (/You are the world-builder/.test(body.messages[0].content)) {
         const bible = {
           title: 'The Brass Meridian', tagline: 'A thief and a clockwork heron chase a stolen hour across a city of steam.',

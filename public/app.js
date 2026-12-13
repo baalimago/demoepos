@@ -458,6 +458,21 @@ function drawChapter(chapter) {
   title.append(star);
   head.append(el('p', 'kicker', `Chapter ${chapter.n}`), title);
   parts.push(head);
+  // A story written prose first: the chapter is the text, and the panels after it are the comic
+  // cut from it (their pictures described until they are painted).
+  if (chapter.prose) {
+    const book = el('div', 'prose');
+    let first = true, after = false;
+    for (const block of chapter.prose.split(/\n\s*\n/)) {
+      const words = block.trim();
+      if (!words) continue;
+      if (/^[*#\s\u2014-]{1,9}$/.test(words)) { book.append(el('p', 'prose-break', '* * *')); after = true; continue; }
+      book.append(el('p', first ? 'first' : after ? 'after' : '', words));
+      first = false; after = false;
+    }
+    parts.push(book);
+    if (chapter.panels?.length) parts.push(el('p', 'prose-pages', chapter.panels.some(panel => panel.placeholder != null) ? 'The pages of this chapter. The pictures are not painted yet: each panel says what it will show.' : 'The pages of this chapter'));
+  }
 
   // The vote, the dice and the bookkeeping give away what the chapter is about to show, so
   // they wait behind a fold under the panels for whoever is curious.
@@ -495,7 +510,7 @@ function drawChapter(chapter) {
   const ambient = ambientOf(chapter.panels) || (AIR.includes(chapter.panels.find(panel => panel.air)?.air) ? chapter.panels.find(panel => panel.air).air : null);
   chapter.panels.forEach((panel, index) => {
     const shape = panel.shape || (index === 0 ? 'wide' : 'tall');
-    const figure = el('figure', `panel ${shape}${shape === 'wide' && beside ? ' half' : ''}`);
+    const figure = el('figure', `panel ${shape}${shape === 'wide' && beside ? ' half' : ''}${chapter.prose ? ' unstepped' : ''}`);
     const frame = el('div', 'frame');
     if (panel.image) {
       const img = el('img');
@@ -554,6 +569,7 @@ function drawChapter(chapter) {
       }
     } else {
       frame.classList.add('blank');
+      if (panel.placeholder) { frame.classList.add('to-paint'); frame.append(el('p', 'placeholder', panel.placeholder)); }
     }
     figure.append(frame);
     figure.panel = panel;
@@ -706,7 +722,7 @@ const rollWatch = new IntersectionObserver(entries => {
 // A chapter opens on its first panel; the rest are hidden and come in one by one, in reading
 // order, on Space, a click where the next one will appear, or the button. A chapter that was
 // read to its end before opens whole.
-const figures = () => [...document.querySelectorAll('#chapter .panel')];
+const figures = () => [...document.querySelectorAll('#chapter .panel:not(.unstepped)')]; // a prose chapter's panels are shown whole, after the text
 const readKey = () => `read:${view?.story.key}`;
 function readChapters() { try { const list = JSON.parse(localStorage.getItem(readKey())); return Array.isArray(list) ? list : []; } catch { return []; } }
 function setNow(figure) { for (const other of figures()) other.classList.toggle('now', other === figure); }
