@@ -1117,16 +1117,26 @@ async function lookSheet(art, count, cast = []) {
       system: [
         'This sheet holds four illustrations in a 2 by 2 grid: top left, top right, bottom left, bottom right. A web page will lay gentle moving effects over each picture to make it feel alive: atmosphere only, never distracting.',
         `For each picture choose "effect": one of ${sheetEffects().join(', ')}, or "none". Pick what the painting itself shows: falling rain or snow, mist or fog, drifting dust or ash, embers over a fire, sparks, fireflies, the glare of a strong light, a flame that flickers, frost on glass, a wet sheen, darkness. "none" when nothing in it would move.`,
-        '"at": [x, y], fractions of THAT picture (0,0 top left), where the effect comes from, for embers, sparks, glare, flicker and fireflies; otherwise null. "wind": "left", "right" or null, the way smoke, rain or mist drifts. "color": "#rrggbb" of embers, sparks or fireflies as painted, else null.',
-        '"water": [x0, y0, x1, y1], fractions of that picture, a box around running or rippling water (a stream, river, sea, a pouring pan) so it can shimmer; null if there is none.',
+        'ALL positions are fractions of the WHOLE SHEET (0,0 its top left corner, 1,1 its bottom right), so a picture in the top right has x above 0.5 and y below 0.5.',
+        '"at": [x, y], where the effect comes from, for embers, sparks, glare, flicker and fireflies; otherwise null. "wind": "left", "right" or null, the way smoke, rain or mist drifts. "color": "#rrggbb" of embers, sparks or fireflies as painted, else null.',
+        '"water": [x0, y0, x1, y1], a box around running or rippling water (a stream, river, sea, a pouring pan) so it can shimmer; null if there is none.',
         '"energy": "calm", "tense" or "frantic", the mood of the picture.',
-        '"faces": every visible face, so speech bubbles never cover one: { "name": "who it is, from the cast if you can tell, else a short description", "box": [x0, y0, x1, y1] } in fractions of that picture, the box tight around the head.',
+        '"faces": every visible face, so speech bubbles never cover one: { "name": "who it is, from the cast if you can tell, else a short description", "box": [x0, y0, x1, y1] }, the box tight around the head.',
         'Reply with one JSON object only: { "pictures": [ { "effect": "", "at": null, "wind": null, "color": null, "water": null, "energy": "calm", "faces": [] } ] } with four entries in reading order.',
       ].join('\n'),
       user: `The sheet is attached.${cast.length ? ` The people who may appear: ${cast.map(member => `${member.name} (${String(member.look || '').slice(0, 120)})`).join('; ')}.` : ''}`,
     });
     const list = Array.isArray(reply.value?.pictures) ? reply.value.pictures : [];
     markCall(reply.span, { verdict: 'kept', why: `Moving effects for the ${count} pictures: ${list.slice(0, count).map(one => one?.effect || 'none').join(', ')}.` });
+    // The model answers in sheet fractions; each picture's own fractions come from its quarter.
+    const local = (k, x, y) => [Math.round(Math.max(0, Math.min(1, (x - (k % 2) * 0.5) * 2)) * 1000) / 1000, Math.round(Math.max(0, Math.min(1, (y - Math.floor(k / 2) * 0.5) * 2)) * 1000) / 1000];
+    const inCell = (k, raw) => (Array.isArray(raw) && raw.length === 4 && raw.every(Number.isFinite) ? [...local(k, raw[0], raw[1]), ...local(k, raw[2], raw[3])] : raw);
+    for (const [k, one] of list.entries()) {
+      if (!one || typeof one !== 'object') continue;
+      if (Array.isArray(one.at) && one.at.length === 2 && one.at.every(Number.isFinite)) one.at = local(k, one.at[0], one.at[1]);
+      one.water = inCell(k, one.water);
+      if (Array.isArray(one.faces)) one.faces = one.faces.map(face => ({ ...face, box: inCell(k, face?.box) }));
+    }
     const box = raw => (Array.isArray(raw) && raw.length === 4 && raw.every(value => Number.isFinite(value) && value >= 0 && value <= 1) && raw[2] - raw[0] > 0.05 && raw[3] - raw[1] > 0.04 ? raw.map(value => Math.round(value * 1000) / 1000) : null);
     const faces = raw => (Array.isArray(raw) ? raw : []).slice(0, 6).map(face => ({ name: text(face?.name, 60), box: Array.isArray(face?.box) && face.box.length === 4 && face.box.every(value => Number.isFinite(value) && value >= 0 && value <= 1) && face.box[2] > face.box[0] && face.box[3] > face.box[1] ? face.box.map(value => Math.round(value * 1000) / 1000) : null })).filter(face => face.box);
     return list.slice(0, count).map(one => ({ faces: faces(one?.faces), fx: cleanFx({ ...(one || {}), kind: one?.effect }), water: box(one?.water), energy: ENERGIES.includes(String(one?.energy || '').toLowerCase()) ? String(one.energy).toLowerCase() : null }));

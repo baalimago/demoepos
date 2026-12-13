@@ -722,8 +722,10 @@ function drawPage(chapter, panel, index) {
       // A click on the picture plays the conversation again, a line at a time.
       frame.addEventListener('click', event => { if (page.classList.contains('later')) return; event.stopPropagation(); if (bookMode()) { bookStep(1); return; } const at = Number(page.dataset.say ?? 0), n = panel.lines.length; setTalk(page, at >= n ? 0 : at + 1); stepBar(); });
     }
-    page.append(frame);
-    if (panel.talk && panel.lines?.length) page.append(el('div', 'talk-room'));
+    // A talk page pins its picture only while its room scrolls by: both sit in one stage, so the
+    // picture lets go before the words come up (they never slide under it).
+    if (panel.talk && panel.lines?.length) { const stage = el('div', 'talk-stage'); stage.append(frame, el('div', 'talk-room')); page.append(stage); }
+    else page.append(frame);
   }
   const words = el('div', 'page-words');
   for (const para of String(panel.caption || '').split(/\n\s*\n|\n/)) if (para.trim()) words.append(el('p', 'page-text', para.trim()));
