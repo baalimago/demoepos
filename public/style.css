@@ -731,5 +731,5 @@ body.arranging .page-art .say { opacity: .95; cursor: grab; outline: 2px dashed 
 .panel.page.talky .frame .art img, .panel.page.talky .frame .art .wl { animation: none; }
 /* Phones: bottom left, in thumb reach, opposite the suggestion box, on a dark disc so it reads over the page. */
 @media (max-width: 720px) { .map-scroll { left: 10px !important; right: auto; top: auto; bottom: 14px; width: 46px; height: 46px; padding: 5px; border-radius: 50%; background: rgba(12, 24, 38, .82); filter: none; box-shadow: 0 2px 6px rgba(0, 0, 0, .45); } .map-scroll.news::after { top: 0; right: 0; } }
-.atlas-svg .sprite { mix-blend-mode: multiply; }
+.atlas-svg .sprite { filter: drop-shadow(0 .3px .4px rgba(40, 30, 20, .35)); }
 .atlas-svg .painting { image-rendering: auto; }

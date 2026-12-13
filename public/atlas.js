@@ -36,6 +36,31 @@ function smooth(points) {
 }
 
 const LAND = ['river', 'stream', 'ridge', 'cliff'];
+// The icon sprites are JPEGs on white: the white is keyed out to transparency in the browser once
+// per icon (a blend mode is not reliable on SVG images), so they sit on the painted land.
+const keyed = new Map();
+let onKeyed = () => {};
+function sprite(url) {
+  if (keyed.has(url)) return keyed.get(url);
+  keyed.set(url, null);
+  const img = new Image();
+  img.onload = () => {
+    const canvas = document.createElement('canvas');
+    canvas.width = img.naturalWidth; canvas.height = img.naturalHeight;
+    const ctx = canvas.getContext('2d');
+    ctx.drawImage(img, 0, 0);
+    const pixels = ctx.getImageData(0, 0, canvas.width, canvas.height), d = pixels.data;
+    for (let i = 0; i < d.length; i += 4) {
+      const low = Math.min(d[i], d[i + 1], d[i + 2]);
+      d[i + 3] = low >= 246 ? 0 : low <= 214 ? 255 : Math.round((246 - low) / 32 * 255);
+    }
+    ctx.putImageData(pixels, 0, 0);
+    keyed.set(url, canvas.toDataURL('image/png'));
+    onKeyed();
+  };
+  img.src = url;
+  return null;
+}
 const WASH = { mountains: '#cfc3ad', forest: '#a9b78f', scree: '#c3bcae', water: '#a9c3cc', field: '#d9d0a0', pasture: '#c7cf9c', marsh: '#b4c0a2', snow: '#f6f3ea', rock: '#bdb5a5', town: '#dccbb0', yard: '#d8c8ad' };
 const LINE = {
   road: { stroke: '#5a4630', width: 1.1, double: true }, lane: { stroke: '#6b5539', width: 0.8 }, path: { stroke: '#6b5539', width: 0.45, dash: '1.4 1' },
@@ -134,7 +159,7 @@ export function drawMap(atlas, mapId, at, { here = null, who = [], seen = null, 
   const painting = atlas.art?.[map.id];
   if (painting) {
     svg.append(s('image', { href: painting, x: 0, y: 0, width: 100, height: 100, preserveAspectRatio: 'none', class: 'painting' }));
-    for (const item of areas) if (item.name) areaLayer.append(s('text', { x: item.x, y: item.y, class: 'area-label', 'data-id': item.id }, item.name));
+    for (const item of areas) if (item.name && !places.some(place => Math.hypot(place.x - item.x, place.y - item.y) < 10)) areaLayer.append(s('text', { x: item.x, y: item.y, class: 'area-label', 'data-id': item.id }, item.name));
     for (const item of lines) if (!LAND.includes(item.kind)) line(item, lineLayer, u);
   } else {
     for (const item of areas) area(item, areaLayer, u);
@@ -152,10 +177,10 @@ export function drawMap(atlas, mapId, at, { here = null, who = [], seen = null, 
     if (off) {
       const angle = Math.atan2(place.y - 50, place.x - 50) * 180 / Math.PI;
       g.append(s('path', { d: 'M-1.6 -1.3L1.8 0L-1.6 1.3Z', class: 'ink fill', transform: `rotate(${angle.toFixed(1)})` }));
-    } else if (atlas.icons?.[place.kind] && !(painting && ['peak', 'pass'].includes(place.kind))) {
-      const big = ['city', 'town', 'village'].includes(place.kind) ? 11 : 8;
+    } else if (atlas.icons?.[place.kind] && !(painting && ['peak', 'pass'].includes(place.kind)) && sprite(atlas.icons[place.kind])) {
+      const big = ['city', 'town', 'village'].includes(place.kind) ? 14 : 10.5;
       pad = big / 2 + 0.4;
-      g.append(s('image', { href: atlas.icons[place.kind], x: -big / 2, y: -big * 0.72, width: big, height: big, class: 'sprite' }));
+      g.append(s('image', { href: sprite(atlas.icons[place.kind]), x: -big / 2, y: -big * 0.72, width: big, height: big, class: 'sprite' }));
     } else if (!painting || !['peak', 'pass'].includes(place.kind)) g.append(icon(place.kind));
     const route = off && atlas.lines.find(item => item.map === map.id && item.time && before(item, at) && item.points.some(point => Math.hypot(point[0] - place.x, point[1] - place.y) < 1));
     const label = place.name ? `${place.name}${route ? ` · ${route.time}` : ''}` : '';
@@ -251,6 +276,7 @@ export function makeAtlas({ getView, getShown }) {
     button.classList.remove('wiggle'); void button.offsetWidth; button.classList.add('wiggle');
   }
   button.addEventListener('animationend', () => button.classList.remove('wiggle'));
+  onKeyed = () => { drawn = ''; draw(); };
   // Beside the page's right edge, wherever the page column is.
   function place() {
     const page = document.getElementById('chapter');
