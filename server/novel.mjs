@@ -274,6 +274,37 @@ export function revisePrompt(chapter, prose, notes) {
   };
 }
 
+// The revision fixes only what the editor flagged (investigation 2026-12-14: writing the whole
+// chapter again, about 4,500 tokens, to fix three sentences was half the cost of a revision).
+// The writer sends passages to replace; code swaps them in. A passage that does not match the
+// draft word for word is skipped, never guessed at.
+export function patchPrompt(chapter, prose, notes) {
+  return {
+    system: `${chapter.system}\n\nYou are now revising your own draft after the editor's notes. Reply with one JSON object only, no markdown.`,
+    user: [
+      chapter.user,
+      `\nYOUR DRAFT:\n${prose}`,
+      `\nTHE EDITOR'S NOTES:\n${notes.map(note => `- "${note.quote}": ${note.problem} ${note.fix}`).join('\n')}`,
+      '\nFix every note by replacing passages of the draft, in the chapter\'s own voice. Change only what the notes need: a sentence, a paragraph, or a few new sentences where something must be set up earlier (replace the sentence before the gap with itself plus the new lines). Do not rewrite the chapter.',
+      'Reply with: { "changes": [ { "note": "which note this fixes, a few words", "find": "the exact text of the draft to replace, copied character for character, one or more whole sentences", "replace": "the new text" } ] }. Up to 12 changes. Every "find" must appear in the draft exactly once.',
+    ].join('\n'),
+  };
+}
+
+// Applies { find, replace } changes. Returns { prose, applied, skipped }.
+export function applyChanges(prose, changes) {
+  let out = String(prose);
+  const applied = [], skipped = [];
+  for (const change of (Array.isArray(changes) ? changes : []).slice(0, 12)) {
+    const find = String(change?.find ?? '').trim(), replace = String(change?.replace ?? '').trim();
+    const at = find.length >= 12 ? out.indexOf(find) : -1;
+    if (at < 0 || out.indexOf(find, at + 1) >= 0 || !replace) { skipped.push(text(change?.note || find, 120)); continue; }
+    out = out.slice(0, at) + replace + out.slice(at + find.length);
+    applied.push(text(change?.note || find, 120));
+  }
+  return { prose: out.replace(/\n{3,}/g, '\n\n'), applied, skipped };
+}
+
 // After a chapter: what the reader now knows, kept so the next chapter can build on it.
 export function keeperPrompt(prose, { n, memory = null }) {
   return {
@@ -364,16 +395,18 @@ export async function writeChapterProse(bible, { n, memory = null, previous = ''
   if (draft.words < 300) throw new Error(`the chapter came back too short (${draft.words} words)`);
   if (edit) {
     try {
-      const ask = { step: 'novel-edit', ...editorPrompt(bible, draft.prose, { n, memory }), maxTokens: 8000, temperature: 0.3, model: cheapModel || model };
+      // The editor is a checker: it runs on its own job's model (Models tab, strong by default), not the writer's.
+      const ask = { step: 'novel-edit', ...editorPrompt(bible, draft.prose, { n, memory }), maxTokens: 8000, temperature: 0.3, reasoning: 'low', model: cheapModel || null };
       let read;
       try { read = await call(ask); } catch { read = await call({ ...ask, user: `${ask.user}\n\nReply with valid JSON only; keep each note short.` }); }
       cost += read.cost;
       review = { verdict: read.value?.verdict === 'keep' ? 'keep' : 'revise', strengths: list(read.value?.strengths, 3, 300), notes: (Array.isArray(read.value?.notes) ? read.value.notes : []).slice(0, 8).map(note => ({ quote: text(note?.quote, 200), problem: text(note?.problem, 300), fix: text(note?.fix, 300) })) };
       if (review.verdict === 'revise' && review.notes.length) {
-        const again = await callText({ step: 'novel-chapter', ...revisePrompt(prompt, `${draft.title}\n\n${draft.prose}`, review.notes), maxTokens: 9000, temperature: 0.8, reasoning: 'low', model });
+        const again = await call({ step: 'novel-revise', ...patchPrompt(prompt, draft.prose, review.notes), maxTokens: 8000, temperature: 0.6, reasoning: 'low', model });
         cost += again.cost;
-        const revised = splitChapter(again.text);
-        if (revised.words > WORDS.min * 0.6) { review.firstDraftWords = draft.words; draft = revised; used = again.model; }
+        const patched = applyChanges(draft.prose, again.value?.changes);
+        review.applied = patched.applied; review.skipped = patched.skipped;
+        if (patched.applied.length) { review.firstDraftWords = draft.words; draft = { ...draft, prose: patched.prose, words: patched.prose.split(/\s+/).filter(Boolean).length }; }
       }
     } catch (error) { review = { error: String(error.message || error).slice(0, 200) }; }
   }
@@ -454,6 +487,55 @@ export async function adaptChapter(bible, prose, { n, last = false, model = null
     const again = await call({ ...ask, user: `${ask.user}\n\nThe earlier reply was refused (${String(error.message || error).slice(0, 160)}). Reply with the complete JSON object only.` });
     return { ...cleanAdaptation(again.value, { last }), cost: (made?.cost || 0) + again.cost };
   }
+}
+
+// The cut checker (2026-12-14): readers see only the pages, and the page cut is the one step
+// nothing checked (Lorentz's complaint: Nol walked out, then set his pouch on the counter). A
+// strong model reads the prose and the pages side by side and rewrites a page that breaks it.
+export function cutCheckPrompt(prose, panels, { n }) {
+  const pages = panels.map((page, index) => [
+    `PAGE ${index + 1}${page.talk ? ' (a TALK page: "text" happens before the talk, then the picture with the lines, then "after")' : ''}`,
+    `text: ${page.caption}`,
+    ...(page.lines?.length ? [`lines: ${page.lines.map(line => `${line.speaker}: ${line.text}`).join(' | ')}`] : []),
+    ...(page.after ? [`after: ${page.after}`] : []),
+    ...(page.picture ? [`picture: ${page.picture}`] : []),
+  ].join('\n')).join('\n\n');
+  return {
+    system: [
+      'You check the pages of an illustrated book against the chapter they were cut from. Readers see only the pages, read in order (on a talk page: text, then the picture and its lines, then after). The prose is the truth.',
+      'Find every place where the pages would make a careful reader misread what happens:',
+      '- Time order: something on a page happens before something that, in the prose, came first; a talk page whose "text" tells what happens after the talk has begun.',
+      '- Comings and goings: someone who has left, or not yet arrived, acts or is seen; an entrance or exit worded so it reads the wrong way.',
+      '- Who is where: a picture that shows someone the prose does not put there at that moment, or leaves out who must be there; a picture that disagrees with its own page.',
+      '- Lines given to the wrong speaker, or a "side" that contradicts the picture.',
+      '- Anything the pages add that the prose does not say, or a turn of the chapter the pages lose so the next page no longer follows.',
+      'Fix a broken page by rewriting the field that breaks, keeping its voice and length and keeping it true to the prose. Leave everything else alone; do not polish.',
+      'Reply with one JSON object only: { "problems": [ { "page": 1, "problem": "what a reader would misread", "field": "text | picture | after", "fix": "the whole new value of that field" } ] }. An empty list if the pages hold.',
+    ].join('\n'),
+    user: `CHAPTER ${n}, THE PROSE:\n${prose}\n\nTHE PAGES:\n${pages}`,
+  };
+}
+
+// Returns { panels, problems, cost }. A failed check keeps the pages as they were.
+export async function checkCut(prose, panels, { n }, { call = chatJson } = {}) {
+  let read;
+  try { read = await call({ step: 'novel-cutcheck', ...cutCheckPrompt(prose, panels, { n }), maxTokens: 8000, temperature: 0.2, reasoning: 'low' }); }
+  catch (error) { return { panels, problems: [], cost: 0, error: String(error.message || error).slice(0, 200) }; }
+  const out = panels.map(page => ({ ...page }));
+  const problems = [];
+  for (const item of (Array.isArray(read.value?.problems) ? read.value.problems : []).slice(0, 10)) {
+    const index = Number(item?.page) - 1, page = out[index];
+    const field = ['text', 'picture', 'after'].includes(item?.field) ? item.field : null;
+    const fix = String(item?.fix ?? '').replace(/[ \t]+/g, ' ').trim();
+    const entry = { page: index + 1, problem: text(item?.problem, 300), field, fixed: false };
+    if (page && field && fix) {
+      if (field === 'text') { page.caption = fix.slice(0, 2000); entry.fixed = true; }
+      else if (field === 'picture' && page.picture) { page.picture = text(fix, 400); entry.fixed = true; }
+      else if (field === 'after' && page.talk) { page.after = fix.slice(0, 1600); entry.fixed = true; }
+    }
+    if (entry.problem) problems.push(entry);
+  }
+  return { panels: out, problems, cost: read.cost, span: read.span };
 }
 
 // One draft: a bible and the first `chapters` chapters, saved as it goes (never the live story).

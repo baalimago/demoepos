@@ -1,5 +1,9 @@
 // OpenRouter calls: chat completions for the narrator, POST /api/v1/images for the painter.
 // https://openrouter.ai/docs/guides/overview/multimodal/image-generation
+import { AsyncLocalStorage } from 'node:async_hooks';
+import { createHash } from 'node:crypto';
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { config } from './config.mjs';
 import { pick, roleOfStep, painterAbilities, painterQuality } from './models.mjs';
 
@@ -77,6 +81,102 @@ async function post(path, body, timeoutMs, step, tag = null, shown = null) {
   }
 }
 
+// ---- Batch API (Lorentz 2026-12-14: "Batch API yes, we are not very time sensitive") ----------
+// https://openrouter.ai/docs/guides/features/batch-api : the same models for about half the price,
+// answered within minutes most of the time (Google may take up to 96 hours). Text only: a call
+// that carries a picture always goes the normal way. Only work run inside withBatch() (a chapter
+// or a story's setup) is batched; the desk's own calls stay quick.
+//
+// Each batched call is one batch of one request, recorded on the volume under a hash of its body.
+// A job that dies while it waits (Edge drops long jobs) is dispatched again, makes the same call
+// with the same body and picks the same batch up instead of paying for it twice. A batch that
+// fails, expires or is not back within BATCH_WAIT_MINUTES is deleted and the call is sent the
+// normal way, so a chapter is never lost to the queue, only delayed.
+const batchScope = new AsyncLocalStorage();
+export const withBatch = work => (config.batch ? batchScope.run(true, work) : work());
+const batching = () => config.batch && batchScope.getStore() === true;
+const batchDir = () => join(config.dataDir, 'batches');
+const readRecord = file => { try { return JSON.parse(readFileSync(file, 'utf8')); } catch { return null; } };
+const writeRecord = (file, value) => { try { mkdirSync(batchDir(), { recursive: true }); writeFileSync(file, JSON.stringify(value)); } catch (failure) { console.error('batch record failed', failure); } };
+const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
+export const batchKey = body => createHash('sha256').update(JSON.stringify(body)).digest('hex').slice(0, 40);
+
+async function batchApi(method, path, body = null) {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 60_000);
+  try {
+    const response = await fetch(config.openrouterBase + path, {
+      method,
+      headers: { authorization: `Bearer ${config.openrouterKey}`, 'x-title': 'demoepos', ...(body ? { 'content-type': 'application/json' } : {}) },
+      ...(body ? { body: JSON.stringify(body) } : {}),
+      signal: controller.signal,
+    });
+    const text = await response.text();
+    let json = null;
+    try { json = JSON.parse(text); } catch {}
+    if (!response.ok) throw new Error(`OpenRouter ${method} ${path.replace(/\/batches\/.+/, '/batches/:id')} ${response.status}: ${json?.error?.message || text.slice(0, 200) || response.statusText}`);
+    return json || {};
+  } finally { clearTimeout(timer); }
+}
+
+// Returns the chat completion as post() would, or null when the call should go the normal way.
+async function viaBatch(body, step, tag, shown) {
+  if (!config.openrouterKey || !batching()) return null;
+  const { models, ...one } = body; // a batch runs one model: the fallbacks are for the normal call
+  one.model = String(one.model).replace(/:batch$/, '');
+  const file = join(batchDir(), `${batchKey(one)}.json`);
+  let record = readRecord(file);
+  if (record?.fallback) return null; // an earlier attempt gave up on this batch
+  const started = Date.now();
+  const span = traced('start', { ...(tag || {}), step, api: '/batches', batch: true, model: one.model, request: { ...shown, settings: { ...(shown?.settings || {}), batch: true } } });
+  const report = (ok, json, usage, error) => {
+    const cost = Number(usage?.cost);
+    const costUsd = usage?.cost != null && Number.isFinite(cost) ? cost : null;
+    traced('end', span, { ok, model: json?.model || one.model, costUsd, promptTokens: usage?.prompt_tokens ?? null, completionTokens: usage?.completion_tokens ?? null, ms: Date.now() - started, error: error ? String(error).slice(0, 600) : null, response: replyOf(json) });
+    if (record?.metered) return; // paid for and written in the ledger by an earlier attempt
+    try {
+      meter({
+        ...(tag || {}), ...(step ? { step } : {}), api: '/batches', batch: record?.id || true, ok, model: json?.model || one.model, requestedModel: one.model, generationId: json?.id || null,
+        costUsd, promptTokens: usage?.prompt_tokens ?? null, completionTokens: usage?.completion_tokens ?? null, totalTokens: usage?.total_tokens ?? null,
+        ms: Date.now() - (record?.at || started), error: error ? String(error).slice(0, 300) : null,
+      });
+    } catch (failure) { console.error('cost meter failed', failure); }
+  };
+  try {
+    if (!record?.id) {
+      // endpoint and model must come before requests in the body (OpenRouter's batch quickstart).
+      const made = await batchApi('POST', '/batches', { endpoint: '/v1/chat/completions', model: one.model, requests: [{ custom_id: 'r1', body: one }] });
+      if (!made.id) throw new Error('OpenRouter /batches: no batch id in the answer');
+      record = { id: made.id, at: Date.now(), step, model: one.model };
+      writeRecord(file, record);
+    }
+    const deadline = record.at + config.batchWaitMinutes * 60_000;
+    for (;;) {
+      let got = null;
+      try { got = await batchApi('GET', `/batches/${encodeURIComponent(record.id)}`); } catch (error) { if (/ 4(04|10)\b/.test(error.message)) throw error; } // a network slip: ask again
+      if (got?.status === 'completed') {
+        const entry = (Array.isArray(got.results) ? got.results : []).find(item => item?.custom_id === 'r1') || got.results?.[0];
+        const json = entry?.response?.body;
+        if (!json?.choices || (entry.response.status_code && entry.response.status_code !== 200)) throw new Error(`batch answered with an error: ${String(entry?.error?.message || entry?.error || entry?.response?.status_code || 'no result').slice(0, 200)}`);
+        const usage = json.usage?.cost != null ? json.usage : got.usage || json.usage || {};
+        report(true, json, usage, null);
+        if (!record.metered) { record = { ...record, metered: true, doneAt: Date.now() }; writeRecord(file, record); }
+        Object.defineProperty(json, 'span', { value: span, enumerable: false });
+        return json;
+      }
+      if (['failed', 'expired', 'cancelled'].includes(got?.status)) throw new Error(`batch ${got.status}${got.error?.message ? `: ${got.error.message}` : ''}`);
+      if (Date.now() > deadline) throw new Error(`batch not back after ${config.batchWaitMinutes} minutes`);
+      await sleep(config.batchPollSeconds * 1000);
+    }
+  } catch (error) {
+    const message = `${String(error.message || error).slice(0, 300)}; sent the normal way instead`;
+    report(false, null, null, message);
+    if (record?.id && !record.metered) batchApi('DELETE', `/batches/${encodeURIComponent(record.id)}`).catch(() => {});
+    writeRecord(file, { ...(record || { at: started, step }), fallback: true, metered: true, error: message });
+    return null;
+  }
+}
+
 // Models sometimes wrap JSON in a code fence or add a sentence around it.
 export function parseJsonLoose(text) {
   const raw = String(text || '').trim().replace(/^```(?:json)?\s*/i, '').replace(/```\s*$/, '');
@@ -98,7 +198,7 @@ export async function chatJson({ system, user, maxTokens = 12000, image = null, 
   const content = image
     ? [{ type: 'text', text: user }, ...pictures.map(one => ({ type: 'image_url', image_url: { url: `data:${one.mediaType};base64,${one.bytes.toString('base64')}` } }))]
     : user;
-  const json = await post('/chat/completions', {
+  const body = {
     model: models[0],
     ...(models.length > 1 ? { models } : {}),
     messages: [{ role: 'system', content: system }, { role: 'user', content }],
@@ -106,10 +206,13 @@ export async function chatJson({ system, user, maxTokens = 12000, image = null, 
     max_tokens: maxTokens,
     temperature,
     ...(reasoning ? { reasoning: { effort: reasoning } } : {}),
-  }, timeoutMs, step, { role, ...(tag || {}) }, {
+  };
+  const shown = {
     system, user, ...(image ? { pictures: pictures.map(one => ({ what: one.what || 'the picture to check', file: one.file || null })) } : {}),
     settings: { model: models[0], ...(models.length > 1 ? { fallbacks: models.slice(1) } : {}), max_tokens: maxTokens, temperature, ...(reasoning ? { reasoning } : {}), response_format: 'json_object' },
-  });
+  };
+  // Pictures cannot go in a batch (base64 is refused there).
+  const json = (!image && await viaBatch(body, step, { role, ...(tag || {}) }, shown)) || await post('/chat/completions', body, timeoutMs, step, { role, ...(tag || {}) }, shown);
   const answer = json.choices?.[0]?.message?.content;
   const text = Array.isArray(answer) ? answer.map(part => part.text || '').join('') : answer;
   let value;
@@ -121,14 +224,16 @@ export async function chatJson({ system, user, maxTokens = 12000, image = null, 
 export async function chatText({ system, user, maxTokens = 9000, temperature = 0.85, reasoning = null, step = null, model = null, tag = null, timeoutMs = 420_000 }) {
   const role = roleOfStep(step);
   const models = [model, pick(role), pick('text'), ...config.textFallbacks].filter((one, index, all) => one && all.indexOf(one) === index).slice(0, 3);
-  const json = await post('/chat/completions', {
+  const body = {
     model: models[0],
     ...(models.length > 1 ? { models } : {}),
     messages: [{ role: 'system', content: system }, { role: 'user', content: user }],
     max_tokens: maxTokens,
     temperature,
     ...(reasoning ? { reasoning: { effort: reasoning } } : {}),
-  }, timeoutMs, step, { role, ...(tag || {}) }, { system, user, settings: { model: models[0], max_tokens: maxTokens, temperature, ...(reasoning ? { reasoning } : {}) } });
+  };
+  const shown = { system, user, settings: { model: models[0], max_tokens: maxTokens, temperature, ...(reasoning ? { reasoning } : {}) } };
+  const json = (await viaBatch(body, step, { role, ...(tag || {}) }, shown)) || await post('/chat/completions', body, timeoutMs, step, { role, ...(tag || {}) }, shown);
   const answer = json.choices?.[0]?.message?.content;
   const text = Array.isArray(answer) ? answer.map(part => part.text || '').join('') : answer;
   if (!String(text || '').trim()) throw new Error('model returned no text');

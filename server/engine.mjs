@@ -13,7 +13,7 @@ import { config } from './config.mjs';
 import { seed } from './seed.mjs';
 import { QUESTIONS, builderPrompt, validateBible, cleanSheet, sheetLine, SHEET_SHAPE, SHEET_RULES, foundingPrompt, freshQuestions, castingPrompt, cleanCasting, recastPrompt } from './genesis.mjs';
 import { startJob, getJob } from './jobs.mjs';
-import { chatJson, paint, setMeter, compose, setTracer, markCall } from './openrouter.mjs';
+import { chatJson, paint, setMeter, compose, setTracer, markCall, withBatch } from './openrouter.mjs';
 import * as trace from './trace.mjs';
 import { makeCopy, makeVariants, cutGrid } from './images.mjs';
 import { cleanLevel, cleanStage, cleanChanges, checkStaging, levelBrief, stageBrief, stageLine, designerPrompt, STAGING_RULES, slug, cleanSpot, viewSide, leavingOf, layoutChecks, cameraFacts } from './level.mjs';
@@ -23,7 +23,7 @@ import { CHEAP_MODEL, LEAN_EDITS, PIPELINES, pipelineOf, coursePrompt, cleanCour
 import { plateChecks, plateCheckPrompt, cleanPlateCheck, STUDIO_EDITS, PLATES_KEPT, plateSide, plateKey, plateBase, plateStage, platePrompt, castLock, keeperPrompt, cleanKeeper, studioChecks, chiefPrompt, cleanChief } from './studio.mjs';
 import { BENCH_ID, BENCH_VERSION, BENCH_STORY, BENCH_CHAPTERS, benchLevel, benchRaw, judgePrompt, readJudge, benchScore } from './bench.mjs';
 import { ROLES, QUALITIES, modelOf, setChooser, catalogue, checkChoices, painterAbilities, cleanId as cleanModelId } from './models.mjs';
-import { writeDraft, audienceOf, buildBible, writeChapterProse, keepMemory, adaptChapter, tailOf, gridPrompt, NOVEL_LOOK } from './novel.mjs';
+import { writeDraft, audienceOf, buildBible, writeChapterProse, keepMemory, adaptChapter, checkCut, tailOf, gridPrompt, NOVEL_LOOK } from './novel.mjs';
 import { cartographerPrompt, mergeAtlas, publicAtlas, atlasBrief } from './atlas.mjs';
 import { ICONS, ICON_OF, landOf, layoutPicture, mapPrompt, iconSheetPrompt } from './atlas-art.mjs';
 import {
@@ -36,7 +36,9 @@ import {
 // scopes that to the job's own calls, so readers and the live story never see it.
 const scope = new AsyncLocalStorage();
 const SID = () => scope.getStore() || seed.id;
-const MAX_ATTEMPTS = 3;
+// With text going through the Batch API a job waits minutes for each answer, and Edge may drop
+// it on the way; a new attempt picks the same batches up at no extra cost, so it may try longer.
+const MAX_ATTEMPTS = config.batch ? 8 : 3;
 const instance = randomBytes(6).toString('hex');
 const now = () => Date.now();
 const iso = (ms = now()) => new Date(ms).toISOString();
@@ -255,7 +257,9 @@ function dispatch(kind, input, work, storyId = null) {
   const owner = takeLease();
   if (!owner) return null; // another instance took it a moment ago
   // storyId: run the whole job on another story's folder (the benchmark's), lease excepted.
-  return startJob(kind, input, ctx => (storyId ? scope.run(storyId, () => body(ctx)) : body(ctx)));
+  // A chapter and a story's setup send their text through the Batch API (half price, slower).
+  const run = kind === 'chapter' || kind === 'setup' ? ctx => withBatch(() => body(ctx)) : body;
+  return startJob(kind, input, ctx => (storyId ? scope.run(storyId, () => run(ctx)) : run(ctx)));
   async function body({ id, log }) {
     jobNow = id;
     const timer = setInterval(() => { try { const lease = readLease(); if (lease?.owner === owner) holdLease(owner, lease.epoch); } catch {} }, 10_000);
@@ -3657,6 +3661,8 @@ const STAGES = [
   ['genesis', 'World-builder', 'text'], ['cast', 'Casting', 'text'], ['sheet', 'Cast sheet', 'art'], ['plan', 'Planner', 'text'], ['judge', 'Judge of realism', 'text'], ['level', 'Level designer', 'text'],
   ['write', 'Narrator', 'text'], ['check', 'Sceptical reader', 'text'], ['shot', 'Shot checker', 'text'], ['logic', 'Logic editor', 'text'], ['keep', 'Script supervisor (continuity)', 'text'], ['model', 'Figure sheet', 'art'], ['plate', 'Set painter', 'art'], ['paint', 'Painter', 'art'], ['repaint', 'Painter, again after a mistake', 'art'],
   ['look', 'Picture check', 'vision'], ['music', 'Composer', 'music'],
+  ['novel-bible', 'Series bible', 'text'], ['novel-audit', 'Bible audit', 'text'], ['novel-chapter', 'Novelist', 'text'], ['novel-edit', 'Editor', 'text'], ['novel-revise', 'Revision (flagged passages)', 'text'],
+  ['novel-adapt', 'Page cut', 'text'], ['novel-cutcheck', 'Cut checker', 'text'], ['novel-keep', 'Memory keeper', 'text'], ['staging', 'Stager', 'text'], ['atlas', 'Cartographer', 'text'], ['map', 'Map painter', 'art'],
 ];
 export function costReport() {
   const current = loadStory(SID());
@@ -4049,9 +4055,10 @@ async function writeNovel(story, chapter) {
   const scene = sceneBefore(story, chapter);
   const inUse = scene && story.levels?.[scene.level] ? story.levels[scene.level] : null;
   const geography = [atlasBrief(before), inUse ? `\nWhere the last chapter ended, drawn as a floor plan (keep its rooms and doors as they are if the chapter stays here):\n${levelBrief(inUse, { start: scene.who, before: chapter.n })}` : ''].filter(Boolean).join('\n');
-  const written = await writeChapterProse(novel.bible, { n: chapter.n, memory: novel.memory, previous: previous?.script?.prose ? tailOf(previous.script.prose) : '', audience: novel.audience, genre: story.genre || null, events, model, cheapModel: CHEAP_MODEL, geography });
+  // The editor and the page cut run on their own jobs' models (Models tab), not the writer's.
+  const written = await writeChapterProse(novel.bible, { n: chapter.n, memory: novel.memory, previous: previous?.script?.prose ? tailOf(previous.script.prose) : '', audience: novel.audience, genre: story.genre || null, events, model, geography });
   const last = isLast(story, chapter.n);
-  const adapted = await adaptChapter(novel.bible, written.prose, { n: chapter.n, last, model });
+  const adapted = await cutChecked(novel.bible, written.prose, { n: chapter.n, last });
   const kept = await keepMemory(written.prose, { n: chapter.n, title: written.title, memory: novel.memory, model: CHEAP_MODEL });
   const mapped = await drawAtlas(novel.bible, before, adapted.panels, chapter.n);
   const staged = await stageNovel(story, chapter, written.prose, adapted.panels, scene);
@@ -4066,6 +4073,19 @@ async function writeNovel(story, chapter) {
     ...(staged.level ? { panels: staged.panels, changes: staged.changes } : {}),
   };
   return { script, model: written.model, cost: written.cost + adapted.cost + kept.cost + mapped.cost + mapArt + staged.cost, note: story.nextNote || null, plan: null, level: staged.level, levelLink: staged.link, sceneStart: scene || null, checks: null };
+}
+
+// The page cut (a mid-price model) and the cut checker behind it (strong): the checker compares
+// the pages with the prose and rewrites a page a reader would misread.
+async function cutChecked(bible, prose, { n, last }) {
+  const adapted = await adaptChapter(bible, prose, { n, last });
+  const checked = await checkCut(prose, adapted.panels, { n });
+  const fixed = checked.problems.filter(item => item.fixed);
+  if (checked.span) markCall(checked.span, checked.problems.length
+    ? { verdict: fixed.length ? 'fixed' : 'flawed', why: `${checked.problems.length} problem(s) with the pages${fixed.length ? `, ${fixed.length} page field(s) rewritten` : ''}: ${checked.problems.slice(0, 3).map(item => `page ${item.page}: ${item.problem}`).join('; ')}` }
+    : { verdict: 'passed', why: 'The pages tell the chapter in the right order, with the right people in each picture.' });
+  if (checked.problems.length) traceNote('Cut checker: pages set straight', `The pages were read against the prose; ${fixed.length} of ${checked.problems.length} problem(s) were fixed by rewriting the page.`, { problems: checked.problems });
+  return { ...adapted, panels: checked.panels, cost: adapted.cost + checked.cost, cutCheck: { problems: checked.problems, ...(checked.error ? { error: checked.error } : {}) } };
 }
 
 // Floor plans for a prose-first chapter (Lorentz 2026-12-14: levels were "quite a strong tool,
@@ -4220,7 +4240,7 @@ export async function readaptNovelChapter({ chapter: n = null } = {}) {
   if (hasVotes(chapter)) throw bad('Readers have voted on this chapter.', 409);
   {
     {
-      const adapted = await adaptChapter(story.novel.bible, chapter.script.prose, { n: chapter.n, last: isLast(story, chapter.n), model: story.novel.model || null });
+      const adapted = await cutChecked(story.novel.bible, chapter.script.prose, { n: chapter.n, last: isLast(story, chapter.n) });
       const fresh = loadChapter(SID(), chapter.n);
       if (hasVotes(fresh)) throw bad('Readers voted while the chapter was being cut.', 409);
       const mapped = await drawAtlas(story.novel.bible, atlasBefore(story, chapter.n), adapted.panels, chapter.n);

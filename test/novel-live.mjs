@@ -63,6 +63,12 @@ try {
   assert.deepEqual(chapter.panels[2].faces.map(face => face.box), [[0.1, 0.08, 0.3, 0.4], [0.7, 0.1, 0.88, 0.42]]); // sheet fractions turned into the picture's own
   assert.match(chapter.panels[0].caption, /^Ines weighed the saffron/);
   assert.equal(chapter.panels[0].lines[0].text, 'Light by three grains.');
+  // The cut checker read the pages against the prose and rewrote page 2, which read the wrong way.
+  assert.equal(chapter.panels[1].caption, 'The merchant turned his back and walked away along the pier.');
+  const cut = stub.calls.filter(c => /You check the pages of an illustrated book/.test(c.body?.messages?.[0]?.content || ''));
+  assert.equal(cut.length, 1);
+  assert.equal(cut[0].body.model, 'google/gemini-4-neon');
+  assert.equal(stub.calls.find(c => /You turn a chapter of a serial novel/.test(c.body?.messages?.[0]?.content || '')).body.model, 'google/gemini-3.8-flash');
   assert.equal(view.ballot.questions.length, 3);
   // Two paints: the cast sheet (once per story) and the chapter's grid of pictures.
   const isMap = c => /square painted map|map symbols/.test(c.body?.prompt || '');

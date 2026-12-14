@@ -58,21 +58,46 @@ const IMAGE_MODELS = [
   { id: 'recraft/recraft-v2', name: 'Recraft V2', supported_parameters: { aspect_ratio: { type: 'enum', values: ['16:9', '4:5', '3:2'] } } },
 ];
 
-export function startStub({ fail = () => false, anatomy = () => false, creature = false, catalogue = false, stagingJump = false, badPlan = false, mustMiss = () => false } = {}) {
+export function startStub({ batchFail = false, fail = () => false, anatomy = () => false, creature = false, catalogue = false, stagingJump = false, badPlan = false, mustMiss = () => false } = {}) {
   const calls = [];
+  const batches = new Map();
   const server = http.createServer(async (req, res) => {
     const chunks = [];
     for await (const part of req) chunks.push(part);
     const reply = (status, json) => { res.writeHead(status, { 'content-type': 'application/json' }); res.end(JSON.stringify(json)); };
+    // The Batch API (https://openrouter.ai/docs/guides/features/batch-api): a batch is answered
+    // by sending each request to this stub's own chat endpoint; it reads "in_progress" on the
+    // first look and "completed" after that. batchFail: the batch fails instead.
+    const batchMatch = req.url.match(/\/batches\/([\w-]+)$/);
+    if (req.method === 'GET' && batchMatch) {
+      const batch = batches.get(batchMatch[1]);
+      if (!batch) return reply(404, { error: { message: 'stub: no such batch' } });
+      batch.looks += 1;
+      if (batchFail) return reply(200, { id: batch.id, status: 'failed', error: { message: 'stub: batch failed' } });
+      if (batch.looks < 2) return reply(200, { id: batch.id, status: 'in_progress', results: null, usage: null });
+      return reply(200, { id: batch.id, status: 'completed', request_counts: { total: 1, completed: 1, failed: 0 }, results: batch.results, usage: { cost: batch.results.reduce((sum, item) => sum + (item.response?.body?.usage?.cost || 0), 0) / 2 } });
+    }
+    if (req.method === 'DELETE' && batchMatch) { batches.delete(batchMatch[1]); return reply(200, { deleted: true }); }
     if (req.method === 'GET') {
       if (catalogue && req.url.endsWith('/images/models')) return reply(200, { data: IMAGE_MODELS });
       if (catalogue && req.url.endsWith('/models')) return reply(200, { data: TEXT_MODELS });
       return reply(404, { error: { message: 'stub: unknown path' } });
     }
     const body = JSON.parse(Buffer.concat(chunks).toString('utf8') || '{}');
-    const call = { path: req.url, body, auth: req.headers.authorization };
+    const call = { path: req.url, body, auth: req.headers.authorization, ...(req.headers['x-batch'] ? { batched: true } : {}) };
     calls.push(call);
     if (fail(call, calls)) return reply(502, { error: { message: 'stub: forced failure' } });
+    if (req.url.endsWith('/batches')) {
+      const id = `batch_${batches.size + 1}_${Date.now()}`;
+      const results = [];
+      for (const item of body.requests || []) {
+        const answered = await fetch(`http://127.0.0.1:${server.address().port}/api/v1/chat/completions`, { method: 'POST', headers: { 'content-type': 'application/json', 'x-batch': '1' }, body: JSON.stringify(item.body) });
+        const json = await answered.json();
+        results.push({ id: `res_${id}`, custom_id: item.custom_id, response: { status_code: answered.status, body: { ...json, id: `gen-batch-${id}`, usage: { ...(json.usage || {}), cost: (json.usage?.cost || 0) / 2 } } }, error: null });
+      }
+      batches.set(id, { id, looks: 0, results, body });
+      return reply(202, { id, status: 'validating', request_counts: { total: results.length, completed: 0, failed: 0 }, results: null, usage: null });
+    }
     if (req.url.endsWith('/chat/completions')) {
       if (/inspect one comic illustration/.test(body.messages[0].content)) {
         const looks = calls.filter(c => /inspect one comic illustration/.test(c.body.messages?.[0]?.content || '')).length;
@@ -128,6 +153,10 @@ export function startStub({ fail = () => false, anatomy = () => false, creature 
         return reply(200, { id: 'gen-nchapter', model: body.model, choices: [{ message: { content: `The Scale\n\n${prose}` } }], usage: { cost: 0.02 } });
       }
       if (/You are the editor of a serial novel/.test(body.messages[0].content)) return reply(200, { id: 'gen-nedit', model: body.model, choices: [{ message: { content: JSON.stringify({ verdict: 'keep', strengths: ['voice'], notes: [] }) } }], usage: { cost: 0.002 } });
+      if (/You check the pages of an illustrated book against the chapter/.test(body.messages[0].content)) {
+        const problems = [{ page: 2, problem: 'stub: the merchant reads as arriving, not leaving', field: 'text', fix: 'The merchant turned his back and walked away along the pier.' }];
+        return reply(200, { id: 'gen-ncut', model: body.model, choices: [{ message: { content: JSON.stringify({ problems }) } }], usage: { cost: 0.003 } });
+      }
       if (/You are the cartographer of a long serial novel/.test(body.messages[0].content)) {
         const first = /THE MAP SO FAR: empty/.test(body.messages[1].content);
         const map = first

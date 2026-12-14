@@ -6,10 +6,23 @@ import { config } from './config.mjs';
 
 // kind: which part of the catalogue the role chooses from. follows: the role whose model is
 // used when neither the story nor the environment names one for this role.
+// standard: the model a role uses when neither the story nor the environment names one, before it
+// would follow another role.
+//
+// Which job gets which strength (Lorentz 2026-12-14, the model-per-task investigation): the jobs
+// that write the story stay on the strong model; jobs whose mistakes code already catches (the
+// floor plan) or that only re-cut text already written (the page cut) take a mid-price model; and
+// the checkers that read the work stay strong, because a weak checker waved mistakes through
+// (flash-lite called 96 of 106 benchmark pictures clean, and gave one chapter "keep" twice and
+// "revise" once). A checker writes little, so a strong one costs only a few cents.
+export const MID_MODEL = 'google/gemini-3.8-flash';
 export const ROLES = [
   { id: 'text', kind: 'text', label: 'Narrator', does: 'Writes each chapter. Also builds the world and the cast when a story is founded.' },
   { id: 'plan', kind: 'text', label: 'Planner', does: 'Sketches three courses a chapter could take.', follows: 'text' },
-  { id: 'level', kind: 'text', label: 'Level designer', does: 'Draws the floor plan of the place a chapter happens in: rooms, doors, windows and where everyone stands.', follows: 'text' },
+  { id: 'level', kind: 'text', label: 'Level designer', does: 'Draws the floor plan of the place a chapter happens in: rooms, doors, windows and where everyone stands. Its plans are checked in code.', standard: MID_MODEL, follows: 'text' },
+  { id: 'edit', kind: 'text', label: 'Editor', does: 'Reads a prose chapter as a stranger and asks for fixes. A checker: keep it strong.', follows: 'text' },
+  { id: 'cut', kind: 'text', label: 'Page cut', does: 'Cuts a written prose chapter into its pages and pictures and writes the poll.', standard: MID_MODEL, follows: 'text' },
+  { id: 'cutcheck', kind: 'text', label: 'Cut checker', does: 'Compares the pages with the prose (time order, who comes and goes, who is in each picture) and fixes a page that breaks it. A checker: keep it strong.', follows: 'text' },
   { id: 'judge', kind: 'text', label: 'Judge of realism', does: 'Picks the most plausible course. A cheap model will do.', follows: 'text' },
   { id: 'check', kind: 'text', label: 'Sceptical reader', does: 'Tries to break the chapter\'s vote before readers see it.', follows: 'text' },
   { id: 'vision', kind: 'vision', label: 'Picture check', does: 'Looks at every painted picture: faces for the lettering, anatomy, who is who.', follows: 'text' },
@@ -18,7 +31,7 @@ export const ROLES = [
 ];
 const ROLE = Object.fromEntries(ROLES.map(role => [role.id, role]));
 // The ledger step of a chat call decides its role; everything else is the narrator's model.
-const STEP_ROLE = { plan: 'plan', level: 'level', judge: 'judge', check: 'check', shot: 'check', logic: 'check', look: 'vision' };
+const STEP_ROLE = { plan: 'plan', level: 'level', judge: 'judge', check: 'check', shot: 'check', logic: 'check', look: 'vision', 'novel-edit': 'edit', 'novel-adapt': 'cut', 'novel-cutcheck': 'cutcheck' };
 export const roleOfStep = step => STEP_ROLE[step] || 'text';
 
 const fromEnv = role => ({ text: config.textModel, judge: config.judgeModelOwn, vision: config.visionModelOwn, image: config.imageModel, music: config.musicModel }[role] || '');
@@ -32,7 +45,7 @@ const chosen = () => { try { return chooser() || {}; } catch { return {}; } };
 export function modelOf(role, choices = chosen()) {
   const own = cleanId(choices[role]);
   if (own) return { id: own, from: 'story' };
-  const env = fromEnv(role);
+  const env = fromEnv(role) || ROLE[role]?.standard;
   if (env) return { id: env, from: 'default' };
   const parent = ROLE[role]?.follows;
   return parent ? { id: modelOf(parent, choices).id, from: parent } : { id: '', from: 'default' };

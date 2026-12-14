@@ -49,30 +49,34 @@ assert.equal(split.words, 9);
 // A whole draft on stand-in calls: bible, chapter, editor (asks for a revision), revision, keeper.
 const long = words => Array.from({ length: words }, (_, i) => `word${i}`).join(' ');
 const steps = [];
+let revisions = 0;
 const call = async ({ step }) => {
   steps.push(step);
   if (step === 'novel-bible') return { value: bibleRaw, cost: 0.1 };
   if (step === 'novel-audit') return { value: { problems: [{ where: 'chain 1', problem: 'why not go to the guard?', fix: 'the guard is her cousin' }] }, cost: 0.02 };
   if (step === 'novel-edit') return { value: { verdict: 'revise', strengths: ['voice'], notes: [{ quote: 'word1', problem: 'announced', fix: 'show it' }] }, cost: 0.01 };
+  if (step === 'novel-revise') { revisions += 1; return { value: { changes: [{ note: 'announced', find: 'word1 word2 word3', replace: 'She noticed the scale tipped.' }, { note: 'not in the draft', find: 'no such passage anywhere', replace: 'x' }] }, cost: 0.02 }; }
   if (step === 'novel-keep') return { value: { chapters: [{ n: steps.filter(s => s === 'novel-keep').length, title: 'T', summary: 'S' }], people: [{ name: 'Ines Var', known: 'apothecary' }], places: [], open: ['who did it'], when: 'dusk' }, cost: 0.01 };
   throw new Error(step);
 };
-let revisions = 0;
-const callText = async ({ user }) => {
+const callText = async () => {
   steps.push('novel-chapter');
-  if (user.includes("THE EDITOR'S NOTES")) { revisions += 1; return { text: `Revised\n\n${long(2400)}`, cost: 0.05 }; }
   return { text: `First\n\n${long(2200)}`, cost: 0.05 };
 };
 const saved = [];
 const draft = await writeDraft({ choices: ['x'], genre: 'mystery', chapters: 2 }, { call, callText, save: state => saved.push(state) });
 assert.equal(draft.chapters.length, 2);
 assert.equal(revisions, 2);
-assert.equal(draft.chapters[0].title, 'Revised');
+// The revision replaces only the flagged passage; a passage not in the draft is skipped.
+assert.equal(draft.chapters[0].title, 'First');
 assert.equal(draft.chapters[0].review.firstDraftWords, 2200);
+assert.match(draft.chapters[0].prose, /^word0 She noticed the scale tipped\. word4/);
+assert.deepEqual(draft.chapters[0].review.applied, ['announced']);
+assert.deepEqual(draft.chapters[0].review.skipped, ['not in the draft']);
 assert.equal(draft.memory.open[0], 'who did it');
 assert.equal(draft.audit.rebuilt, true);
 assert.equal(steps.filter(s => s === 'novel-bible').length, 2);
-assert.ok(Math.abs(draft.cost - (0.1 + 0.02 + 0.1 + 2 * (0.05 + 0.01 + 0.05 + 0.01))) < 1e-9);
+assert.ok(Math.abs(draft.cost - (0.1 + 0.02 + 0.1 + 2 * (0.05 + 0.01 + 0.02 + 0.01))) < 1e-9);
 assert.ok(saved.length >= 5);
 assert.match(memoryBrief(cleanMemory(draft.memory)), /Ines Var \(apothecary\)/);
 // The second chapter hears what came before.

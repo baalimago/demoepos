@@ -20,6 +20,11 @@ export const config = {
   openrouterKey: env.OPENROUTER_API_KEY || '',
   openrouterBase: env.OPENROUTER_BASE_URL || 'https://openrouter.ai/api/v1',
   textModel: env.TEXT_MODEL || 'google/gemini-4-neon',
+  // Text calls of a chapter go through OpenRouter's Batch API at about half the price (server/openrouter.mjs);
+  // TEXT_BATCH=off sends them the normal way. A batch not back in time is sent the normal way.
+  batch: env.TEXT_BATCH !== 'off',
+  batchWaitMinutes: Math.max(1, Number(env.BATCH_WAIT_MINUTES || 30)),
+  batchPollSeconds: Math.max(0.05, Number(env.BATCH_POLL_SECONDS || 20)),
   textFallbacks: (env.TEXT_FALLBACKS ?? 'anthropic/claude-fable-5.2,openai/gpt-6.2-astra').split(',').map(s => s.trim()).filter(Boolean),
   // Looks at the finished picture and reports where faces and subjects are (must accept images).
   judgeModel: env.JUDGE_MODEL || env.TEXT_MODEL || 'google/gemini-4-neon', // picks the most realistic course of a chapter; a cheap model will do
