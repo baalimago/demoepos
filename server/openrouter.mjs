@@ -217,8 +217,11 @@ export async function chatJson({ system, user, maxTokens = 12000, image = null, 
     system, user, ...(image ? { pictures: pictures.map(one => ({ what: one.what || 'the picture to check', file: one.file || null })) } : {}),
     settings: { model: models[0], ...(models.length > 1 ? { fallbacks: models.slice(1) } : {}), max_tokens: maxTokens, temperature, ...(reasoning ? { reasoning } : {}), response_format: 'json_object' },
   };
-  // Pictures cannot go in a batch (base64 is refused there).
-  const json = (!image && await viaBatch(body, step, { role, ...(tag || {}) }, shown)) || await post('/chat/completions', body, timeoutMs, step, { role, ...(tag || {}) }, shown);
+  // Pictures cannot go in a batch (base64 is refused there). JSON replies stay out of batches too:
+  // live on 2026-12-14 Gemini 4 Neon in a batch flattened nested JSON (the page cut sent pages as
+  // bare strings, the editor its notes as JSON-in-strings) where the same call answered normally
+  // is fine. BATCH_JSON=on tries it again.
+  const json = (!image && config.batchJson && await viaBatch(body, step, { role, ...(tag || {}) }, shown)) || await post('/chat/completions', body, timeoutMs, step, { role, ...(tag || {}) }, shown);
   const answer = json.choices?.[0]?.message?.content;
   const text = Array.isArray(answer) ? answer.map(part => part.text || '').join('') : answer;
   let value;

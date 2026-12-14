@@ -23,6 +23,7 @@ export const config = {
   // Text calls of a chapter go through OpenRouter's Batch API at about half the price (server/openrouter.mjs);
   // TEXT_BATCH=off sends them the normal way. A batch not back in time is sent the normal way.
   batch: env.TEXT_BATCH !== 'off',
+  batchJson: env.BATCH_JSON === 'on', // JSON replies through batches too (off: nested JSON came back flattened)
   batchWaitMinutes: Math.max(1, Number(env.BATCH_WAIT_MINUTES || 30)),
   batchPollSeconds: Math.max(0.05, Number(env.BATCH_POLL_SECONDS || 20)),
   textFallbacks: (env.TEXT_FALLBACKS ?? 'anthropic/claude-fable-5.2,openai/gpt-6.2-astra').split(',').map(s => s.trim()).filter(Boolean),

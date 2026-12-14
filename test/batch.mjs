@@ -10,7 +10,7 @@ import { startStub } from './stub-openrouter.mjs';
 
 const stub = await startStub();
 const dataDir = mkdtempSync(join(tmpdir(), 'demoepos-batch-'));
-Object.assign(process.env, { DATA_DIR: dataDir, OPENROUTER_API_KEY: 'test-key', OPENROUTER_BASE_URL: stub.url, TEXT_BATCH: 'on', BATCH_POLL_SECONDS: '0.05', BATCH_WAIT_MINUTES: '1' });
+Object.assign(process.env, { DATA_DIR: dataDir, OPENROUTER_API_KEY: 'test-key', OPENROUTER_BASE_URL: stub.url, TEXT_BATCH: 'on', BATCH_JSON: 'on', BATCH_POLL_SECONDS: '0.05', BATCH_WAIT_MINUTES: '1' });
 const { config } = await import('../server/config.mjs');
 const { chatJson, chatText, withBatch, setMeter } = await import('../server/openrouter.mjs');
 const ledger = [];
@@ -75,6 +75,12 @@ try {
   // Asked again, it does not try the batch a second time.
   await withBatch(() => chatJson({ step: 'novel-keep', system: keeper.system, user: 'CHAPTER 2:\nSnow.' }));
   assert.equal(failing.calls.filter(c => c.path.endsWith('/batches')).length, 1);
+  // By default only plain-text calls (the prose) are batched; JSON calls go the normal way.
+  config.batchJson = false;
+  const plain = failing.calls.length;
+  await withBatch(() => chatJson({ step: 'novel-keep', system: keeper.system, user: 'CHAPTER 3:\nSun.' }));
+  assert.equal(failing.calls.filter(c => c.path.endsWith('/batches')).length, 1);
+  assert.ok(failing.calls.length > plain);
   failing.close();
   console.log('ok: batch');
 } finally {

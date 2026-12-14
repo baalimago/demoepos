@@ -401,7 +401,7 @@ export async function writeChapterProse(bible, { n, memory = null, previous = ''
       let read;
       try { read = await call(ask); } catch { read = await call({ ...ask, user: `${ask.user}\n\nReply with valid JSON only; keep each note short.` }); }
       cost += read.cost;
-      review = { verdict: read.value?.verdict === 'keep' ? 'keep' : 'revise', strengths: list(read.value?.strengths, 3, 300), notes: (Array.isArray(read.value?.notes) ? read.value.notes : []).slice(0, 8).map(note => ({ quote: text(note?.quote, 200), problem: text(note?.problem, 300), fix: text(note?.fix, 300) })) };
+      review = { verdict: read.value?.verdict === 'keep' ? 'keep' : 'revise', strengths: list(read.value?.strengths, 3, 300), notes: (Array.isArray(read.value?.notes) ? read.value.notes : []).slice(0, 8).map(note => (typeof note === 'string' && /^\s*\{/.test(note) ? (() => { try { return JSON.parse(note); } catch { return { problem: note }; } })() : typeof note === 'string' ? { problem: note } : note)).map(note => ({ quote: text(note?.quote, 200), problem: text(note?.problem, 300), fix: text(note?.fix, 300) })) };
       if (review.verdict === 'revise' && review.notes.length) {
         const again = await call({ step: 'novel-revise', ...patchPrompt(prompt, draft.prose, review.notes), maxTokens: 8000, temperature: 0.6, reasoning: 'low', model });
         cost += again.cost;
