@@ -3,6 +3,7 @@
 import { createPipeline } from './pipeline.js';
 import { createLevels } from './levels.js';
 import { createBench } from './bench.js';
+import { drawMap } from './atlas.js';
 const $ = id => document.getElementById(id);
 function h(tag, props = {}, ...children) {
   const node = document.createElement(tag);
@@ -134,12 +135,12 @@ window.addEventListener('desk-redraw', () => draw());
 // The address keeps the place (#story/levels), and the old one-word addresses still land right.
 const TABS = [
   { id: 'now', label: 'Now' },
-  { id: 'story', label: 'Story', subs: [['bible', 'Story bible'], ['chapters', 'Chapters'], ['levels', 'Levels']] },
+  { id: 'story', label: 'Story', subs: [['bible', 'Story bible'], ['map', 'Map'], ['chapters', 'Chapters'], ['levels', 'Levels']] },
   { id: 'pipeline', label: 'Pipeline', subs: [['runs', 'Runs'], ['models', 'Models'], ['bench', 'Benchmark']] },
   { id: 'costs', label: 'Costs' },
   { id: 'admin', label: 'Admin', subs: [['people', 'People'], ['engine', 'Engine room']] },
 ];
-const OLD_PLACES = { direction: 'now', chapters: 'story/chapters', levels: 'story/levels', models: 'pipeline/models', people: 'admin/people', engine: 'admin/engine' };
+const OLD_PLACES = { map: 'story/map', direction: 'now', chapters: 'story/chapters', levels: 'story/levels', models: 'pipeline/models', people: 'admin/people', engine: 'admin/engine' };
 let tab = 'now';
 const sub = Object.fromEntries(TABS.filter(item => item.subs).map(item => [item.id, item.subs[0][0]]));
 function readPlace() {
@@ -215,6 +216,7 @@ function draw() {
   const body = {
     now: () => [h('div', { class: 'columns' }, h('div', {}, stage(story, current)), h('div', {}, direction(story)))],
     'story/bible': () => [h('div', { class: 'duo' }, bible(story) || h('section', { class: 'card' }, h('h2', {}, 'The story'), h('p', { class: 'muted' }, 'This story was not founded by a vote, so it has no written premise here.'), artStyle(story)), h('section', { class: 'card' }, h('h2', {}, 'Sound'), soundtrack(story)))],
+    'story/map': () => mapView(),
     'story/chapters': () => [chapterList() || h('section', { class: 'card' }, h('h2', {}, 'Chapters and votes'), h('p', { class: 'muted' }, 'Finished chapters and how their votes went will be listed here.'))],
     'story/levels': () => levels.show(S),
     'pipeline/runs': () => [pipeline.show()],
@@ -330,15 +332,16 @@ function soundtrack(story) {
 }
 
 function bible(story) {
-  if (!story.objective && !story.rules?.length) return null;
+  if (!story.objective && !story.rules?.length && !story.world?.length && !story.cast?.length) return null;
   return h('section', { class: 'card' },
     h('h2', {}, 'The story'),
     story.backstory && h('p', {}, h('b', {}, 'Backstory: '), story.backstory),
     artStyle(story),
-    story.state && h('details', {}, h('summary', {}, 'State of the world'), h('ul', { class: 'looks' }, [['When', story.state.when], ['Weather', story.state.weather], ['Place', story.state.place], ['Supplies', story.state.supplies], ['Unseen forces', story.state.forces], ...story.state.people.map(person => [person.name, person.condition])].filter(row => row[1]).map(row => h('li', {}, h('b', {}, `${row[0]}: `), row[1])))),
+    story.state && h('details', {}, h('summary', {}, 'State of the world'), h('ul', { class: 'looks' }, [['When', story.state.when], ['Weather', story.state.weather], ['Place', story.state.place], ['Supplies', story.state.supplies], ['Unseen forces', story.state.forces], ...(story.state.people || []).map(person => [person.name, person.condition])].filter(row => row[1]).map(row => h('li', {}, h('b', {}, `${row[0]}: `), row[1])))),
     story.objective && h('p', {}, h('b', {}, 'Objective: '), story.objective),
     story.stakes && h('p', {}, h('b', {}, 'If they fail: '), story.stakes),
     story.opposition && h('p', {}, h('b', {}, 'In their way: '), story.opposition),
+    story.world?.length ? h('details', {}, h('summary', {}, `The world (${story.world.length})`), h('ul', { class: 'looks' }, story.world.map(line => h('li', {}, line)))) : null,
     story.rules?.length ? h('details', {}, h('summary', {}, `Rules of the world (${story.rules.length})`), h('ul', { class: 'looks' }, story.rules.map(rule => h('li', {}, rule)))) : null,
     story.cast?.length ? h('details', {}, h('summary', {}, `Cast (${story.cast.length})`), h('ul', { class: 'looks' }, story.cast.map(member => h('li', {}, h('b', {}, `${member.name}: `), `${member.nature} ${member.look}`, member.sheet && h('div', { class: 'muted' }, sheetWords(member.sheet))))), sheetsForm(story)) : null,
     story.premise?.length ? h('details', {}, h('summary', {}, 'What the readers chose'), h('ul', { class: 'looks' }, story.premise.map(item => h('li', {}, h('b', {}, `${item.title}: `), item.label, item.by === 'chance' ? ' (by chance)' : item.by === 'default' ? ' (default)' : '')))) : null,
@@ -905,6 +908,35 @@ function sheetsForm(story) {
     h('p', { class: 'muted' }, 'New stories get their sheets when they are built. This writes them for the story that is running: looks are rewritten to match and the cast picture is painted again (about $0.10). Earlier chapters keep their art.'));
 }
 
+
+// ---- Map: the whole world map as the writer has it, also the places no reader has reached yet ----
+const A = { view: null, loading: false, error: '', at: 0 };
+async function loadAtlas(force = false) {
+  if (A.loading || (!force && A.view && Date.now() - A.at < 20_000)) return;
+  A.loading = true;
+  try { A.view = await api('atlas'); A.error = ''; A.at = Date.now(); } catch (error) { A.error = error.message; }
+  A.loading = false;
+  if (view() === 'story/map') draw();
+}
+function mapView() {
+  if (!A.view && !A.error) { loadAtlas(); return [h('section', { class: 'card' }, h('h2', {}, 'Map'), h('p', { class: 'muted' }, 'Loading the map…'))]; }
+  if (A.error) return [h('section', { class: 'card' }, h('h2', {}, 'Map'), h('p', { class: 'muted' }, `The map did not load: ${A.error}`), h('button', { type: 'button', onclick: () => { A.error = ''; loadAtlas(true); } }, 'Try again'))];
+  loadAtlas();
+  const atlas = A.view.atlas;
+  if (!atlas?.maps?.length) return [h('section', { class: 'card' }, h('h2', {}, 'Map'), h('p', { class: 'muted' }, 'This story has no map yet. Maps are drawn for stories written prose first, after each chapter.'))];
+  const all = { n: Infinity, page: Infinity };
+  const seen = item => item.n != null && item.n > 0;
+  const where = item => (seen(item) ? `chapter ${item.n}, page ${(item.page || 0) + 1}` : 'not in the story yet');
+  return [h('p', { class: 'muted' }, 'Every place on the map, also the ones readers have not reached yet. Readers see the land from the start and a place only once a page shows it.'),
+    h('div', { class: 'duo' }, atlas.maps.map(map => {
+      const places = atlas.places.filter(place => place.map === map.id);
+      return h('section', { class: 'card' },
+        h('h2', {}, map.id === 'region' ? map.name || 'The region' : atlas.places.find(place => place.id === map.id)?.name || map.name),
+        h('p', { class: 'muted' }, `${map.km < 1.5 ? `${Math.round(map.km * 1000)} m` : `${map.km} km`} across${atlas.art?.[map.id] ? ', painted' : ', not painted yet'}`),
+        h('div', { class: 'atlas-box' }, drawMap(atlas, map.id, all)),
+        places.length ? h('details', {}, h('summary', {}, `Places (${places.length})`), h('ul', { class: 'looks' }, places.map(place => h('li', {}, h('b', {}, `${place.name || place.kind}: `), `${place.kind}${place.note ? `, ${place.note}` : ''}`, h('span', { class: 'muted' }, ` · ${where(place)}`))))) : null);
+    }))];
+}
 
 // ---- Costs in detail, and Models: both read /api/admin/costs, fetched when the tab is opened ----
 async function loadCosts(force = false) {

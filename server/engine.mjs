@@ -4099,7 +4099,7 @@ export function atlasView() {
   if (!story?.novel) return { atlas: null, chapters: [] };
   const chapters = [];
   for (let n = 1; n <= story.current; n += 1) { const chapter = loadChapter(SID(), n); if (chapter?.script) chapters.push({ n, title: chapter.script.title, state: chapter.state, pages: chapter.script.atlas?.pages || null }); }
-  return { atlas: story.novel.atlas || null, chapters };
+  return { atlas: story.novel.atlas ? atlasArtView(story, SID(), story.novel.atlas) : null, chapters };
 }
 
 // Director: draw the map for chapters written before there was one (or again, with redraw),
