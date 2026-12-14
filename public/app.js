@@ -643,13 +643,22 @@ function placeSays(page) {
   const first = name => String(name || '').toLowerCase().split(/\s+/)[0];
   const faceOf = line => faces.find(face => first(line.speaker) && face.name.includes(first(line.speaker)))
     || (line.side === 'left' ? [...faces].sort((a, b) => a.x0 - b.x0)[0] : line.side === 'right' ? [...faces].sort((a, b) => b.x1 - a.x1)[0] : null) || null;
-  const pad = Math.min(W, H) * 0.03;
+  // Details the picture check said the reader must see (hands, the object of the moment): spared where possible.
+  const details = (panel.details || []).map(detail => ({ x: ox + detail.box[0] * pw, y: oy + detail.box[1] * ph, w: (detail.box[2] - detail.box[0]) * pw, h: (detail.box[3] - detail.box[1]) * ph }));
+  const pad = Math.min(W, H) * 0.03, diag = Math.hypot(W, H);
   const hits = (x, y, w, h) => faces.some(face => x < face.x1 + pad && x + w > face.x0 - pad && y < face.y1 + pad && y + h > face.y0 - pad);
-  const inside = (x, y, w, h) => x >= W * 0.015 && y >= H * 0.02 && x + w <= W * 0.985 && y + h <= H * 0.98;
-  const clampX = (tx, w) => Math.max(W * 0.015, Math.min(W * 0.985 - w, tx));
-  const clampY = (ty, h) => Math.max(H * 0.02, Math.min(H * 0.98 - h, ty));
-  // No bubble ever covers a face (Lorentz 2026-12-14). When the picture has no clear spot for
-  // it, the bubble goes outside the picture, just under it, its tail pointing up at the speaker.
+  const area = (r, q) => Math.max(0, Math.min(r.x + r.w, q.x + q.w) - Math.max(r.x, q.x)) * Math.max(0, Math.min(r.y + r.h, q.y + q.h) - Math.max(r.y, q.y));
+  const crossesFace = (from, to, own) => faces.some(face => face !== own && Array.from({ length: 19 }, (_, i) => (i + 1) / 20).some(t => {
+    const px = from.x + (to.x - from.x) * t, py = from.y + (to.y - from.y) * t;
+    return px > face.x0 && px < face.x1 && py > face.y0 && py < face.y1;
+  }));
+  // A bubble may pop out over the picture's left or right edge, as in print (Lorentz 2026-12-14:
+  // "outside of the image on the x-axis... popping out"), as far as the window leaves room, and
+  // never more than about half of it. On a phone the picture fills the width, so there is none.
+  const page0 = document.documentElement.clientWidth || innerWidth;
+  const roomL = Math.max(0, f.left - 10), roomR = Math.max(0, page0 - f.right - 10);
+  // No bubble ever covers a face (Lorentz 2026-12-14). When nothing in or beside the picture is
+  // clear, the bubble goes just under the picture, its tail pointing up at the speaker.
   let below = 0;
   page.querySelectorAll('.say').forEach((say, n) => {
     const line = panel.lines[n], w = say.offsetWidth, h = say.offsetHeight, face = faceOf(line);
@@ -657,22 +666,36 @@ function placeSays(page) {
     const spot = panel.placed?.[n];
     if (spot) { x = spot[0] * W; y = spot[1] * H; }
     else {
-      const corner = side => (side === 'right' ? W * 0.96 - w : W * 0.04);
-      const tries = (face ? (() => {
-        const cx = (face.x0 + face.x1) / 2, gap = H * 0.035;
-        return [
-          [cx - w / 2, face.y0 - h - gap], [face.x0 - w * 0.85, face.y0 - h - gap], [face.x1 - w * 0.15, face.y0 - h - gap],
-          [face.x0 - w - gap, face.y0 - h * 0.2], [face.x1 + gap, face.y0 - h * 0.2],
-          [face.x0 - w - gap, face.y1 - h], [face.x1 + gap, face.y1 - h], [(W - w) / 2, H * 0.04],
-          [line.side === 'right' ? W * 0.96 - w : W * 0.04, H * 0.05], [line.side === 'right' ? W * 0.04 : W * 0.96 - w, H * 0.05],
-        ];
-      })() : [[line.side === 'left' || line.side === 'right' ? corner(line.side) : (W - w) / 2, H * 0.06], [(W - w) / 2, H * 0.04], [corner(line.side === 'right' ? 'left' : 'right'), H * 0.06]])
-        .map(([tx, ty]) => [clampX(tx, w), clampY(ty, h)]);
-      const clear = tries.find(([tx, ty]) => inside(tx, ty, w, h) && !hits(tx, ty, w, h));
-      if (clear) [x, y] = clear;
+      const outL = Math.min(roomL, w * 0.45), outR = Math.min(roomR, w * 0.45);
+      const x0 = -outL, x1 = W - w + outR, y0 = H * 0.02, y1 = H * 0.98 - h;
+      const spots = [];
+      if (x1 >= x0 && y1 >= y0) {
+        for (let i = 0; i < 17; i += 1) for (let j = 0; j < 15; j += 1) spots.push([x0 + (x1 - x0) * i / 16, y0 + (y1 - y0) * j / 14]);
+        if (face) {
+          const cx = (face.x0 + face.x1) / 2, gap = H * 0.035;
+          for (const [tx, ty] of [[cx - w / 2, face.y0 - h - gap], [face.x0 - w * 0.85, face.y0 - h - gap], [face.x1 - w * 0.15, face.y0 - h - gap], [face.x0 - w - gap, face.y0 - h * 0.3], [face.x1 + gap, face.y0 - h * 0.3]]) {
+            spots.push([Math.max(x0, Math.min(x1, tx)), Math.max(y0, Math.min(y1, ty))]);
+          }
+        }
+      }
+      // Where the speaker is: their face, or their side of the picture near the top.
+      const goal = face ? { x: (face.x0 + face.x1) / 2, y: face.y0 } : { x: line.side === 'right' ? W * 0.8 : line.side === 'left' ? W * 0.2 : W / 2, y: H * 0.1 };
+      let best = null;
+      for (const [tx, ty] of spots) {
+        if (hits(tx, ty, w, h)) continue;
+        const rect = { x: tx, y: ty, w, h }, mid = { x: tx + w / 2, y: ty + h / 2 };
+        let cost = Math.hypot(Math.max(0, tx - goal.x, goal.x - (tx + w)), Math.max(0, ty - goal.y, goal.y - (ty + h))) / diag * 4;
+        if (face && mid.y > face.y0) cost += 0.6;                     // above the speaker's head, not beside the chin
+        if (face && crossesFace(mid, goal, face)) cost += 1.5;        // the tail would cross someone else's face
+        for (const detail of details) cost += area(rect, detail) / (w * h) * 3;
+        cost += (Math.max(0, -tx) + Math.max(0, tx + w - W)) / w * 0.15; // popping out is fine, staying in a little better
+        if (!best || cost < best.cost) best = { cost, x: tx, y: ty };
+      }
+      // A bubble that would hide a fifth of the picture (a phone) reads better under it.
+      const inPicture = best ? (Math.min(best.x + w, W) - Math.max(best.x, 0)) * h : 0;
+      if (best && inPicture <= W * H * 0.2) ({ x, y } = best);
       else {
-        const cx = face ? (face.x0 + face.x1) / 2 : line.side === 'right' ? W * 0.75 : line.side === 'left' ? W * 0.25 : W / 2;
-        x = clampX(cx - w / 2, w); y = H + Math.max(14, H * 0.03);
+        x = Math.max(W * 0.015, Math.min(W * 0.985 - w, goal.x - w / 2)); y = H + Math.max(14, H * 0.03);
         below = Math.max(below, y - H + h);
       }
     }

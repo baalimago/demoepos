@@ -1131,7 +1131,8 @@ async function lookSheet(art, count, cast = []) {
         '"water": [x0, y0, x1, y1], a box around running or rippling water (a stream, river, sea, a pouring pan) so it can shimmer; null if there is none.',
         '"energy": "calm", "tense" or "frantic", the mood of the picture.',
         '"faces": every visible face, so speech bubbles never cover one: { "name": "who it is, from the cast if you can tell, else a short description", "box": [x0, y0, x1, y1] }, the box around the whole head, hair to chin and ear to ear.',
-        'Reply with one JSON object only: { "pictures": [ { "effect": "", "at": null, "wind": null, "color": null, "water": null, "energy": "calm", "faces": [] } ] } with four entries in reading order.',
+        '"details": up to 4 things the reader must still see when speech bubbles are laid over the picture, besides faces: hands holding or doing something, the object the moment is about, a gesture, a sign or a letter. { "what": "a few words", "box": [x0, y0, x1, y1] }, the box tight around it. [] when the faces are all that matters.',
+        'Reply with one JSON object only: { "pictures": [ { "effect": "", "at": null, "wind": null, "color": null, "water": null, "energy": "calm", "faces": [], "details": [] } ] } with four entries in reading order.',
       ].join('\n'),
       user: `The sheet is attached.${cast.length ? ` The people who may appear: ${cast.map(member => `${member.name} (${String(member.look || '').slice(0, 120)})`).join('; ')}.` : ''}`,
     });
@@ -1145,10 +1146,12 @@ async function lookSheet(art, count, cast = []) {
       if (Array.isArray(one.at) && one.at.length === 2 && one.at.every(Number.isFinite)) one.at = local(k, one.at[0], one.at[1]);
       one.water = inCell(k, one.water);
       if (Array.isArray(one.faces)) one.faces = one.faces.map(face => ({ ...face, box: inCell(k, face?.box) }));
+      if (Array.isArray(one.details)) one.details = one.details.map(detail => ({ ...detail, box: inCell(k, detail?.box) }));
     }
     const box = raw => (Array.isArray(raw) && raw.length === 4 && raw.every(value => Number.isFinite(value) && value >= 0 && value <= 1) && raw[2] - raw[0] > 0.05 && raw[3] - raw[1] > 0.04 ? raw.map(value => Math.round(value * 1000) / 1000) : null);
     const faces = raw => (Array.isArray(raw) ? raw : []).slice(0, 6).map(face => ({ name: text(face?.name, 60), box: Array.isArray(face?.box) && face.box.length === 4 && face.box.every(value => Number.isFinite(value) && value >= 0 && value <= 1) && face.box[2] > face.box[0] && face.box[3] > face.box[1] ? face.box.map(value => Math.round(value * 1000) / 1000) : null })).filter(face => face.box);
-    return list.slice(0, count).map(one => ({ faces: faces(one?.faces), fx: cleanFx({ ...(one || {}), kind: one?.effect }), water: box(one?.water), energy: ENERGIES.includes(String(one?.energy || '').toLowerCase()) ? String(one.energy).toLowerCase() : null }));
+    const details = raw => faces((Array.isArray(raw) ? raw : []).map(detail => ({ name: detail?.what, box: detail?.box }))).slice(0, 4).map(({ name, box: at }) => ({ what: name, box: at }));
+    return list.slice(0, count).map(one => ({ faces: faces(one?.faces), details: details(one?.details), fx: cleanFx({ ...(one || {}), kind: one?.effect }), water: box(one?.water), energy: ENERGIES.includes(String(one?.energy || '').toLowerCase()) ? String(one.energy).toLowerCase() : null }));
   } catch (error) {
     traceNote('No effects', `The look at the picture sheet failed (${String(error.message || error).slice(0, 200)}); the pages show still pictures.`, null, 'paint');
     return null;
@@ -2725,6 +2728,7 @@ const withLayout = (chapter, id = SID()) => chapter.script.panels.map((panel, in
   ground: chapter.visions?.[index]?.ground || null,
   ...(chapter.visions?.[index]?.water ? { water: chapter.visions[index].water } : {}),
   ...(chapter.script.novel && chapter.visions?.[index]?.faces?.length ? { faces: chapter.visions[index].faces } : {}),
+  ...(chapter.script.novel && chapter.visions?.[index]?.details?.length ? { details: chapter.visions[index].details } : {}),
   ledges: chapter.visions?.[index]?.ledges || null,
   keep: chapter.images?.[index] && !chapter.visions?.[index]?.failed ? chapter.visions?.[index]?.subjects || null : null,
   placed: chapter.script.panels[index]?.placed || null,
