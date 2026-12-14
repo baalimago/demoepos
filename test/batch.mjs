@@ -48,6 +48,14 @@ try {
   const prose = await withBatch(() => chatText({ step: 'novel-chapter', system: 'You are the novelist writing a long serial novel.', user: 'Write.' }));
   assert.match(prose.text, /^The Scale/);
 
+  // A batched reply the code refuses (here: not JSON) is forgotten, so the same call asks again
+  // instead of getting the same refused reply on every later attempt.
+  const asked = stub.calls.filter(c => c.path.endsWith('/batches')).length;
+  const novelist = { step: 'novel-adapt', system: 'You are the novelist writing a long serial novel.', user: 'Cut it.' };
+  await assert.rejects(withBatch(() => chatJson(novelist)), /JSON/);
+  await assert.rejects(withBatch(() => chatJson(novelist)), /JSON/);
+  assert.equal(stub.calls.filter(c => c.path.endsWith('/batches')).length, asked + 2);
+
   // A picture never goes in a batch.
   const before = stub.calls.filter(c => c.path.endsWith('/batches')).length;
   await withBatch(() => chatJson({ step: 'look', system: 'You inspect one comic illustration.', user: 'Look.', image: { bytes: Buffer.from('x'), mediaType: 'image/png' } }));

@@ -68,7 +68,7 @@ try {
   const cut = stub.calls.filter(c => /You check the pages of an illustrated book/.test(c.body?.messages?.[0]?.content || ''));
   assert.equal(cut.length, 1);
   assert.equal(cut[0].body.model, 'google/gemini-4-neon');
-  assert.equal(stub.calls.find(c => /You turn a chapter of a serial novel/.test(c.body?.messages?.[0]?.content || '')).body.model, 'google/gemini-3.8-flash');
+  assert.equal(stub.calls.find(c => /You turn a chapter of a serial novel/.test(c.body?.messages?.[0]?.content || '')).body.model, 'google/gemini-4-neon');
   assert.equal(view.ballot.questions.length, 3);
   // Two paints: the cast sheet (once per story) and the chapter's grid of pictures.
   const isMap = c => /square painted map|map symbols/.test(c.body?.prompt || '');

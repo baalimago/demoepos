@@ -15,13 +15,16 @@ import { config } from './config.mjs';
 // the checkers that read the work stay strong, because a weak checker waved mistakes through
 // (flash-lite called 96 of 106 benchmark pictures clean, and gave one chapter "keep" twice and
 // "revise" once). A checker writes little, so a strong one costs only a few cents.
-export const MID_MODEL = 'google/gemini-3.8-flash';
+// Tried live on 2026-12-14 (0.76.0): google/gemini-3.8-flash as the page cut answered with the
+// field names of the JSON shape instead of pages (37 tokens), twice, and chapter 2 of The Cold Tin
+// could not be written. So no job defaults to a mid-price model until it passes on real chapters;
+// the desk can still choose one per job.
 export const ROLES = [
   { id: 'text', kind: 'text', label: 'Narrator', does: 'Writes each chapter. Also builds the world and the cast when a story is founded.' },
   { id: 'plan', kind: 'text', label: 'Planner', does: 'Sketches three courses a chapter could take.', follows: 'text' },
-  { id: 'level', kind: 'text', label: 'Level designer', does: 'Draws the floor plan of the place a chapter happens in: rooms, doors, windows and where everyone stands. Its plans are checked in code.', standard: MID_MODEL, follows: 'text' },
+  { id: 'level', kind: 'text', label: 'Level designer', does: 'Draws the floor plan of the place a chapter happens in: rooms, doors, windows and where everyone stands. Its plans are checked in code.', follows: 'text' },
   { id: 'edit', kind: 'text', label: 'Editor', does: 'Reads a prose chapter as a stranger and asks for fixes. A checker: keep it strong.', follows: 'text' },
-  { id: 'cut', kind: 'text', label: 'Page cut', does: 'Cuts a written prose chapter into its pages and pictures and writes the poll.', standard: MID_MODEL, follows: 'text' },
+  { id: 'cut', kind: 'text', label: 'Page cut', does: 'Cuts a written prose chapter into its pages and pictures and writes the poll.', follows: 'text' },
   { id: 'cutcheck', kind: 'text', label: 'Cut checker', does: 'Compares the pages with the prose (time order, who comes and goes, who is in each picture) and fixes a page that breaks it. A checker: keep it strong.', follows: 'text' },
   { id: 'judge', kind: 'text', label: 'Judge of realism', does: 'Picks the most plausible course. A cheap model will do.', follows: 'text' },
   { id: 'check', kind: 'text', label: 'Sceptical reader', does: 'Tries to break the chapter\'s vote before readers see it.', follows: 'text' },

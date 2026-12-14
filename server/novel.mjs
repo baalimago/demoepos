@@ -29,6 +29,7 @@
 // - Fair play for mysteries (Knox's and Van Dine's rules): clues shown before the reveal.
 // - Suspense over surprise (Hitchcock's bomb under the table): let the reader know more.
 import { chatJson, chatText } from './openrouter.mjs';
+import { pick } from './models.mjs';
 import { GENRES } from './genres.mjs';
 
 const text = (value, max) => String(value ?? '').replace(/\s+/g, ' ').trim().slice(0, max);
@@ -392,7 +393,7 @@ export async function writeChapterProse(bible, { n, memory = null, previous = ''
   const first = await callText({ step: 'novel-chapter', ...prompt, maxTokens: 9000, temperature: 0.85, reasoning: 'low', model });
   cost += first.cost;
   let draft = splitChapter(first.text), review = null, used = first.model;
-  if (draft.words < 300) throw new Error(`the chapter came back too short (${draft.words} words)`);
+  if (draft.words < 300) { first.forget?.(); throw new Error(`the chapter came back too short (${draft.words} words)`); }
   if (edit) {
     try {
       // The editor is a checker: it runs on its own job's model (Models tab, strong by default), not the writer's.
@@ -484,8 +485,11 @@ export async function adaptChapter(bible, prose, { n, last = false, model = null
   let made;
   try { made = await call(ask); return { ...cleanAdaptation(made.value, { last }), cost: made.cost }; }
   catch (error) {
-    const again = await call({ ...ask, user: `${ask.user}\n\nThe earlier reply was refused (${String(error.message || error).slice(0, 160)}). Reply with the complete JSON object only.` });
-    return { ...cleanAdaptation(again.value, { last }), cost: (made?.cost || 0) + again.cost };
+    made?.forget?.();
+    // The second try goes to the narrator's model: a cheaper page cut that fails once is not asked twice.
+    const again = await call({ ...ask, model: pick('text'), user: `${ask.user}\n\nThe earlier reply was refused (${String(error.message || error).slice(0, 160)}). Reply with the complete JSON object only.` });
+    try { return { ...cleanAdaptation(again.value, { last }), cost: (made?.cost || 0) + again.cost }; }
+    catch (failure) { again.forget?.(); throw failure; }
   }
 }
 

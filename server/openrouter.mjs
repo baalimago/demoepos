@@ -2,7 +2,7 @@
 // https://openrouter.ai/docs/guides/overview/multimodal/image-generation
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { createHash } from 'node:crypto';
-import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { config } from './config.mjs';
 import { pick, roleOfStep, painterAbilities, painterQuality } from './models.mjs';
@@ -162,6 +162,7 @@ async function viaBatch(body, step, tag, shown) {
         report(true, json, usage, null);
         if (!record.metered) { record = { ...record, metered: true, doneAt: Date.now() }; writeRecord(file, record); }
         Object.defineProperty(json, 'span', { value: span, enumerable: false });
+        Object.defineProperty(json, 'batchFile', { value: file, enumerable: false });
         return json;
       }
       if (['failed', 'expired', 'cancelled'].includes(got?.status)) throw new Error(`batch ${got.status}${got.error?.message ? `: ${got.error.message}` : ''}`);
@@ -176,6 +177,11 @@ async function viaBatch(body, step, tag, shown) {
     return null;
   }
 }
+
+// A batched reply the code refused (bad JSON, a page cut with no pages) must not be handed back to
+// the next attempt from the record: forgetting it makes the same call ask the model again.
+// (0.76.0 lost chapter 2 this way: eight attempts all got the same refused page cut.)
+const forgetter = json => () => { if (json?.batchFile) { try { rmSync(json.batchFile, { force: true }); } catch {} } };
 
 // Models sometimes wrap JSON in a code fence or add a sentence around it.
 export function parseJsonLoose(text) {
@@ -216,8 +222,8 @@ export async function chatJson({ system, user, maxTokens = 12000, image = null, 
   const answer = json.choices?.[0]?.message?.content;
   const text = Array.isArray(answer) ? answer.map(part => part.text || '').join('') : answer;
   let value;
-  try { value = parseJsonLoose(text); } catch (error) { markCall(json.span, { verdict: 'unusable', why: 'The reply was not JSON, so the code could not read it.' }); throw error; }
-  return { value, cost: Number(json.usage?.cost) || 0, model: json.model || models[0], span: json.span };
+  try { value = parseJsonLoose(text); } catch (error) { forgetter(json)(); markCall(json.span, { verdict: 'unusable', why: 'The reply was not JSON, so the code could not read it.' }); throw error; }
+  return { value, cost: Number(json.usage?.cost) || 0, model: json.model || models[0], span: json.span, forget: forgetter(json) };
 }
 
 // Plain text back (prose), for the writers' room (novel.mjs). Returns { text, cost, model }.
@@ -236,8 +242,8 @@ export async function chatText({ system, user, maxTokens = 9000, temperature = 0
   const json = (await viaBatch(body, step, { role, ...(tag || {}) }, shown)) || await post('/chat/completions', body, timeoutMs, step, { role, ...(tag || {}) }, shown);
   const answer = json.choices?.[0]?.message?.content;
   const text = Array.isArray(answer) ? answer.map(part => part.text || '').join('') : answer;
-  if (!String(text || '').trim()) throw new Error('model returned no text');
-  return { text: String(text), cost: Number(json.usage?.cost) || 0, model: json.model || models[0], span: json.span };
+  if (!String(text || '').trim()) { forgetter(json)(); throw new Error('model returned no text'); }
+  return { text: String(text), cost: Number(json.usage?.cost) || 0, model: json.model || models[0], span: json.span, forget: forgetter(json) };
 }
 
 const EXT = { 'image/png': 'png', 'image/jpeg': 'jpg', 'image/webp': 'webp' };
