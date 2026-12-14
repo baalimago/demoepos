@@ -292,8 +292,16 @@ function apply(next) {
     shown = note ? Math.min(count, note.at === note.of && count > note.of ? note.at + 1 : note.at) : 1;
     follow = shown === count;
   } else if (count && (follow || !shown || shown > count || count > before && shown === before)) shown = count;
+  // A new chapter came out while the reader sat on the page (often just after voting, at the
+  // foot of the old chapter): it starts at its top, on its first panel, and the address follows
+  // (Lorentz 2026-12-14). The jump is instant so no page further down counts as reached.
+  // A reader who opened the newest chapter by its address follows the story too.
+  if (!before && count && shown === count) follow = true;
+  const arrived = before > 0 && count > before && shown === count && !archive;
+  if (arrived && linked() && linked() !== count) history.replaceState(null, '', `/chapter/${count}`);
   if (count && !archive) writeNote(next.story.key, shown, count);
   render();
+  if (arrived) scrollTo({ top: 0, behavior: 'instant' });
 }
 
 function render() {
@@ -396,6 +404,7 @@ function drawView() {
   else if (story?.status === 'ended' && newest) { box.hidden = false; box.replaceChildren(el('h2', 'end', 'The End'), el('p', 'hint', 'Thank you for steering.')); }
   else if (story?.status === 'paused' && newest) { box.hidden = false; box.replaceChildren(el('p', 'hint', 'The story is paused while the engine is looked at.')); }
   else { box.hidden = true; }
+  syncEnd();
   // The end of a chapter that is not the newest: straight on to the next one, as in any reader.
   const onward = $('onward');
   onward.hidden = newest || !chapters.length;
@@ -428,7 +437,9 @@ function go(n, push = true) {
   if (!archive) writeNote(view.story.key, n, view.chapters.length);
   if (push && !archive && linked() !== n) history.pushState(null, '', `/chapter/${n}`);
   render();
-  $('chapter').scrollIntoView({ behavior: 'smooth', block: 'start' });
+  // To the top of the new chapter at once: a smooth glide from the foot of the old one would
+  // pass every page of the new one and mark them all reached.
+  scrollTo({ top: 0, behavior: 'instant' });
 }
 
 let behindOpen = (() => { try { return localStorage.getItem('behind') === '1'; } catch { return false; } })();
@@ -965,7 +976,10 @@ function bookScroll() {
     const box = figure.getBoundingClientRect();
     // A page stays hidden until the reader reaches it (its top passes the middle of the window),
     // so the next picture is never seen below the words being read (Lorentz 2026-12-13).
-    if (calm || box.top < innerHeight * 0.5) figure.classList.add('reached');
+    if ((calm || box.top < innerHeight * 0.5) && !figure.classList.contains('reached')) {
+      figure.classList.add('reached');
+      if (figure === all[all.length - 1]) markRead();
+    }
     if (box.bottom < -innerHeight || box.top > innerHeight * 2) continue;
     // Parallax: the picture lags the page by a few percent of its height.
     const depth = figure.querySelector('.depth'), frame = figure.querySelector('.page-art');
@@ -1044,12 +1058,14 @@ function replayChapter() {
   const all = figures();
   all.forEach((figure, index) => { figure.classList.toggle('later', index > 0); setSays(figure, false); });
   setNow(all[0] || null);
+  syncEnd();
   stepBar();
   $('chapter').scrollIntoView({ block: 'start', behavior: calm ? 'auto' : 'smooth' });
 }
 function startReveal() {
   if (bookMode()) {
     for (const figure of figures()) { figure.classList.remove('later'); setTalk(figure, -1); }
+    syncEnd();
     stepBar();
     requestAnimationFrame(bookScroll);
     return;
@@ -1057,14 +1073,28 @@ function startReveal() {
   const all = figures(), whole = arranging || archive || readChapters().includes(shown);
   all.forEach((figure, index) => { figure.classList.toggle('later', !whole && index > 0); setSays(figure, whole); });
   setNow(whole ? null : all[0] || null);
+  syncEnd();
   stepBar();
 }
 function revealAll({ says = true } = {}) {
   const all = figures();
   for (const figure of all) { figure.classList.remove('later'); if (says) setSays(figure, true); }
   setNow(null);
-  if (all.length && view && !archive) { try { localStorage.setItem(readKey(), JSON.stringify([...new Set([...readChapters(), shown])])); } catch {} }
+  if (all.length) markRead();
   stepBar();
+}
+function markRead() {
+  if (view && !archive) { try { localStorage.setItem(readKey(), JSON.stringify([...new Set([...readChapters(), shown])])); } catch {} }
+  syncEnd();
+}
+// The poll under a chapter says what may happen next, so it stays out of sight until the reader
+// has reached the chapter's end (Lorentz 2026-12-14: a tab left open showed the new chapter's
+// poll before its first panel was read).
+function syncEnd() {
+  const article = $('chapter');
+  const done = archive || !article || article.hidden || !figures().length || readChapters().includes(shown)
+    || (bookMode() ? figures().at(-1).classList.contains('reached') : !figures().some(figure => figure.classList.contains('later')));
+  $('app').classList.toggle('unfinished', !done);
 }
 // The full-screen moment: a short flash, and the panel's sound word across the page.
 function bigMoment(figure) {
