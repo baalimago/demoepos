@@ -634,37 +634,60 @@ function placeSays(page) {
     pw = img.naturalWidth * s; ph = img.naturalHeight * s;
     ox = d.left - f.left + (d.width - pw) / 2; oy = d.top - f.top + (d.height - ph) / 2;
   }
-  const faces = (panel.faces || []).map(face => ({ name: String(face.name || '').toLowerCase(), x0: ox + face.box[0] * pw, y0: oy + face.box[1] * ph, x1: ox + face.box[2] * pw, y1: oy + face.box[3] * ph }));
+  // The picture check's boxes are tight and often stop at the brow, so each one is grown to the
+  // whole head: hair above, ears at the sides, the chin below.
+  const faces = (panel.faces || []).map(face => {
+    const [a, b, c, d] = face.box, fw = (c - a) * pw, fh = (d - b) * ph;
+    return { name: String(face.name || '').toLowerCase(), x0: ox + a * pw - fw * 0.2, y0: oy + b * ph - fh * 0.45, x1: ox + c * pw + fw * 0.2, y1: oy + d * ph + fh * 0.1 };
+  });
   const first = name => String(name || '').toLowerCase().split(/\s+/)[0];
   const faceOf = line => faces.find(face => first(line.speaker) && face.name.includes(first(line.speaker)))
     || (line.side === 'left' ? [...faces].sort((a, b) => a.x0 - b.x0)[0] : line.side === 'right' ? [...faces].sort((a, b) => b.x1 - a.x1)[0] : null) || null;
   const pad = Math.min(W, H) * 0.03;
   const hits = (x, y, w, h) => faces.some(face => x < face.x1 + pad && x + w > face.x0 - pad && y < face.y1 + pad && y + h > face.y0 - pad);
   const inside = (x, y, w, h) => x >= W * 0.015 && y >= H * 0.02 && x + w <= W * 0.985 && y + h <= H * 0.98;
+  const clampX = (tx, w) => Math.max(W * 0.015, Math.min(W * 0.985 - w, tx));
+  const clampY = (ty, h) => Math.max(H * 0.02, Math.min(H * 0.98 - h, ty));
+  // No bubble ever covers a face (Lorentz 2026-12-14). When the picture has no clear spot for
+  // it, the bubble goes outside the picture, just under it, its tail pointing up at the speaker.
+  let below = 0;
   page.querySelectorAll('.say').forEach((say, n) => {
     const line = panel.lines[n], w = say.offsetWidth, h = say.offsetHeight, face = faceOf(line);
     let x, y;
     const spot = panel.placed?.[n];
     if (spot) { x = spot[0] * W; y = spot[1] * H; }
-    else if (face) {
-      const cx = (face.x0 + face.x1) / 2, gap = H * 0.035;
-      const tries = [
-        [cx - w / 2, face.y0 - h - gap], [face.x0 - w * 0.85, face.y0 - h - gap], [face.x1 - w * 0.15, face.y0 - h - gap],
-        [face.x0 - w - gap, face.y0 - h * 0.2], [face.x1 + gap, face.y0 - h * 0.2],
-        [face.x0 - w - gap, face.y1 - h], [face.x1 + gap, face.y1 - h], [(W - w) / 2, H * 0.04],
-        [line.side === 'right' ? W * 0.96 - w : W * 0.04, H * 0.05], [line.side === 'right' ? W * 0.04 : W * 0.96 - w, H * 0.05],
-      ].map(([tx, ty]) => [Math.max(W * 0.015, Math.min(W * 0.985 - w, tx)), Math.max(H * 0.02, Math.min(H * 0.98 - h, ty))]);
-      // The first spot clear of every face; failing that, the one covering the least face.
-      const cover = (tx, ty) => faces.reduce((sum, f) => sum + Math.max(0, Math.min(tx + w, f.x1 + pad) - Math.max(tx, f.x0 - pad)) * Math.max(0, Math.min(ty + h, f.y1 + pad) - Math.max(ty, f.y0 - pad)), 0);
-      [x, y] = tries.find(([tx, ty]) => inside(tx, ty, w, h) && !hits(tx, ty, w, h)) || [...tries].sort((a, b) => cover(...a) - cover(...b))[0];
-    } else { x = line.side === 'right' ? W * 0.96 - w : line.side === 'left' ? W * 0.04 : (W - w) / 2; y = H * 0.06; }
+    else {
+      const corner = side => (side === 'right' ? W * 0.96 - w : W * 0.04);
+      const tries = (face ? (() => {
+        const cx = (face.x0 + face.x1) / 2, gap = H * 0.035;
+        return [
+          [cx - w / 2, face.y0 - h - gap], [face.x0 - w * 0.85, face.y0 - h - gap], [face.x1 - w * 0.15, face.y0 - h - gap],
+          [face.x0 - w - gap, face.y0 - h * 0.2], [face.x1 + gap, face.y0 - h * 0.2],
+          [face.x0 - w - gap, face.y1 - h], [face.x1 + gap, face.y1 - h], [(W - w) / 2, H * 0.04],
+          [line.side === 'right' ? W * 0.96 - w : W * 0.04, H * 0.05], [line.side === 'right' ? W * 0.04 : W * 0.96 - w, H * 0.05],
+        ];
+      })() : [[line.side === 'left' || line.side === 'right' ? corner(line.side) : (W - w) / 2, H * 0.06], [(W - w) / 2, H * 0.04], [corner(line.side === 'right' ? 'left' : 'right'), H * 0.06]])
+        .map(([tx, ty]) => [clampX(tx, w), clampY(ty, h)]);
+      const clear = tries.find(([tx, ty]) => inside(tx, ty, w, h) && !hits(tx, ty, w, h));
+      if (clear) [x, y] = clear;
+      else {
+        const cx = face ? (face.x0 + face.x1) / 2 : line.side === 'right' ? W * 0.75 : line.side === 'left' ? W * 0.25 : W / 2;
+        x = clampX(cx - w / 2, w); y = H + Math.max(14, H * 0.03);
+        below = Math.max(below, y - H + h);
+      }
+    }
     say.classList.add('placed');
+    say.classList.toggle('outside', y >= H);
     say.style.left = `${(x / W) * 100}%`; say.style.top = `${(y / H) * 100}%`;
-    // The tail points down at the speaker's face, or under the bubble's middle with no face.
+    // The tail points at the speaker's face (down from above it, up from below it), or under the
+    // bubble's middle with no face.
     const target = face ? (face.x0 + face.x1) / 2 - x : w / 2;
     say.style.setProperty('--tx', `${Math.max(14, Math.min(w - 26, target - 6))}px`);
-    say.classList.toggle('tail-up', Boolean(face) && y > face.y1);
+    say.classList.toggle('tail-up', y >= H || (Boolean(face) && y > face.y1));
   });
+  // Room under the picture for bubbles that went outside it, so they never sit on the text.
+  const stage = page.querySelector('.talk-stage');
+  if (stage) stage.style.paddingBottom = below ? `${Math.ceil(below + 8)}px` : '';
 }
 addEventListener('resize', () => document.querySelectorAll('.panel.page.talky').forEach(placeSays));
 // The director drags a talk bubble to where it reads best; saved for all readers.

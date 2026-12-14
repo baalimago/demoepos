@@ -1130,7 +1130,7 @@ async function lookSheet(art, count, cast = []) {
         '"at": [x, y], where the effect comes from, for embers, sparks, glare, flicker and fireflies; otherwise null. "wind": "left", "right" or null, the way smoke, rain or mist drifts. "color": "#rrggbb" of embers, sparks or fireflies as painted, else null.',
         '"water": [x0, y0, x1, y1], a box around running or rippling water (a stream, river, sea, a pouring pan) so it can shimmer; null if there is none.',
         '"energy": "calm", "tense" or "frantic", the mood of the picture.',
-        '"faces": every visible face, so speech bubbles never cover one: { "name": "who it is, from the cast if you can tell, else a short description", "box": [x0, y0, x1, y1] }, the box tight around the head.',
+        '"faces": every visible face, so speech bubbles never cover one: { "name": "who it is, from the cast if you can tell, else a short description", "box": [x0, y0, x1, y1] }, the box around the whole head, hair to chin and ear to ear.',
         'Reply with one JSON object only: { "pictures": [ { "effect": "", "at": null, "wind": null, "color": null, "water": null, "energy": "calm", "faces": [] } ] } with four entries in reading order.',
       ].join('\n'),
       user: `The sheet is attached.${cast.length ? ` The people who may appear: ${cast.map(member => `${member.name} (${String(member.look || '').slice(0, 120)})`).join('; ')}.` : ''}`,
