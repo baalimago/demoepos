@@ -36,9 +36,11 @@ import {
 // scopes that to the job's own calls, so readers and the live story never see it.
 const scope = new AsyncLocalStorage();
 const SID = () => scope.getStore() || seed.id;
-// With text going through the Batch API a job waits minutes for each answer, and Edge may drop
-// it on the way; a new attempt picks the same batches up at no extra cost, so it may try longer.
-const MAX_ATTEMPTS = config.batch ? 8 : 3;
+// How many times a chapter's job may be started. Only a job that was LOST (Edge replaced its
+// instance, a deploy) is started again; a job that failed on its own stops the story at once
+// (Lorentz 2026-12-14: "every failure is just a complete waste of money... it should basically
+// fail and stop trying"). A new attempt reuses every step the lost one finished (chapter.partial).
+const MAX_ATTEMPTS = 4;
 const instance = randomBytes(6).toString('hex');
 const now = () => Date.now();
 const iso = (ms = now()) => new Date(ms).toISOString();
@@ -870,6 +872,7 @@ async function runChapter({ owner, log }) {
   } else if (!chapter.script) traceNote('A first chapter', 'There is no vote before chapter 1: it starts from the opening situation of the story bible.');
   if (chapter.attempts > 1) traceNote(`Attempt ${chapter.attempts} of ${MAX_ATTEMPTS}`, `An earlier job for this chapter stopped before it finished. This one picks up where that left off: ${chapter.script ? 'the script is kept' : 'the script is written again'}${chapter.images?.some(Boolean) ? `, ${chapter.images.filter(Boolean).length} finished picture(s) are kept` : ''}.`);
   const fail = (step, error) => {
+    chapter.partial = loadChapter(SID(), chapter.n)?.partial || chapter.partial; // the steps finished on the way stay kept
     chapter.errors = [...(chapter.errors || []), { step, at: iso(), error: String(error.message || error).slice(0, 400) }].slice(-10);
     saveChapter(SID(), chapter);
     log({ step, ok: false, error: String(error.message || error) });
@@ -883,6 +886,7 @@ async function runChapter({ owner, log }) {
       const written = story.novel ? await writeNovel(story, chapter) : pipelineOf(story) !== 'full' ? await writeLean(story, chapter) : await writeScript(story, chapter);
       fence(owner);
       chapter.script = written.script;
+      delete chapter.partial;
       chapter.textModel = written.model;
       chapter.usedNote = written.note;
       chapter.plan = written.plan;
@@ -894,10 +898,10 @@ async function runChapter({ owner, log }) {
     } catch (error) {
       if (error instanceof LeaseLost) throw error;
       fail('write', error);
-      if (chapter.attempts >= MAX_ATTEMPTS) {
-        // No usable text after every attempt: pause the story (architecture: "story paused, you get an alert").
-        pauseStory(`Chapter ${chapter.n} could not be written: ${String(error.message || error).slice(0, 300)}`);
-      }
+      // A failure is not tried again by itself: trying the same thing again mostly fails the same
+      // way and pays again. The story pauses with the reason; the director resumes it once fixed.
+      pauseStory(`Chapter ${chapter.n} could not be written: ${String(error.message || error).slice(0, 300)}`);
+      traceNote('Stopped, not tried again', 'The chapter failed, so the story is paused instead of paying for another try. Resume it on the desk once the cause is fixed; every finished step is kept.', { error: String(error.message || error).slice(0, 400) });
       throw error;
     }
   }
@@ -3073,7 +3077,7 @@ export function saveLevel(id, raw) {
 export function rewriteDraft(note) {
   idle();
   const { chapter } = draftOf();
-  saveChapter(SID(), { ...chapter, state: 'generating', script: null, level: null, levelLink: null, images: null, visions: null, artDone: false, artLate: false, attempts: 0, errors: [], directorNote: text(note, 1000) });
+  saveChapter(SID(), { ...chapter, state: 'generating', script: null, level: null, levelLink: null, images: null, visions: null, artDone: false, artLate: false, attempts: 0, errors: [], partial: null, directorNote: text(note, 1000) });
   return dispatch('chapter', { chapter: chapter.n, by: 'director', rewrite: true }, runChapter);
 }
 
@@ -3095,7 +3099,7 @@ export function rewriteChapter(note, force = false) {
   // and the state of the world is the one the chapter before left (not this chapter's own ending).
   const levels = Object.fromEntries(Object.entries(story.levels || {}).filter(([, level]) => level.madeIn !== chapter.n).map(([id, level]) => [id, { ...level, marks: (level.marks || []).filter(mark => mark.n !== chapter.n), exits: (level.exits || []).map(({ leads, leadsIn, ...exit }) => (leadsIn === chapter.n ? exit : { ...exit, ...(leads ? { leads, leadsIn } : {}) })) }]));
   saveStory({ ...story, facts: story.facts.filter(fact => !facts.has(fact)), marks: (story.marks || []).filter(mark => mark.n !== chapter.n), state: chapter.n > 1 ? loadChapter(SID(), chapter.n - 1)?.script?.state || story.state || null : null, levels, scene: chapter.sceneStart !== undefined ? chapter.sceneStart : story.scene || null });
-  saveChapter(SID(), { ...chapter, state: 'generating', script: null, level: null, levelLink: null, images: null, visions: null, artDone: false, artLate: false, attempts: 0, errors: [], closesAt: null, publishedAt: null, directorNote: text(note, 1000) });
+  saveChapter(SID(), { ...chapter, state: 'generating', script: null, level: null, levelLink: null, images: null, visions: null, artDone: false, artLate: false, attempts: 0, errors: [], partial: null, closesAt: null, publishedAt: null, directorNote: text(note, 1000) });
   return dispatch('chapter', { chapter: chapter.n, by: 'director', rewrite: true }, runChapter);
 }
 
@@ -4055,13 +4059,19 @@ async function writeNovel(story, chapter) {
   const scene = sceneBefore(story, chapter);
   const inUse = scene && story.levels?.[scene.level] ? story.levels[scene.level] : null;
   const geography = [atlasBrief(before), inUse ? `\nWhere the last chapter ended, drawn as a floor plan (keep its rooms and doors as they are if the chapter stays here):\n${levelBrief(inUse, { start: scene.who, before: chapter.n })}` : ''].filter(Boolean).join('\n');
+  // Every finished step is kept on the chapter (chapter.partial), so a job that is lost or
+  // stopped and started again never pays for it twice.
+  const keep = (key, value) => { const fresh = loadChapter(SID(), chapter.n); saveChapter(SID(), { ...fresh, partial: { ...(fresh.partial || {}), [key]: value } }); return value; };
+  const done = loadChapter(SID(), chapter.n)?.partial || {};
+  if (Object.keys(done).length) traceNote('Kept from the last attempt', `${Object.keys(done).map(key => ({ written: 'the prose (written, edited, revised)', adapted: 'the pages (cut and checked)', kept: 'the reader\'s memory', mapped: 'the map', staged: 'the floor plan and staging' }[key] || key)).join(', ')} come from the attempt before; they are not paid for again.`);
   // The editor and the page cut run on their own jobs' models (Models tab), not the writer's.
-  const written = await writeChapterProse(novel.bible, { n: chapter.n, memory: novel.memory, previous: previous?.script?.prose ? tailOf(previous.script.prose) : '', audience: novel.audience, genre: story.genre || null, events, model, geography });
+  const reused = value => ({ ...value, cost: 0 });
+  const written = done.written ? reused(done.written) : keep('written', await writeChapterProse(novel.bible, { n: chapter.n, memory: novel.memory, previous: previous?.script?.prose ? tailOf(previous.script.prose) : '', audience: novel.audience, genre: story.genre || null, events, model, geography }));
   const last = isLast(story, chapter.n);
-  const adapted = await cutChecked(novel.bible, written.prose, { n: chapter.n, last });
-  const kept = await keepMemory(written.prose, { n: chapter.n, title: written.title, memory: novel.memory, model: CHEAP_MODEL });
-  const mapped = await drawAtlas(novel.bible, before, adapted.panels, chapter.n);
-  const staged = await stageNovel(story, chapter, written.prose, adapted.panels, scene);
+  const adapted = done.adapted ? reused(done.adapted) : keep('adapted', await cutChecked(novel.bible, written.prose, { n: chapter.n, last }));
+  const kept = done.kept ? reused(done.kept) : keep('kept', await keepMemory(written.prose, { n: chapter.n, title: written.title, memory: novel.memory, model: CHEAP_MODEL }));
+  const mapped = done.mapped ? reused(done.mapped) : keep('mapped', await drawAtlas(novel.bible, before, adapted.panels, chapter.n));
+  const staged = done.staged ? reused(done.staged) : keep('staged', await stageNovel(story, chapter, written.prose, adapted.panels, scene));
   // A newly found settlement gets its map painted now (once); known maps cost nothing.
   const mapArt = mapped.atlas ? await paintAtlasArt(mapped.atlas.map, chapter.n).catch(error => { if (error instanceof LeaseLost) throw error; return 0; }) : 0;
   traceNote('The chapter, prose first', `${written.words} words${written.review?.firstDraftWords ? `, revised once after the editor's notes (first draft ${written.review.firstDraftWords} words)` : ''}; cut into ${adapted.panels.length} panels.`, { review: written.review });
