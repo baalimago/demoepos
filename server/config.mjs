@@ -19,7 +19,9 @@ export const config = {
   // OpenRouter serves both the story model (chat) and the painter (POST /api/v1/images).
   openrouterKey: env.OPENROUTER_API_KEY || '',
   openrouterBase: env.OPENROUTER_BASE_URL || 'https://openrouter.ai/api/v1',
-  textModel: env.TEXT_MODEL || 'google/gemini-4-neon',
+  // Lorentz 2026-12-14: "swap to DeepSeek Flash, the latest": text is about 30 times cheaper than
+  // Gemini 4 Neon ($0.10/$0.40 vs $3/$15 per million). The picture check stays on Neon (models.mjs).
+  textModel: env.TEXT_MODEL || 'deepseek/deepseek-v4.1-flash-1214',
   // Text calls of a chapter go through OpenRouter's Batch API at about half the price (server/openrouter.mjs);
   // TEXT_BATCH=off sends them the normal way. A batch not back in time is sent the normal way.
   batch: env.TEXT_BATCH !== 'off',
