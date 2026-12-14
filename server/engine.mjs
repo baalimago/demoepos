@@ -4097,7 +4097,7 @@ async function stageNovel(story, chapter, prose, panels, scene) {
     let complaint = '', best = null;
     for (let round = 0; round < 2; round += 1) {
       let reply;
-      try { reply = await chatJson({ step: 'staging', system: NOVEL_STAGING, user: complaint ? `${user}\n\nYour previous staging was refused: ${complaint}. Send the full corrected JSON.` : user, maxTokens: 6000, temperature: 0.3, reasoning: 'low', tag: { round: round + 1 } }); } catch { break; }
+      try { reply = await chatJson({ step: 'staging', model: CHEAP_MODEL, system: NOVEL_STAGING, user: complaint ? `${user}\n\nYour previous staging was refused: ${complaint}. Send the full corrected JSON.` : user, maxTokens: 6000, temperature: 0.3, reasoning: 'low', tag: { round: round + 1 } }); } catch { break; }
       cost += reply.cost;
       const given = Array.isArray(reply.value?.pages) ? reply.value.pages : [];
       const problems = [];
