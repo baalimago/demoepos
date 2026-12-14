@@ -631,19 +631,28 @@ function waterLayer(src, box) {
 // Where a talk page's bubbles go. The director's spots win; otherwise each bubble sits above its
 // speaker's face (or beside it), clear of every face the picture check found, its tail pointing
 // at the speaker. Positions are fractions of the frame, so they hold at any width.
-function placeSays(page) {
+function placeSays(page, force = false) {
   const frame = page.querySelector('.page-art'), panel = page.panel;
   if (!frame || !panel?.lines) return;
   const W = frame.clientWidth, H = frame.clientHeight;
   if (!W || !H) return;
-  // Face boxes are fractions of the painting, which is drawn larger than the frame (cover, plus
-  // the parallax depth), so map them through where the painting really is.
+  // Bubbles are placed once per picture size and then stay put. Placing them again on every
+  // reply (while the parallax had moved the painting) made a fading bubble jump onto another
+  // face (Lorentz 2026-12-14).
   const img = frame.querySelector('img'), f = frame.getBoundingClientRect();
+  const key = `${W}x${H}:${img?.naturalWidth || 0}:${document.documentElement.clientWidth}`;
+  if (!force && page.dataset.placedFor === key) return;
+  page.dataset.placedFor = key;
+  // Face boxes are fractions of the painting, which is drawn larger than the frame (cover, plus
+  // the parallax depth), so map them through where the painting sits in the layout, ignoring
+  // the parallax's moving offset.
   let ox = 0, oy = 0, pw = W, ph = H;
   if (img?.naturalWidth) {
-    const d = img.getBoundingClientRect(), s = Math.max(d.width / img.naturalWidth, d.height / img.naturalHeight); // includes the drift's zoom
+    const box = img.parentElement?.classList.contains('depth') ? img.parentElement : img;
+    const dw = box.offsetWidth || W, dh = box.offsetHeight || H, top = box === img ? 0 : box.offsetTop;
+    const s = Math.max(dw / img.naturalWidth, dh / img.naturalHeight);
     pw = img.naturalWidth * s; ph = img.naturalHeight * s;
-    ox = d.left - f.left + (d.width - pw) / 2; oy = d.top - f.top + (d.height - ph) / 2;
+    ox = (dw - pw) / 2; oy = top + (dh - ph) / 2;
   }
   // The picture check's boxes are tight and often stop at the brow, so each one is grown to the
   // whole head: hair above, ears at the sides, the chin below.
@@ -672,12 +681,21 @@ function placeSays(page) {
   // clear, the bubble goes just under the picture, its tail pointing up at the speaker.
   let below = 0;
   page.querySelectorAll('.say').forEach((say, n) => {
-    const line = panel.lines[n], w = say.offsetWidth, h = say.offsetHeight, face = faceOf(line);
+    say.style.maxWidth = '';
+    const line = panel.lines[n], face = faceOf(line);
+    let w = say.offsetWidth, h = say.offsetHeight;
     let x, y;
     const spot = panel.placed?.[n];
     if (spot) { x = spot[0] * W; y = spot[1] * H; }
     else {
-      const outL = Math.min(roomL, w * 0.45), outR = Math.min(roomR, w * 0.45);
+      // Where the speaker is: their face, or their side of the picture near the top.
+      const goal = face ? { x: (face.x0 + face.x1) / 2, y: face.y0 } : { x: line.side === 'right' ? W * 0.8 : line.side === 'left' ? W * 0.2 : W / 2, y: H * 0.1 };
+      let best = null;
+      // The bubble's usual shape, then wider and flatter ones, which fit in a strip of sky above heads.
+      for (const [shape, wide] of [['', 0], ['55%', 0.25], ['75%', 0.5]]) {
+      say.style.maxWidth = shape;
+      w = say.offsetWidth; h = say.offsetHeight;
+      const outL = Math.min(roomL, w * 0.6), outR = Math.min(roomR, w * 0.6);
       const x0 = -outL, x1 = W - w + outR, y0 = H * 0.02, y1 = H * 0.98 - h;
       const spots = [];
       if (x1 >= x0 && y1 >= y0) {
@@ -689,22 +707,22 @@ function placeSays(page) {
           }
         }
       }
-      // Where the speaker is: their face, or their side of the picture near the top.
-      const goal = face ? { x: (face.x0 + face.x1) / 2, y: face.y0 } : { x: line.side === 'right' ? W * 0.8 : line.side === 'left' ? W * 0.2 : W / 2, y: H * 0.1 };
-      let best = null;
       for (const [tx, ty] of spots) {
         if (hits(tx, ty, w, h)) continue;
         const rect = { x: tx, y: ty, w, h }, mid = { x: tx + w / 2, y: ty + h / 2 };
         let cost = Math.hypot(Math.max(0, tx - goal.x, goal.x - (tx + w)), Math.max(0, ty - goal.y, goal.y - (ty + h))) / diag * 4;
-        if (face && mid.y > face.y0) cost += 0.6;                     // above the speaker's head, not beside the chin
+        if (face && mid.y > face.y0) cost += 1.6;                     // above the speaker's head, not beside the chin
         if (face && crossesFace(mid, goal, face)) cost += 1.5;        // the tail would cross someone else's face
         for (const detail of details) cost += area(rect, detail) / (w * h) * 3;
         cost += (Math.max(0, -tx) + Math.max(0, tx + w - W)) / w * 0.15; // popping out is fine, staying in a little better
-        if (!best || cost < best.cost) best = { cost, x: tx, y: ty };
+        cost += wide;                                                    // the usual shape reads best
+        if (!best || cost < best.cost) best = { cost, x: tx, y: ty, w, h, shape };
       }
-      // A bubble that would hide a fifth of the picture (a phone) reads better under it.
+      }
+      if (best) { say.style.maxWidth = best.shape; w = best.w; h = best.h; } else { say.style.maxWidth = ''; w = say.offsetWidth; h = say.offsetHeight; }
+      // A bubble that would hide an eighth of the picture (a phone) reads better under it.
       const inPicture = best ? (Math.min(best.x + w, W) - Math.max(best.x, 0)) * h : 0;
-      if (best && inPicture <= W * H * 0.2) ({ x, y } = best);
+      if (best && inPicture <= W * H * 0.12) ({ x, y } = best);
       else {
         x = Math.max(W * 0.015, Math.min(W * 0.985 - w, goal.x - w / 2)); y = H + Math.max(14, H * 0.03);
         below = Math.max(below, y - H + h);
@@ -739,7 +757,7 @@ function dragSay(page, frame, say, n) {
       say.onpointermove = null; say.onpointerup = null;
       const spots = [...page.querySelectorAll('.say')].map(item => [Number((item.offsetLeft / W).toFixed(4)), Number((item.offsetTop / H).toFixed(4))]);
       page.panel.placed = spots;
-      placeSays(page);
+      placeSays(page, true);
       await saveLetters(figures().indexOf(page), spots, document.querySelector('.arrange-bar span'));
     };
   };
