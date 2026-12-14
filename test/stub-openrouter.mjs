@@ -192,6 +192,11 @@ export function startStub({ fail = () => false, anatomy = () => false, creature 
         const cast = { cast: [{ name: 'Ines Varga', sheet: sheet('woman', 15), look: 'A woman of thirty, wiry, cropped silver hair, long plum coat and one brass glove.' }, { name: 'Pilot', sheet: sheet('clockwork heron', 7) }] };
         return reply(200, { id: 'gen-cast', model: body.model, choices: [{ message: { content: JSON.stringify(cast) } }], usage: { prompt_tokens: 500, completion_tokens: 300, total_tokens: 800, cost: 0.004 } });
       }
+      if (/You are the stager of an illustrated book/.test(body.messages[0].content)) {
+        const stage = { camera: { area: 'water', spot: 'w', facing: 'e' }, who: [{ name: 'Ines Var', area: 'water', spot: 'centre', facing: 'w' }, { name: 'Merchant', area: 'water', spot: 'e', facing: 'w' }] };
+        const staged = { pages: [{ page: 1, picture: '', stage, size: 'wide' }, { page: 3, picture: '', stage, size: 'medium' }], changes: [{ area: 'water', spot: 'ne', what: 'spilled saffron on the planks' }] };
+        return reply(200, { id: 'gen-stage', model: body.model, choices: [{ message: { content: JSON.stringify(staged) } }], usage: { cost: 0.003 } });
+      }
       if (/You are the level designer/.test(body.messages[0].content)) {
         const designs = calls.filter(c => /You are the level designer/.test(c.body.messages?.[0]?.content || '')).length;
         const user = body.messages[1].content;

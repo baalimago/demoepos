@@ -1155,7 +1155,7 @@ async function paintNovel(story, chapter, fail, log) {
   const previous = chapter.n > 1 ? loadChapter(SID(), chapter.n - 1) : null;
   const sheet = sheetReference(story);
   const before = previous?.grid ? artReference(previous.grid, 'the previous chapter\'s pictures') : [];
-  const prompt = gridPrompt({ look: story.look, cast: story.cast || [], pictures: pictured.map(index => chapter.script.panels[index].picture), sheet: sheet.length > 0, previous: before.length > 0 });
+  const prompt = gridPrompt({ look: story.look, cast: story.cast || [], pictures: pictured.map(index => { const panel = chapter.script.panels[index]; const told = chapter.level && panel.stage ? stageBrief(chapter.level, panel.stage, { size: panel.shot?.size || 'wide', picture: panel.picture }).slice(1).map(line => line.replace(/^- /, '')).join(' ').slice(0, 500) : ''; return told ? `${panel.picture} Positions: ${told}` : panel.picture; }), sheet: sheet.length > 0, previous: before.length > 0 });
   pictured.forEach(index => panelStage(index, 'painting'));
   let art;
   try {
@@ -4045,11 +4045,16 @@ async function writeNovel(story, chapter) {
   ].join('\n');
   const model = novel.model || null;
   const before = atlasBefore(story, chapter.n);
-  const written = await writeChapterProse(novel.bible, { n: chapter.n, memory: novel.memory, previous: previous?.script?.prose ? tailOf(previous.script.prose) : '', audience: novel.audience, genre: story.genre || null, events, model, cheapModel: CHEAP_MODEL, geography: atlasBrief(before) });
+  // The floor plan the last chapter ended on, so the prose keeps its rooms and doors.
+  const scene = sceneBefore(story, chapter);
+  const inUse = scene && story.levels?.[scene.level] ? story.levels[scene.level] : null;
+  const geography = [atlasBrief(before), inUse ? `\nWhere the last chapter ended, drawn as a floor plan (keep its rooms and doors as they are if the chapter stays here):\n${levelBrief(inUse, { start: scene.who, before: chapter.n })}` : ''].filter(Boolean).join('\n');
+  const written = await writeChapterProse(novel.bible, { n: chapter.n, memory: novel.memory, previous: previous?.script?.prose ? tailOf(previous.script.prose) : '', audience: novel.audience, genre: story.genre || null, events, model, cheapModel: CHEAP_MODEL, geography });
   const last = isLast(story, chapter.n);
   const adapted = await adaptChapter(novel.bible, written.prose, { n: chapter.n, last, model });
   const kept = await keepMemory(written.prose, { n: chapter.n, title: written.title, memory: novel.memory, model: CHEAP_MODEL });
   const mapped = await drawAtlas(novel.bible, before, adapted.panels, chapter.n);
+  const staged = await stageNovel(story, chapter, written.prose, adapted.panels, scene);
   // A newly found settlement gets its map painted now (once); known maps cost nothing.
   const mapArt = mapped.atlas ? await paintAtlasArt(mapped.atlas.map, chapter.n).catch(error => { if (error instanceof LeaseLost) throw error; return 0; }) : 0;
   traceNote('The chapter, prose first', `${written.words} words${written.review?.firstDraftWords ? `, revised once after the editor's notes (first draft ${written.review.firstDraftWords} words)` : ''}; cut into ${adapted.panels.length} panels.`, { review: written.review });
@@ -4058,8 +4063,83 @@ async function writeNovel(story, chapter) {
     panels: adapted.panels, questions: adapted.questions, options: [], kind: adapted.kind, state: adapted.state,
     facts: adapted.facts, consequences: adapted.consequences, extras: [], layout: 'wide-top', memory: kept.memory,
     ...(mapped.atlas ? { atlas: mapped.atlas } : {}),
+    ...(staged.level ? { panels: staged.panels, changes: staged.changes } : {}),
   };
-  return { script, model: written.model, cost: written.cost + adapted.cost + kept.cost + mapped.cost + mapArt, note: story.nextNote || null, plan: null, level: null, levelLink: null, sceneStart: null, checks: null };
+  return { script, model: written.model, cost: written.cost + adapted.cost + kept.cost + mapped.cost + mapArt + staged.cost, note: story.nextNote || null, plan: null, level: staged.level, levelLink: staged.link, sceneStart: scene || null, checks: null };
+}
+
+// Floor plans for a prose-first chapter (Lorentz 2026-12-14: levels were "quite a strong tool,
+// so we should keep it"). The prose comes first, so the level designer draws the place from the
+// written chapter, and one more call stages every pictured page on the plan: where the camera
+// stands and where everyone is. Code checks the staging (moves only through doors, camera side,
+// faces) and sends it back once. Like the comic pipeline, a failure never blocks the chapter.
+const NOVEL_STAGING = [
+  'You are the stager of an illustrated book. The chapter is already written and cut into pages; some pages carry a picture. The user message holds the floor plan of the place where the chapter happens, the prose, and the pages. Do not change the story.',
+  'For every page that has a picture, give its "stage" on the plan, following these rules:',
+  STAGING_RULES.split('\n').filter(line => !/"changes" \(top level\)/.test(line)).slice(1).join('\n'),
+  '- Follow the prose: whoever the prose puts in a room is there; whoever has left is "gone". Use the names exactly as the pages and the prose use them.',
+  '- You may rewrite a page\'s "picture" only where it disagrees with the plan (a door on the wrong side, someone in the wrong room); otherwise send it back unchanged. Keep it under 400 characters.',
+  '- "changes": lasting physical changes the chapter made to the place: [ { "area": "area id", "spot": "...", "what": "plain words" } ]. Empty when there are none.',
+  'Reply with one JSON object only: { "pages": [ { "page": 1, "picture": "", "stage": { "camera": { "area": "", "spot": "", "facing": "" }, "who": [ { "name": "", "area": "", "spot": "", "facing": "", "heading": "" } ] }, "size": "wide | full | medium | close | detail" } ], "changes": [] } with one entry per pictured page, "page" counted from 1 over all pages.',
+].join('\n');
+async function stageNovel(story, chapter, prose, panels, scene) {
+  let cost = 0;
+  try {
+    const designed = await designLevel(story, chapter, String(prose).slice(0, 7000), scene);
+    cost += designed.cost;
+    const level = designed.level;
+    if (!level) return { level: null, link: null, panels, changes: [], cost };
+    const pictured = panels.map((panel, index) => (panel.picture ? index : -1)).filter(index => index >= 0);
+    if (!pictured.length) return { level, link: designed.link || null, panels, changes: [], cost };
+    const heroes = (story.cast || []).map(member => member.name);
+    const pages = panels.map((panel, index) => `${index + 1}.${panel.picture ? ` PICTURE: ${panel.picture}` : ' (no picture)'}\n${String(panel.text || '').slice(0, 600)}${(panel.lines || []).map(line => `\n${line.speaker}: ${line.text}`).join('')}`).join('\n\n');
+    const user = `${levelBrief(level, { start: designed.start, before: chapter.n })}\n\nTHE PROSE:\n${String(prose).slice(0, 12000)}\n\nTHE PAGES:\n${pages}`;
+    let complaint = '', best = null;
+    for (let round = 0; round < 2; round += 1) {
+      let reply;
+      try { reply = await chatJson({ step: 'staging', system: NOVEL_STAGING, user: complaint ? `${user}\n\nYour previous staging was refused: ${complaint}. Send the full corrected JSON.` : user, maxTokens: 6000, temperature: 0.3, reasoning: 'low', tag: { round: round + 1 } }); } catch { break; }
+      cost += reply.cost;
+      const given = Array.isArray(reply.value?.pages) ? reply.value.pages : [];
+      const problems = [];
+      const rows = pictured.map(index => given.find(item => Number(item?.page) === index + 1) || null);
+      const stages = rows.map((row, at) => cleanStage(row?.stage, level, problems, `page ${pictured[at] + 1}: `));
+      const pictures = rows.map((row, at) => text(row?.picture, 400) || panels[pictured[at]].picture);
+      const sizes = rows.map(row => (['wide', 'full', 'medium', 'close', 'detail'].includes(row?.size) ? row.size : 'wide'));
+      const checked = checkStaging(level, stages, { start: designed.start, heroes, pictures, sizes });
+      const all = [...problems, ...checked.problems.map(problem => problem.replace(/panel (\d+)/g, (_, k) => `page ${pictured[Number(k) - 1] + 1}`))];
+      const made = panels.map(panel => ({ ...panel }));
+      pictured.forEach((index, at) => { made[index].picture = pictures[at]; if (checked.stages[at]) made[index].stage = checked.stages[at]; made[index].shot = { ...(made[index].shot || {}), size: sizes[at] }; });
+      best = { panels: made, changes: cleanChanges(reply.value?.changes, level), problems: all };
+      markCall(reply.span, all.length ? { verdict: round ? 'accepted' : 'rejected', why: `${all.length} problem(s) with the staging: ${all.slice(0, 4).join('; ')}` } : { verdict: 'accepted', why: `Every pictured page is staged on "${level.name}".` });
+      if (!all.length) break;
+      complaint = all.slice(0, 6).join('; ');
+    }
+    if (!best) { traceNote('No staging for this chapter', 'The stager did not answer, so the pictures keep their descriptions alone; the floor plan is kept.', null, 'level'); return { level, link: designed.link || null, panels, changes: [], cost }; }
+    if (best.problems.length) traceNote('Staging kept with problems', 'The staging still broke some rules after one correction; it is kept, since a plan with small slips is better than none.', { problems: best.problems.slice(0, 8) }, 'level');
+    return { level, link: designed.link || null, panels: best.panels, changes: best.changes, cost };
+  } catch (error) {
+    if (error instanceof LeaseLost) throw error;
+    return { level: null, link: null, panels, changes: [], cost };
+  }
+}
+
+// Director: draw the floor plan and staging for a prose-first chapter written without one. The
+// chapter's text is kept; only its pictured pages get a stage (and may have their picture words
+// set straight with the plan). Not for a chapter readers have voted on.
+export async function stageNovelChapter({ chapter: n = null } = {}) {
+  const story = loadStory(SID());
+  if (!story?.novel?.bible) throw bad('This story is not written prose first.', 400);
+  const chapter = loadChapter(SID(), Number(n) || story.current);
+  if (!chapter?.script?.prose) throw bad('That chapter has no prose.', 400);
+  if (chapter.n !== story.current) throw bad('Only the newest chapter can get a floor plan afterwards.', 409);
+  const scene = sceneBefore(story, chapter);
+  const staged = await stageNovel(story, chapter, chapter.script.prose, chapter.script.panels, scene);
+  if (!staged.level) return { ok: false, cost: staged.cost };
+  const fresh = loadChapter(SID(), chapter.n);
+  const saved = { ...fresh, script: { ...fresh.script, panels: staged.panels, changes: staged.changes }, level: staged.level, levelLink: staged.link, sceneStart: scene || null };
+  saveChapter(SID(), saved);
+  if (published(saved)) { const latest = loadStory(SID()); saveStory({ ...latest, ...sceneAfter(latest, saved) }); }
+  return { ok: true, cost: staged.cost, level: staged.level.name, staged: staged.panels.filter(panel => panel.stage).length };
 }
 
 // Director: archive the running story and found a novel-mode story from the same founding

@@ -130,6 +130,7 @@ const pipeline = createPipeline({ h, api, act, toast, usd: (value, digits) => us
 const levels = createLevels({ h, act, mark });
 const bench = createBench({ h, act, usd: (value, digits) => usd(value, digits), when: iso => when(iso) });
 window.addEventListener('desk-redraw', () => draw());
+window.addEventListener('desk-refresh', () => refresh(true));
 
 // Five tabs. Three of them hold a few views each, picked with the row of pills under the tabs.
 // The address keeps the place (#story/levels), and the old one-word addresses still land right.

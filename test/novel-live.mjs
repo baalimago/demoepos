@@ -74,6 +74,11 @@ try {
   const grid = paints.at(-1).body;
   assert.match(grid.prompt, /2 by 2 grid/);
   assert.match(grid.prompt, /Top left: The barge at dawn/);
+  assert.match(grid.prompt, /Positions: /); // the staging on the floor plan goes to the painter
+  const staged = (await call('/api/admin/state')).body.chapters[0];
+  assert.equal(staged.level.name, 'The drowned bell tower'); // a prose-first chapter gets its floor plan
+  assert.ok(staged.staging[0].length && staged.staging[2].length, 'the pictured pages are staged');
+  assert.equal(staged.staging[1].length, 0); // a page without a picture is not
   assert.match(grid.prompt, /Bottom right: A quiet still life/); // the unused fourth cell
   assert.equal(grid.input_references.length, 1); // the cast sheet
   assert.equal(stub.calls.filter(c => /inspect one comic illustration/.test(c.body?.messages?.[0]?.content || '')).length, 0); // no picture check on pages

@@ -29,7 +29,10 @@ export function createLevels({ h, act, mark }) {
 
   function chapterCard(S) {
     const staged = S.chapters.filter(chapter => chapter.level && chapter.script).reverse();
-    if (!staged.length) return h('section', { class: 'card' }, h('h2', {}, 'Staging, panel by panel'), h('p', { class: 'muted' }, 'No chapter has been written from a floor plan yet. The next chapter will be: the level designer draws the place first, the writer moves people through its doors, and the painter gets each panel\'s positions from it.'));
+    // A prose-first chapter written before it had plans (0.75.0) can get one afterwards.
+    const newest = S.chapters.find(chapter => chapter.n === S.story?.current);
+    const backfill = newest?.script?.novel && !newest.level ? h('div', { class: 'row' }, h('button', { type: 'button', onclick: () => act('novel/levels', { chapter: newest.n }, `Chapter ${newest.n} has its floor plan and staging.`).then(() => window.dispatchEvent(new Event('desk-refresh'))) }, `Draw the floor plan and staging for chapter ${newest.n}`), h('span', { class: 'muted' }, ' about $0.05, takes a minute; the text is kept')) : null;
+    if (!staged.length) return h('section', { class: 'card' }, h('h2', {}, 'Staging, panel by panel'), backfill, h('p', { class: 'muted' }, 'No chapter has been written from a floor plan yet. The next chapter will be: the level designer draws the place first, the writer moves people through its doors, and the painter gets each panel\'s positions from it.'));
     const chapter = staged.find(item => item.n === chosen) || staged[0];
     const index = Math.min(panel, chapter.script.panels.length - 1), shown = chapter.script.panels[index];
     const told = chapter.staging?.[index] || [];
