@@ -28,7 +28,7 @@ export const ROLES = [
   { id: 'cutcheck', kind: 'text', label: 'Cut checker', does: 'Compares the pages with the prose (time order, who comes and goes, who is in each picture) and fixes a page that breaks it. A checker: keep it strong.', follows: 'text' },
   { id: 'judge', kind: 'text', label: 'Judge of realism', does: 'Picks the most plausible course. A cheap model will do.', follows: 'text' },
   { id: 'check', kind: 'text', label: 'Sceptical reader', does: 'Tries to break the chapter\'s vote before readers see it.', follows: 'text' },
-  { id: 'vision', kind: 'vision', label: 'Picture check', does: 'Looks at every painted picture: faces for the lettering, anatomy, who is who.', follows: 'text', standard: 'google/gemini-4-neon' },
+  { id: 'vision', kind: 'vision', label: 'Picture check', does: 'Looks at every painted picture: faces for the lettering, anatomy, who is who.', follows: 'text' },
   { id: 'image', kind: 'image', label: 'Painter', does: 'Paints the cast sheets and every panel.' },
   { id: 'music', kind: 'music', label: 'Composer', does: 'Makes the theme loop, only when asked from the desk.' },
 ];
