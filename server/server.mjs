@@ -434,6 +434,7 @@ async function admin(req, res, pathname) {
     case 'novel/start': return send(res, 200, engine.startNovelStory(body));
     case 'novel/effects': return send(res, 200, await engine.novelEffects(body));
     case 'novel/readapt': return send(res, 200, await engine.readaptNovelChapter(body));
+    case 'novel/retitle': return send(res, 200, await engine.retitleNovelChapter(body));
     case 'novel/atlas': return send(res, 200, await engine.drawNovelAtlas(body));
     case 'novel/levels': return send(res, 200, await engine.stageNovelChapter(body));
     case 'genre/preview': return send(res, 200, engine.startGenrePreview({ genre: body.genre, picks: body.picks || {} }));

@@ -339,12 +339,28 @@ export function memoryBrief(memory) {
   ].filter(Boolean).join('\n');
 }
 
-// Title on the first line, prose after it.
+// Title on the first line, prose after it. A first line that reads like prose is prose: DeepSeek
+// (2026-12-15, chapter 6 of The Cold Tin) left the title out, and its whole first paragraph was
+// cut to 100 characters and shown as the title ("...and the taste of"). Then title is '' and the
+// caller names the chapter (titleFor).
+export const looksLikeTitle = line => {
+  const words = String(line || '').split(/\s+/).filter(Boolean).length;
+  return words > 0 && words <= 10 && !/[.!?,;:]["'\u201d\u2019]?$/.test(String(line).trim().replace(/[*"]+$/, '')) || words > 0 && words <= 4;
+};
 export function splitChapter(raw) {
   const lines = String(raw || '').replace(/\r/g, '').replace(/^```\w*\n?|```\s*$/g, '').trim().split('\n');
-  const title = text(lines.shift()?.replace(/^#+\s*/, '').replace(/^chapter\s+\w+\s*[:.\u2014-]?\s*/i, '').replace(/^["*]+|["*]+$/g, ''), 100);
+  const head = lines[0]?.replace(/^#+\s*/, '').replace(/^chapter\s+\w+\s*[:.\u2014-]?\s*/i, '').replace(/^["*]+|["*]+$/g, '').trim() || '';
+  const title = looksLikeTitle(head) ? text((lines.shift(), head), 100) : '';
   const prose = lines.join('\n').trim().replace(/\n{3,}/g, '\n\n');
   return { title, prose, words: prose.split(/\s+/).filter(Boolean).length };
+}
+
+// A short title for a chapter written without one: one small JSON call (JSON stays out of the slow
+// batches), a few words back.
+export async function titleFor(prose, { n, model = null }, { call = chatJson } = {}) {
+  const got = await call({ step: 'novel-title', system: 'You name chapters of a serial novel. Reply with JSON: { "title": "2 to 6 words, no quotes, no \\"Chapter\\", no full stop" }. Name something concrete from the chapter; do not give away its ending.', user: `CHAPTER ${n}:\n${String(prose).slice(0, 12000)}`, maxTokens: 3000, temperature: 0.5, reasoning: 'low', model });
+  const line = String(got.value?.title || '').trim().split('\n')[0].replace(/^["*#\s]+|["*.\s]+$/g, '');
+  return { title: looksLikeTitle(line) ? text(line, 80) : '', cost: got.cost || 0 };
 }
 
 // The last ~250 words, so the next chapter picks up the thread.
@@ -394,6 +410,9 @@ export async function writeChapterProse(bible, { n, memory = null, previous = ''
   cost += first.cost;
   let draft = splitChapter(first.text), review = null, used = first.model;
   if (draft.words < 300) { first.forget?.(); throw new Error(`the chapter came back too short (${draft.words} words)`); }
+  if (!draft.title) {
+    try { const named = await titleFor(draft.prose, { n, model }, { call }); cost += named.cost; draft = { ...draft, title: named.title }; } catch {}
+  }
   if (edit) {
     try {
       // The editor is a checker: it runs on its own job's model (Models tab, strong by default), not the writer's.

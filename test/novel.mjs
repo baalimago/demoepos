@@ -45,6 +45,12 @@ const split = splitChapter('## Chapter 1: The Scale\n\nShe weighed it twice.\n\n
 assert.equal(split.title, 'The Scale');
 assert.equal(split.prose, 'She weighed it twice.\n\n* * *\n\nThen again.');
 assert.equal(split.words, 9);
+// No title line (DeepSeek, 2026-12-15): the first paragraph stays prose, the title is left to titleFor.
+const untitled = splitChapter('The morning came up grey and wet, and Nol woke with his arm bound tight to his ribs and the taste of charcoal in his mouth.\n\nBram came in.');
+assert.equal(untitled.title, '');
+assert.match(untitled.prose, /^The morning came up grey/);
+assert.equal(splitChapter('The Mountain Turns Sour\n\nHe woke.').title, 'The Mountain Turns Sour');
+assert.equal(splitChapter('Bad Tin.\n\nHe woke.').title, 'Bad Tin.');
 
 // A whole draft on stand-in calls: bible, chapter, editor (asks for a revision), revision, keeper.
 const long = words => Array.from({ length: words }, (_, i) => `word${i}`).join(' ');

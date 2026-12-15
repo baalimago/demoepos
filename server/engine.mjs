@@ -23,7 +23,7 @@ import { CHEAP_MODEL, LEAN_EDITS, PIPELINES, pipelineOf, coursePrompt, cleanCour
 import { plateChecks, plateCheckPrompt, cleanPlateCheck, STUDIO_EDITS, PLATES_KEPT, plateSide, plateKey, plateBase, plateStage, platePrompt, castLock, keeperPrompt, cleanKeeper, studioChecks, chiefPrompt, cleanChief } from './studio.mjs';
 import { BENCH_ID, BENCH_VERSION, BENCH_STORY, BENCH_CHAPTERS, benchLevel, benchRaw, judgePrompt, readJudge, benchScore } from './bench.mjs';
 import { ROLES, QUALITIES, modelOf, setChooser, catalogue, checkChoices, painterAbilities, cleanId as cleanModelId } from './models.mjs';
-import { writeDraft, audienceOf, buildBible, writeChapterProse, keepMemory, adaptChapter, checkCut, tailOf, gridPrompt, NOVEL_LOOK } from './novel.mjs';
+import { writeDraft, audienceOf, buildBible, writeChapterProse, keepMemory, adaptChapter, checkCut, tailOf, gridPrompt, NOVEL_LOOK, titleFor } from './novel.mjs';
 import { cartographerPrompt, mergeAtlas, publicAtlas, atlasBrief } from './atlas.mjs';
 import { ICONS, ICON_OF, landOf, layoutPicture, mapPrompt, iconSheetPrompt } from './atlas-art.mjs';
 import {
@@ -3670,7 +3670,7 @@ const STAGES = [
   ['write', 'Narrator', 'text'], ['check', 'Sceptical reader', 'text'], ['shot', 'Shot checker', 'text'], ['logic', 'Logic editor', 'text'], ['keep', 'Script supervisor (continuity)', 'text'], ['model', 'Figure sheet', 'art'], ['plate', 'Set painter', 'art'], ['paint', 'Painter', 'art'], ['repaint', 'Painter, again after a mistake', 'art'],
   ['look', 'Picture check', 'vision'], ['music', 'Composer', 'music'],
   ['novel-bible', 'Series bible', 'text'], ['novel-audit', 'Bible audit', 'text'], ['novel-chapter', 'Novelist', 'text'], ['novel-edit', 'Editor', 'text'], ['novel-revise', 'Revision (flagged passages)', 'text'],
-  ['novel-adapt', 'Page cut', 'text'], ['novel-cutcheck', 'Cut checker', 'text'], ['novel-keep', 'Memory keeper', 'text'], ['staging', 'Stager', 'text'], ['atlas', 'Cartographer', 'text'], ['map', 'Map painter', 'art'],
+  ['novel-adapt', 'Page cut', 'text'], ['novel-cutcheck', 'Cut checker', 'text'], ['novel-title', 'Chapter title', 'text'], ['novel-keep', 'Memory keeper', 'text'], ['staging', 'Stager', 'text'], ['atlas', 'Cartographer', 'text'], ['map', 'Map painter', 'art'],
 ];
 export function costReport() {
   const current = loadStory(SID());
@@ -4245,6 +4245,31 @@ export async function drawNovelAtlas({ redraw = false, paint: painting = false }
 
 // Director: cut an open, unvoted novel chapter into panels again from its prose (the prose is
 // kept). Used when the adaptation rules change. Returns at once; the chapter changes in place.
+// Mends a prose chapter's title, and an opening paragraph the title swallowed (chapter 6 of The Cold
+// Tin, 2026-12-15: written without a title line, its first paragraph became a cut-off title).
+// opening: a paragraph put back at the start of the prose and of the first page. No title: the
+// chapter is named by the narrator's model (one small call).
+export async function retitleNovelChapter({ chapter: n = null, title = '', opening = '' } = {}) {
+  const story = loadStory(SID());
+  const chapter = loadChapter(SID(), Number(n) || story?.current);
+  if (!chapter?.script?.novel) throw bad('That chapter is not a prose chapter.', 400);
+  const first = text(opening, 3000);
+  let script = chapter.script;
+  if (first && !script.prose.startsWith(first.slice(0, 40))) {
+    const panels = script.panels.map((panel, index) => (index === 0 && panel.caption ? { ...panel, caption: `${first}\n\n${panel.caption}` } : panel));
+    const prose = `${first}\n\n${script.prose}`;
+    script = { ...script, prose, panels, words: prose.split(/\s+/).filter(Boolean).length };
+  }
+  let named = text(title, 80), cost = 0;
+  if (!named) { const got = await titleFor(script.prose, { n: chapter.n }); named = got.title; cost = got.cost; }
+  if (!named) throw bad('No title came back; send one.', 502);
+  const memory = script.memory ? { ...script.memory, chapters: (script.memory.chapters || []).map(item => (item.n === chapter.n ? { ...item, title: named } : item)) } : script.memory;
+  saveChapter(SID(), { ...chapter, script: { ...script, title: named, memory } });
+  const fresh = loadStory(SID());
+  if (fresh?.novel?.memory?.chapters && fresh.current === chapter.n) saveStory({ ...fresh, novel: { ...fresh.novel, memory: { ...fresh.novel.memory, chapters: fresh.novel.memory.chapters.map(item => (item.n === chapter.n ? { ...item, title: named } : item)) } } });
+  return { chapter: chapter.n, title: named, opened: script !== chapter.script, cost };
+}
+
 export async function readaptNovelChapter({ chapter: n = null } = {}) {
   const story = loadStory(SID());
   if (!story?.novel?.bible) throw bad('This story is not written prose first.', 400);

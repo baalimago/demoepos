@@ -122,6 +122,9 @@ async function batchApi(method, path, body = null) {
 // Returns the chat completion as post() would, or null when the call should go the normal way.
 async function viaBatch(body, step, tag, shown) {
   if (!config.openrouterKey || !batching()) return null;
+  // DeepSeek V4.1 Flash 1214's batch never came back (2026-12-15: 30 minutes, then sent normally),
+  // and half of a tenth of a cent is not worth the wait.
+  if (/^deepseek\//.test(String(body.model || ''))) return null;
   const { models, ...one } = body; // a batch runs one model: the fallbacks are for the normal call
   one.model = String(one.model).replace(/:batch$/, '');
   const file = join(batchDir(), `${batchKey(one)}.json`);
@@ -192,6 +195,11 @@ export function parseJsonLoose(text) {
   throw new Error('model did not return JSON');
 }
 
+// DeepSeek V4.1 Flash thinks at length whatever effort it is asked for: live on 2026-12-15 its
+// page cut spent all 16,000 tokens thinking and its cut check all 8,000, so both replies were empty
+// (the check was skipped). Its tokens cost about a fortieth of Neon's, so it gets three times the room.
+export const roomFor = (model, maxTokens) => (/^deepseek\//.test(String(model || '')) ? Math.min(48000, maxTokens * 3) : maxTokens);
+
 // Returns { value, cost, model }. The model comes from the step's job (models.mjs): the story's
 // own choice, or the default. image: { bytes, mediaType } makes it a call to the picture checker.
 // tag: extra facts for the cost ledger (panel, round).
@@ -209,13 +217,13 @@ export async function chatJson({ system, user, maxTokens = 12000, image = null, 
     ...(models.length > 1 ? { models } : {}),
     messages: [{ role: 'system', content: system }, { role: 'user', content }],
     response_format: { type: 'json_object' },
-    max_tokens: maxTokens,
+    max_tokens: roomFor(models[0], maxTokens),
     temperature,
     ...(reasoning ? { reasoning: { effort: reasoning } } : {}),
   };
   const shown = {
     system, user, ...(image ? { pictures: pictures.map(one => ({ what: one.what || 'the picture to check', file: one.file || null })) } : {}),
-    settings: { model: models[0], ...(models.length > 1 ? { fallbacks: models.slice(1) } : {}), max_tokens: maxTokens, temperature, ...(reasoning ? { reasoning } : {}), response_format: 'json_object' },
+    settings: { model: models[0], ...(models.length > 1 ? { fallbacks: models.slice(1) } : {}), max_tokens: roomFor(models[0], maxTokens), temperature, ...(reasoning ? { reasoning } : {}), response_format: 'json_object' },
   };
   // Pictures cannot go in a batch (base64 is refused there). JSON replies stay out of batches too:
   // live on 2026-12-14 Gemini 4 Neon in a batch flattened nested JSON (the page cut sent pages as
@@ -237,11 +245,11 @@ export async function chatText({ system, user, maxTokens = 9000, temperature = 0
     model: models[0],
     ...(models.length > 1 ? { models } : {}),
     messages: [{ role: 'system', content: system }, { role: 'user', content: user }],
-    max_tokens: maxTokens,
+    max_tokens: roomFor(models[0], maxTokens),
     temperature,
     ...(reasoning ? { reasoning: { effort: reasoning } } : {}),
   };
-  const shown = { system, user, settings: { model: models[0], max_tokens: maxTokens, temperature, ...(reasoning ? { reasoning } : {}) } };
+  const shown = { system, user, settings: { model: models[0], max_tokens: roomFor(models[0], maxTokens), temperature, ...(reasoning ? { reasoning } : {}) } };
   const json = (await viaBatch(body, step, { role, ...(tag || {}) }, shown)) || await post('/chat/completions', body, timeoutMs, step, { role, ...(tag || {}) }, shown);
   const answer = json.choices?.[0]?.message?.content;
   const text = Array.isArray(answer) ? answer.map(part => part.text || '').join('') : answer;
