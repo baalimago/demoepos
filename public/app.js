@@ -3,6 +3,7 @@ import { placeLetters, tailOf, toFrame } from './layout.js';
 import { weather } from './fx.js';
 import { makeAtlas } from './atlas.js';
 import { makeIndex } from './glossary.js';
+import { makeDock } from './dock.js';
 
 const $ = id => document.getElementById(id);
 const el = (tag, cls, text) => {
@@ -250,6 +251,7 @@ let talkDraft = ''; // a comment being typed survives the page's periodic redraw
 let view = null;        // last /api/story answer
 let worldMap = null;    // the map beside the story (atlas.js), made once the page is set up
 let bookIndex = null;   // the index of obscure things (glossary.js)
+let dock = null;        // keeps the map and index buttons off the lettering (dock.js)
 const indexUsed = new WeakMap(); // per drawn chapter: entries already linked on an earlier page
 // A link to /chapter/3 opens on chapter 3; the plain address follows the newest chapter.
 const linked = () => Number(/^\/chapter\/(\d+)\/?$/.exec(location.pathname)?.[1] || 0);
@@ -313,6 +315,8 @@ function render() {
   if (!worldMap) worldMap = makeAtlas({ getView: () => view, getShown: () => shown });
   worldMap.tick();
   bookIndex.tick();
+  if (!dock) dock = makeDock();
+  dock.tick();
 }
 function drawView() {
   const { story, chapters, ballot, generating, genesis } = view;
@@ -668,8 +672,16 @@ function placeSays(page, force = false) {
     || (line.side === 'left' ? [...faces].sort((a, b) => a.x0 - b.x0)[0] : line.side === 'right' ? [...faces].sort((a, b) => b.x1 - a.x1)[0] : null) || null;
   // Details the picture check said the reader must see (hands, the object of the moment): spared where possible.
   const details = (panel.details || []).map(detail => ({ x: ox + detail.box[0] * pw, y: oy + detail.box[1] * ph, w: (detail.box[2] - detail.box[0]) * pw, h: (detail.box[3] - detail.box[1]) * ph }));
+  // The index's markers on the picture (glossary.js draws them at the mark's middle, label to the
+  // right, or to the left past 62% of the width): a bubble never covers one (Lorentz 2026-12-19).
+  const pins = (panel.marks || []).filter(mark => Array.isArray(mark.box)).map(mark => {
+    const cx = ox + (mark.box[0] + mark.box[2]) / 2 * pw, cy = oy + (mark.box[1] + mark.box[3]) / 2 * ph;
+    const long = String(mark.term || '').length * 7 + 46, flip = cx / W > 0.62;
+    return { x0: flip ? cx + 11 - long : cx - 9, y0: cy - 13, x1: flip ? cx + 11 : cx - 9 + long, y1: cy + 13 };
+  });
   const pad = Math.min(W, H) * 0.03, diag = Math.hypot(W, H);
-  const hits = (x, y, w, h) => faces.some(face => x < face.x1 + pad && x + w > face.x0 - pad && y < face.y1 + pad && y + h > face.y0 - pad);
+  const hits = (x, y, w, h) => faces.some(face => x < face.x1 + pad && x + w > face.x0 - pad && y < face.y1 + pad && y + h > face.y0 - pad)
+    || pins.some(pin => x < pin.x1 + 6 && x + w > pin.x0 - 6 && y < pin.y1 + 6 && y + h > pin.y0 - 6);
   const area = (r, q) => Math.max(0, Math.min(r.x + r.w, q.x + q.w) - Math.max(r.x, q.x)) * Math.max(0, Math.min(r.y + r.h, q.y + q.h) - Math.max(r.y, q.y));
   const crossesFace = (from, to, own) => faces.some(face => face !== own && Array.from({ length: 19 }, (_, i) => (i + 1) / 20).some(t => {
     const px = from.x + (to.x - from.x) * t, py = from.y + (to.y - from.y) * t;
@@ -716,7 +728,8 @@ function placeSays(page, force = false) {
         let cost = Math.hypot(Math.max(0, tx - goal.x, goal.x - (tx + w)), Math.max(0, ty - goal.y, goal.y - (ty + h))) / diag * 4;
         if (face && mid.y > face.y0) cost += 1.6;                     // above the speaker's head, not beside the chin
         if (face && crossesFace(mid, goal, face)) cost += 1.5;        // the tail would cross someone else's face
-        for (const detail of details) cost += area(rect, detail) / (w * h) * 3;
+        // Key details stay visible: covering any of one costs more than every other preference.
+        for (const detail of details) { const a = area(rect, detail); if (a > 0) cost += 6 + a / (w * h) * 3; }
         cost += (Math.max(0, -tx) + Math.max(0, tx + w - W)) / w * 0.15; // popping out is fine, staying in a little better
         cost += wide;                                                    // the usual shape reads best
         if (!best || cost < best.cost) best = { cost, x: tx, y: ty, w, h, shape };

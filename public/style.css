@@ -723,6 +723,8 @@ body.arranging .page-art .say { opacity: .95; cursor: grab; outline: 2px dashed 
 /* Beside the page's right edge, near the top, where the eye is (Lorentz: bottom-left was too far away). */
 .map-scroll { position: fixed; z-index: 24; left: min(calc(50% + 504px), calc(100vw - 74px)); top: 120px; width: 58px; height: 58px; padding: 4px; border: 0; background: none; cursor: pointer; filter: drop-shadow(3px 3px 0 rgba(0, 0, 0, .45)); }
 .map-scroll[hidden] { display: none; }
+.map-scroll, .index-tab { transition: translate .25s ease; }
+@media (prefers-reduced-motion: reduce) { .map-scroll, .index-tab { transition: none; } }
 .map-scroll svg { width: 100%; height: 100%; }
 .map-scroll .sheet-body { fill: #efe6cf; stroke: #3b3226; stroke-width: 1.6; }
 .map-scroll .sheet-lines { fill: none; stroke: #8a7a62; stroke-width: 1.4; stroke-linecap: round; }
