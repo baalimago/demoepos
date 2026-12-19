@@ -52,7 +52,10 @@ export function makeIndex({ getView, getShown }) {
   function decorateText(root, n, used) {
     const entries = entriesUpTo(n);
     if (!entries.length) return;
-    const names = entries.flatMap(entry => [entry.term, ...(entry.also || [])].map(word => ({ word, entry }))).filter(item => item.word.length > 2).sort((a, b) => b.word.length - a.word.length);
+    // An other name that is only a piece of the term ("pan" of "alder pan", "hearth" of "hearthstone")
+    // is an everyday word and is never linked.
+    const squash = word => keyOf(word).replace(/ /g, '');
+    const names = entries.flatMap(entry => [entry.term, ...(entry.also || []).filter(word => !squash(entry.term).includes(squash(word)))].map(word => ({ word, entry }))).filter(item => item.word.length > 2).sort((a, b) => b.word.length - a.word.length);
     const pattern = new RegExp(`\\b(${names.map(item => escape(item.word)).join('|')})\\b`, 'i');
     for (const para of root.querySelectorAll('.page-text')) {
       const walker = document.createTreeWalker(para, NodeFilter.SHOW_TEXT);
