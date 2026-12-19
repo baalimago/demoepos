@@ -368,3 +368,7 @@ img.plan { display: block; width: 100%; height: auto; border-radius: 6px; }
 .bench-checks li.bad { color: #ff9b94; }
 .bench-root tr.on td { background: #14283b; }
 .bench-root label.check { display: inline-flex; gap: 6px; align-items: center; min-height: 44px; }
+.archive-list ul { list-style: none; padding: 0; margin: 6px 0 0; display: grid; gap: 6px; }
+.archive-list li { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.archive-list li.hidden-story a { opacity: .55; text-decoration: line-through; }
+.archive-list h3 { margin: 18px 0 4px; }

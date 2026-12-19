@@ -828,7 +828,14 @@ function engineRoom(story) {
     field('It starts with', mode),
     field('Founding vote length in minutes', minutes, 'With no votes the vote stays open. You can close it from here at any time.'),
     restart,
-    S.archive?.length ? h('p', { class: 'muted' }, 'Archive: ', S.archive.flatMap((old, index) => [index ? ', ' : '', h('a', { href: `/archive/${old.id}`, target: '_blank' }, `${old.title} (${old.chapters})`)])) : null);
+    S.archive?.length ? h('div', { class: 'archive-list' },
+      h('h3', {}, 'Archive'),
+      h('p', { class: 'muted' }, 'Readers see only the stories marked shown. Hidden ones stay here, with their costs and runs, and open from these links for the desk only.'),
+      h('ul', {}, ...S.archive.map(old => h('li', { class: old.hidden ? 'hidden-story' : '' },
+        h('a', { href: `/archive/${old.id}`, target: '_blank' }, `${old.title} (${old.chapters})`),
+        ' ',
+        h('button', { type: 'button', class: 'small', onclick: () => act('archive/show', { id: old.id, shown: Boolean(old.hidden) }, old.hidden ? `${old.title} is on the public shelf again.` : `${old.title} is hidden from readers.`) },
+          old.hidden ? 'Hidden · show to readers' : 'Shown · hide from readers'))))) : null);
   // The engine card and the reset card: placed side by side by the Admin tab.
   return [h('section', { class: 'card' },
     h('h2', {}, 'Engine room'),

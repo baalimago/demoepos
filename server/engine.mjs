@@ -2996,12 +2996,24 @@ export function listArchive() {
   return names.sort().reverse().map(name => {
     const story = loadStory(name);
     if (!story || !story.current) return null;
-    return { id: name, title: story.title, tagline: story.tagline, chapters: story.current, startedAt: story.createdAt, archivedAt: story.archivedAt || null };
+    return { id: name, title: story.title, tagline: story.tagline, chapters: story.current, startedAt: story.createdAt, archivedAt: story.archivedAt || null, hidden: archiveHidden(name) };
   }).filter(Boolean);
 }
 
-export function archiveView(id) {
+// Which archived stories readers see is the director's call (Lorentz 2026-12-19: keep the weak
+// ones for their learnings and costs, but off the public shelf). The flag sits in its own small
+// file beside the story, so story.json is never rewritten for it.
+const shownFile = id => join(storyDir(id), 'archive.json');
+export const archiveHidden = id => readJson(shownFile(id))?.hidden === true;
+export function setArchiveShown(id, shown) {
+  if (!ARCHIVE.test(String(id)) || !loadStory(id)) throw Object.assign(new Error('No such archived story.'), { status: 404 });
+  writeJson(shownFile(id), { hidden: !shown, at: iso() });
+}
+
+// `staff` reads a hidden story too (the desk links to every archived story).
+export function archiveView(id, { staff = false } = {}) {
   if (!ARCHIVE.test(String(id)) || !loadStory(id)) return null;
+  if (!staff && archiveHidden(id)) return null;
   return publicView(null, id);
 }
 
