@@ -13,11 +13,20 @@
 <link rel="apple-touch-icon" href="/apple-touch-icon.png">
 <link rel="manifest" href="/manifest.webmanifest">
 <link rel="stylesheet" href="/style.css">
+<script>
+// A first visit to the front page starts on the welcome page (/welcome), once. Chapter links
+// and readers who have been here before (a saved place or the welcome flag) go straight in.
+try {
+  if (location.pathname === '/' && !location.search && !localStorage.getItem('welcomed')
+    && !Object.keys(localStorage).some(k => k.startsWith('place:'))) location.replace('/welcome');
+} catch {}
+</script>
 </head>
 <body>
 <header class="masthead">
   <a class="wordmark" href="/">Demoepos</a>
   <span class="strap">A comic you steer</span>
+  <a class="what" id="what" href="/welcome" title="What is demoepos?" aria-label="What is demoepos?"><span>What is this?</span></a>
   <button class="sound" id="sound" type="button" aria-pressed="false" hidden>Sound off</button>
   <a class="votes-badge" id="votes-badge" href="/support" hidden></a>
   <button class="sound account" id="account" type="button" aria-haspopup="dialog">Sign in</button>
@@ -107,6 +116,7 @@
       <div><dt>Spent so far</dt><dd data-k="spend">&ndash;</dd></div>
     </dl>
   </details>
+  <a class="support-link" href="/welcome">What is demoepos?</a>
   <a class="support-link" href="/support">How votes work</a>
   <a class="powered" href="https://wasmer.io" target="_blank" rel="noopener">
     <span>Powered by</span> <strong>Wasmer</strong>

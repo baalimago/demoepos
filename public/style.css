@@ -16,6 +16,12 @@ button:focus-visible, a:focus-visible, summary:focus-visible { outline: 3px soli
 
 .masthead { display: flex; align-items: baseline; gap: 14px; padding: 16px clamp(16px, 4vw, 40px); }
 .wordmark { font-family: var(--display); font-size: 26px; letter-spacing: .04em; text-transform: uppercase; color: var(--lamp); text-decoration: none; }
+.what { margin-left: auto; font-size: 13px; color: var(--muted); text-decoration: underline; text-decoration-color: #3b526a; text-underline-offset: 3px; white-space: nowrap; }
+.what:hover { color: var(--paper); }
+/* While reading, the link shrinks to a small "?" so the chapter keeps the top bar */
+body.reading .what { align-self: center; flex: none; display: grid; place-items: center; width: 30px; height: 30px; border: 1px solid rgba(255,255,255,.35); border-radius: 50%; text-decoration: none; font-weight: 700; font-size: 15px; }
+body.reading .what span { display: none; }
+body.reading .what::before { content: "?"; }
 .strap { font-size: 13px; letter-spacing: .12em; text-transform: uppercase; color: var(--muted); }
 
 main { max-width: 980px; margin: 0 auto; padding: 0 clamp(12px, 3vw, 24px) 48px; }
@@ -764,3 +770,6 @@ body.arranging .page-art .say { opacity: .95; cursor: grab; outline: 2px dashed 
 .index-tab .book-i { stroke: #3b3226; stroke-width: 1.8; stroke-linecap: round; }
 .index-tab:hover, .index-tab:focus-visible { transform: translateY(-2px); }
 @media (max-width: 720px) { .index-tab, .index-tab.alone { left: 64px !important; top: auto; bottom: 14px; width: 46px; height: 46px; padding: 5px; border-radius: 50%; background: rgba(12, 24, 38, .82); filter: none; box-shadow: 0 2px 6px rgba(0, 0, 0, .45); } .index-tab.alone { left: 10px !important; } .ix-label { font-size: 11px; } }
+
+/* "What is this?" in the masthead takes the auto margin; the buttons after it sit close */
+.masthead .what ~ #sound, .masthead .what ~ #votes-badge, .masthead .what ~ #account { margin-left: 10px; }

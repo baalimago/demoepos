@@ -1,0 +1,158 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Demoepos · A story its readers steer</title>
+<meta name="description" content="Demoepos is a story told one chapter at a time. Every chapter ends on a question, readers vote on what happens next, a die decides how well it goes, and the next chapter is written from the result.">
+<meta property="og:title" content="Demoepos · A story its readers steer">
+<meta property="og:description" content="Every chapter ends on a question. Readers vote, a die decides how it goes, and the next chapter is written from the result.">
+<meta property="og:image" content="/og-default.png">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="theme-color" content="#14110d">
+<link rel="icon" href="/icon.svg" type="image/svg+xml">
+<link rel="icon" href="/favicon-32.png" type="image/png" sizes="32x32">
+<link rel="apple-touch-icon" href="/apple-touch-icon.png">
+<link rel="preload" href="/fonts/eb-garamond-latin-400-normal.woff2" as="font" type="font/woff2" crossorigin>
+<style>
+@font-face { font-family: "EB Garamond"; src: url(/fonts/eb-garamond-latin-400-normal.woff2) format("woff2"); font-weight: 400; font-style: normal; font-display: swap; }
+@font-face { font-family: "EB Garamond"; src: url(/fonts/eb-garamond-latin-400-italic.woff2) format("woff2"); font-weight: 400; font-style: italic; font-display: swap; }
+@font-face { font-family: "EB Garamond"; src: url(/fonts/eb-garamond-latin-600-normal.woff2) format("woff2"); font-weight: 600; font-style: normal; font-display: swap; }
+:root {
+  --ink: #14110d; --ink-soft: #2a241c; --paper: #f4ecdb; --paper-deep: #e9dcc0; --gold: #b8893a; --gold-bright: #d9ae5c;
+  --wax: #9e2a22; --faded: #6d5f4b; --serif: "EB Garamond", Garamond, "Iowan Old Style", "Palatino Linotype", Palatino, Georgia, serif;
+}
+* { box-sizing: border-box; }
+[hidden] { display: none !important; }
+html { scroll-behavior: smooth; }
+@media (prefers-reduced-motion: reduce) { html { scroll-behavior: auto; } }
+body { margin: 0; background: var(--ink); color: var(--paper); font: 20px/1.55 var(--serif); -webkit-font-smoothing: antialiased; }
+a { color: inherit; }
+a:focus-visible, button:focus-visible { outline: 2px solid var(--gold-bright); outline-offset: 4px; }
+
+/* Opening spread: dark, like the inside cover of a bound book */
+.opening { position: relative; min-height: 100svh; display: grid; grid-template-rows: auto 1fr auto; padding: clamp(18px, 4vw, 40px); overflow: hidden; isolation: isolate; }
+.opening::before { content: ""; position: absolute; inset: 0; z-index: -2; background: var(--still, none) center / cover no-repeat; opacity: .28; filter: sepia(.45) saturate(.8); transition: opacity 1.2s; }
+.opening::after { content: ""; position: absolute; inset: 0; z-index: -1; background: radial-gradient(120% 90% at 50% 40%, rgba(20, 17, 13, .35) 0%, rgba(20, 17, 13, .92) 70%), linear-gradient(to bottom, rgba(20, 17, 13, .2), var(--ink) 98%); }
+.top { display: flex; justify-content: space-between; align-items: baseline; gap: 16px; font-size: 15px; letter-spacing: .22em; text-transform: uppercase; }
+.mark { font-weight: 600; color: var(--gold-bright); text-decoration: none; letter-spacing: .3em; }
+.top a.skip { color: #cbbd9f; text-decoration: none; font-size: 13px; letter-spacing: .16em; }
+.top a.skip:hover { color: var(--paper); }
+.title-block { align-self: center; justify-self: center; max-width: 760px; text-align: center; padding: 6vh 0; }
+.ornament { display: block; width: 120px; height: 14px; margin: 0 auto 26px; color: var(--gold); }
+.title-block h1 { margin: 0; font-weight: 400; font-size: clamp(54px, 11vw, 112px); line-height: .95; letter-spacing: .02em; }
+.title-block h1 .cap { color: var(--gold-bright); }
+.etym { margin: 14px 0 0; font-style: italic; font-size: clamp(16px, 2vw, 19px); color: #cbbd9f; }
+.lede { max-width: 34ch; margin: 34px auto 0; font-size: clamp(22px, 3.2vw, 29px); line-height: 1.35; }
+.actions { display: flex; flex-wrap: wrap; justify-content: center; gap: 14px 26px; margin-top: 40px; align-items: center; }
+.begin { display: inline-block; padding: 13px 30px 14px; border: 1px solid var(--gold); background: var(--gold); color: var(--ink); font: 600 17px/1 var(--serif); letter-spacing: .18em; text-transform: uppercase; text-decoration: none; transition: background .2s, color .2s; }
+.begin:hover { background: transparent; color: var(--gold-bright); }
+.quiet { font-size: 17px; font-style: italic; color: #cbbd9f; text-decoration-color: rgba(184, 137, 58, .6); text-underline-offset: 4px; }
+.quiet:hover { color: var(--paper); }
+.scroll-hint { justify-self: center; font-size: 13px; letter-spacing: .24em; text-transform: uppercase; color: var(--faded); }
+
+/* The pages that follow: paper */
+.leaf { background: var(--paper); color: var(--ink); }
+.leaf section { max-width: 760px; margin: 0 auto; padding: clamp(56px, 10vw, 110px) clamp(22px, 5vw, 40px); }
+.leaf section + section { border-top: 1px solid #d8c8a6; }
+.chapter-mark { margin: 0 0 6px; font-size: 14px; letter-spacing: .3em; text-transform: uppercase; color: var(--wax); }
+.leaf h2 { margin: 0 0 22px; font-weight: 400; font-size: clamp(34px, 5.4vw, 50px); line-height: 1.08; }
+.leaf p { margin: 0 0 16px; }
+.leaf .first::first-letter { float: left; font-size: 4.1em; line-height: .82; padding: 6px 10px 0 0; color: var(--wax); }
+
+.steps { list-style: none; margin: 34px 0 0; padding: 0; display: grid; gap: 30px; counter-reset: step; }
+.steps li { display: grid; grid-template-columns: 64px 1fr; gap: 6px 18px; align-items: baseline; }
+.steps .num { grid-row: span 2; font-size: 40px; line-height: 1; color: var(--gold); text-align: right; font-variant-numeric: oldstyle-nums; }
+.steps h3 { margin: 0; font-weight: 600; font-size: 23px; }
+.steps p { margin: 0; color: var(--ink-soft); }
+@media (max-width: 520px) { .steps li { grid-template-columns: 44px 1fr; } .steps .num { font-size: 32px; } }
+
+.running { display: grid; gap: 26px; }
+.running figure { margin: 0; }
+.running img { display: block; width: 100%; height: auto; aspect-ratio: 16 / 9; object-fit: cover; border: 1px solid var(--ink); box-shadow: 0 1px 0 #fff8, 0 18px 40px -22px rgba(20, 17, 13, .55); background: var(--paper-deep); }
+.running figcaption { margin-top: 10px; font-size: 15px; font-style: italic; color: var(--faded); }
+.story-title { margin: 0; font-size: clamp(30px, 4.6vw, 42px); line-height: 1.1; }
+.story-facts { margin: 6px 0 16px; font-size: 15px; letter-spacing: .18em; text-transform: uppercase; color: var(--wax); }
+.question { margin: 20px 0 0; padding: 16px 20px; border-left: 3px solid var(--gold); background: var(--paper-deep); font-style: italic; }
+.question b { display: block; font-style: normal; font-weight: 600; font-size: 13px; letter-spacing: .2em; text-transform: uppercase; color: var(--faded); margin-bottom: 4px; }
+.leaf .begin { margin-top: 14px; }
+.leaf .begin:hover { color: var(--ink); background: var(--gold-bright); border-color: var(--gold-bright); }
+
+.notes { list-style: none; margin: 10px 0 0; padding: 0; display: grid; gap: 18px; }
+.notes li { padding-left: 28px; position: relative; color: var(--ink-soft); }
+.notes li::before { content: "❦"; position: absolute; left: 0; top: 0; color: var(--gold); }
+.notes b { color: var(--ink); font-weight: 600; }
+
+.colophon { background: var(--ink); color: #a99a7e; text-align: center; padding: 50px 20px 60px; font-size: 16px; }
+.colophon .begin { margin-bottom: 26px; }
+.colophon p { margin: 6px 0; }
+.colophon a:not(.begin) { color: #cbbd9f; }
+</style>
+</head>
+<body>
+<header class="opening" id="opening">
+  <nav class="top" aria-label="Demoepos">
+    <a class="mark" href="/">Demoepos</a>
+    <a class="skip" href="/" data-begin>Straight to the story</a>
+  </nav>
+  <div class="title-block">
+    <svg class="ornament" viewBox="0 0 120 14" aria-hidden="true"><path d="M0 7h46M74 7h46" stroke="currentColor" stroke-width="1"/><path d="M60 1l6 6-6 6-6-6z" fill="none" stroke="currentColor" stroke-width="1.2"/><circle cx="60" cy="7" r="1.6" fill="currentColor"/></svg>
+    <h1><span class="cap">D</span>emoepos</h1>
+    <p class="etym">from the Greek <i>dēmos</i>, the people, and <i>epos</i>, a tale told aloud</p>
+    <p class="lede">A story told one chapter at a time, where the readers decide what happens next.</p>
+    <div class="actions">
+      <a class="begin" href="/" data-begin>Begin reading</a>
+      <a class="quiet" href="#how">How it works</a>
+    </div>
+  </div>
+  <p class="scroll-hint" aria-hidden="true">Turn the page</p>
+</header>
+
+<main class="leaf">
+  <section id="how" aria-labelledby="how-title">
+    <p class="chapter-mark">How it works</p>
+    <h2 id="how-title">Every chapter ends on a question</h2>
+    <p class="first">Demoepos is a single, long story that nobody has planned out. It grows a chapter at a time. When a chapter ends, the characters stand at a fork in the road, and the readers choose which way they go. The next chapter is written from that choice.</p>
+    <ol class="steps">
+      <li><span class="num" aria-hidden="true">i</span><h3>Read the chapter</h3><p>Each chapter is a few pages of prose with a painted picture or two. Start at chapter one, and the site remembers where you stopped.</p></li>
+      <li><span class="num" aria-hidden="true">ii</span><h3>Vote on what happens next</h3><p>At the end of the newest chapter there is a short poll: what the characters do now. Everyone gets one free vote on every question, and you can change it until the poll closes.</p></li>
+      <li><span class="num" aria-hidden="true">iii</span><h3>The die decides how it goes</h3><p>Choosing an action does not mean it works. A twenty-sided die is rolled for the winning choice, and the roll decides whether it ends in triumph, in success at a cost, or in disaster.</p></li>
+      <li><span class="num" aria-hidden="true">iv</span><h3>The next chapter is written</h3><p>An AI writer takes the choice and the roll and writes the next chapter, keeping to everything that has happened so far. Then the next question opens, and it begins again.</p></li>
+    </ol>
+  </section>
+
+  <section id="now" aria-labelledby="now-title" hidden>
+    <p class="chapter-mark">Now being told</p>
+    <h2 id="now-title" class="story-title"></h2>
+    <p class="story-facts" id="now-facts"></p>
+    <div class="running">
+      <figure id="now-figure" hidden><img id="now-img" alt="" decoding="async"><figcaption id="now-caption"></figcaption></figure>
+      <div>
+        <p id="now-concept"></p>
+        <p class="question" id="now-question" hidden><b>The question readers are voting on</b><span></span></p>
+        <a class="begin" href="/" data-begin id="now-begin">Start at chapter one</a>
+      </div>
+    </div>
+  </section>
+
+  <section aria-labelledby="notes-title">
+    <p class="chapter-mark">Good to know</p>
+    <h2 id="notes-title">A few plain facts</h2>
+    <ul class="notes">
+      <li><b>It is free to read and free to vote.</b> No account is needed. Signing in only keeps your votes and favourite chapters together across devices.</li>
+      <li><b>The words and pictures are made by AI.</b> A writing model writes each chapter and an image model paints the pictures. The readers steer; the machines do the telling.</li>
+      <li><b>Unusual things are explained.</b> When the story leans on something obscure, like an old craft or a tool, the book icon opens an index that explains it plainly. The scroll icon shows a map of the places found so far.</li>
+      <li><b>Nothing is hidden about the money.</b> Readers can buy extra votes to back a choice harder, and every option shows how many of its votes were bought. The money pays the AI bill, which is shown on <a href="/support">How votes work</a>.</li>
+      <li><b>Stories end.</b> When a story reaches its end, the readers found a new one, and the finished story goes on the shelf to be read from the start.</li>
+    </ul>
+  </section>
+</main>
+
+<footer class="colophon">
+  <a class="begin" href="/" data-begin>Begin reading</a>
+  <p>You can come back to this page from the top of the story, under <i>What is this?</i></p>
+  <p><a href="https://wasmer.io" target="_blank" rel="noopener">Powered by Wasmer</a></p>
+</footer>
+<script type="module" src="/welcome.js"></script>
+</body>
+</html>

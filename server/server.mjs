@@ -26,7 +26,7 @@ function probeRuntime() {
 const TYPES = {
   '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.mjs': 'text/javascript; charset=utf-8',
   '.css': 'text/css; charset=utf-8', '.json': 'application/json', '.svg': 'image/svg+xml', '.png': 'image/png',
-  '.webp': 'image/webp', '.jpg': 'image/jpeg', '.ico': 'image/x-icon', '.webmanifest': 'application/manifest+json', '.txt': 'text/plain; charset=utf-8',
+  '.webp': 'image/webp', '.jpg': 'image/jpeg', '.ico': 'image/x-icon', '.webmanifest': 'application/manifest+json', '.txt': 'text/plain; charset=utf-8', '.woff2': 'font/woff2',
   '.mp3': 'audio/mpeg', '.wav': 'audio/wav', '.ogg': 'audio/ogg', '.flac': 'audio/flac', '.m4a': 'audio/mp4',
 };
 
@@ -547,6 +547,7 @@ export function createServer() {
         return send(res, 200, await support.webhook(await readRaw(req), req.headers['stripe-signature']));
       }
       if (pathname === '/support' && (req.method === 'GET' || req.method === 'HEAD')) return serveStatic(res, '/support.html');
+      if ((pathname === '/welcome' || pathname === '/about') && (req.method === 'GET' || req.method === 'HEAD')) return serveStatic(res, '/welcome.html');
       if ((pathname === '/drafts' || pathname.startsWith('/drafts/')) && (req.method === 'GET' || req.method === 'HEAD')) return serveStatic(res, '/drafts.html');
       if (pathname === '/api/drafts' && req.method === 'GET') return send(res, 200, engine.novelDrafts());
       if (pathname.startsWith('/api/drafts/') && req.method === 'GET') return send(res, 200, engine.novelDraft(pathname.slice('/api/drafts/'.length)));
