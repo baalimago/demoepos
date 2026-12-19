@@ -23,7 +23,7 @@ import { CHEAP_MODEL, LEAN_EDITS, PIPELINES, pipelineOf, coursePrompt, cleanCour
 import { plateChecks, plateCheckPrompt, cleanPlateCheck, STUDIO_EDITS, PLATES_KEPT, plateSide, plateKey, plateBase, plateStage, platePrompt, castLock, keeperPrompt, cleanKeeper, studioChecks, chiefPrompt, cleanChief } from './studio.mjs';
 import { BENCH_ID, BENCH_VERSION, BENCH_STORY, BENCH_CHAPTERS, benchLevel, benchRaw, judgePrompt, readJudge, benchScore } from './bench.mjs';
 import { ROLES, QUALITIES, modelOf, setChooser, catalogue, checkChoices, painterAbilities, cleanId as cleanModelId } from './models.mjs';
-import { writeDraft, audienceOf, buildBible, writeChapterProse, keepMemory, adaptChapter, checkCut, tailOf, gridPrompt, NOVEL_LOOK, titleFor } from './novel.mjs';
+import { writeDraft, audienceOf, buildBible, writeChapterProse, keepMemory, adaptChapter, checkCut, tailOf, gridPrompt, NOVEL_LOOK, titleFor, namedIn } from './novel.mjs';
 import { cartographerPrompt, mergeAtlas, publicAtlas, atlasBrief } from './atlas.mjs';
 import { writeIndex, knownTerms, marksAsk, keyOf as indexKey } from './glossary.mjs';
 import { ICONS, ICON_OF, landOf, layoutPicture, mapPrompt, iconSheetPrompt } from './atlas-art.mjs';
@@ -1017,7 +1017,7 @@ function publish(story, chapter) {
     nextNote: chapter.usedNote && chapter.usedNote === story.nextNote ? '' : story.nextNote,
     facts: [...story.facts, ...(chapter.script.facts || [])].slice(-40),
     state: chapter.script.state || story.state || null,
-    extras: Object.fromEntries(Object.entries({ ...(story.extras || {}), ...Object.fromEntries((chapter.script.extras || []).map(extra => [extra.name, extra.look])) }).slice(-20)),
+    extras: keepPeople(story.extras, chapter.script.extras),
     marks: [...(story.marks || []), ...(chapter.script.consequences || []).map(text => ({ n: chapter.n, text }))].slice(-30),
     ...(chapter.script.ledger ? { ledger: chapter.script.ledger } : {}),
     ...(story.novel && chapter.script.memory ? { novel: { ...story.novel, memory: chapter.script.memory, ...(chapter.script.atlas?.map ? { atlas: chapter.script.atlas.map } : {}) } } : {}),
@@ -1088,6 +1088,33 @@ async function runRepaint({ owner, log }, n = null, only = null, wish = '') {
   return { chapter: chapter.n, repainted: images.filter(Boolean).length };
 }
 
+// Everyone who is not a lead, by name, with the look they were first given: a look is never
+// replaced by a later chapter's (that is how Mera changed face from chapter to chapter).
+export function keepPeople(known = {}, extras = []) {
+  const out = { ...(known || {}) };
+  const have = new Set(Object.keys(out).map(name => name.toLowerCase()));
+  for (const extra of extras || []) if (extra?.name && extra?.look && !have.has(extra.name.toLowerCase())) { out[extra.name] = extra.look; have.add(extra.name.toLowerCase()); }
+  return Object.fromEntries(Object.entries(out).slice(-40));
+}
+// The latest other chapter whose pictures show these people: its sheet goes to the painter so
+// someone without a cast-sheet entry keeps their face. One sheet at most, and never the chapter
+// already sent as the previous one.
+function peopleReference(story, chapter, names, skip = []) {
+  if (!names.length) return [];
+  const where = ['top left', 'top right', 'bottom left', 'bottom right'];
+  for (let n = (story.current || chapter.n) ; n >= 1; n -= 1) {
+    if (n === chapter.n || skip.includes(n)) continue;
+    const other = loadChapter(SID(), n);
+    if (!other?.grid || !other.script?.panels) continue;
+    const pictured = other.script.panels.map((panel, index) => (panel.picture && other.images?.[index] ? index : -1)).filter(index => index >= 0).slice(0, 4);
+    const k = pictured.findIndex(index => names.some(name => namedIn(other.script.panels[index].picture, name)));
+    if (k < 0) continue;
+    const who = names.filter(name => namedIn(other.script.panels[pictured[k]].picture, name));
+    const art = artReference(other.grid, `chapter ${n}'s pictures, for ${who.join(' and ')}`);
+    return art.length ? [{ ...art[0], who, cell: where[k], n }] : [];
+  }
+  return [];
+}
 const sheetReference = story => {
   if (!story.sheet) return [];
   try { return [{ bytes: readFileSync(join(storyDir(SID()), 'img', story.sheet.file)), mediaType: story.sheet.mediaType, file: story.sheet.file, what: 'the cast sheet' }]; } catch { return []; }
@@ -1183,11 +1210,17 @@ async function paintNovel(story, chapter, fail, log) {
   const previous = chapter.n > 1 ? loadChapter(SID(), chapter.n - 1) : null;
   const sheet = sheetReference(story);
   const before = previous?.grid ? artReference(previous.grid, 'the previous chapter\'s pictures') : [];
-  const prompt = gridPrompt({ look: story.look, cast: story.cast || [], pictures: pictured.map(index => { const panel = chapter.script.panels[index]; const told = chapter.level && panel.stage ? stageBrief(chapter.level, panel.stage, { size: panel.shot?.size || 'wide', picture: panel.picture }).slice(1).map(line => line.replace(/^- /, '')).join(' ').slice(0, 500) : ''; return told ? `${panel.picture} Positions: ${told}` : panel.picture; }), sheet: sheet.length > 0, previous: before.length > 0 });
+  const extras = Object.entries(keepPeople(story.extras, chapter.script.extras)).map(([name, look]) => ({ name, look }));
+  const shown = extras.filter(extra => pictured.some(index => namedIn(chapter.script.panels[index].picture, extra.name))).map(extra => extra.name);
+  // People also in the previous chapter's pictures are already covered by that reference.
+  const inPrevious = previous?.grid ? shown.filter(name => (previous.script?.panels || []).some((panel, index) => panel.picture && previous.images?.[index] && namedIn(panel.picture, name))) : [];
+  const earlier = peopleReference(story, chapter, shown.filter(name => !inPrevious.includes(name)), previous?.grid ? [previous.n] : []);
+  const prompt = gridPrompt({ look: story.look, cast: story.cast || [], extras, earlier, pictures: pictured.map(index => { const panel = chapter.script.panels[index]; const told = chapter.level && panel.stage ? stageBrief(chapter.level, panel.stage, { size: panel.shot?.size || 'wide', picture: panel.picture }).slice(1).map(line => line.replace(/^- /, '')).join(' ').slice(0, 500) : ''; return told ? `${panel.picture} Positions: ${told}` : panel.picture; }), sheet: sheet.length > 0, previous: before.length > 0 });
+  if (earlier.length) traceNote('Reference for people off the cast sheet', `${earlier[0].who.join(' and ')} ${earlier[0].who.length > 1 ? 'were' : 'was'} last pictured in chapter ${earlier[0].n} (${earlier[0].cell}); that sheet goes to the painter so they keep their look.`, null, 'paint');
   pictured.forEach(index => panelStage(index, 'painting'));
   let art;
   try {
-    art = await paint({ step: 'paint', prompt, references: [...sheet, ...before], aspectRatio: '16:9', resolution: '2K', tag: { grid: true, panels: pictured.map(index => index + 1) } });
+    art = await paint({ step: 'paint', prompt, references: [...sheet, ...before, ...earlier.map(({ who, cell, n, ...image }) => image)], aspectRatio: '16:9', resolution: '2K', tag: { grid: true, panels: pictured.map(index => index + 1), ...(earlier.length ? { people: earlier[0].who } : {}) } });
   } catch (error) {
     if (error instanceof LeaseLost) throw error;
     fail('paint', error);
@@ -1208,7 +1241,7 @@ async function paintNovel(story, chapter, fail, log) {
   markCall(art.span, { file, verdict: 'kept', why: `One sheet of ${pictured.length} pictures, cut apart for pages ${pictured.map(index => index + 1).join(', ')}.` });
   // One cheap look at the whole sheet picks each picture's moving effects (weather, embers, glare,
   // running water), so the pages keep the comic's immersion for about a third of a cent.
-  const seen = await lookSheet(art, pictured.length, story.cast || [], { entries: chapter.script.index || [], pictured });
+  const seen = await lookSheet(art, pictured.length, [...(story.cast || []), ...extras.filter(extra => shown.includes(extra.name))], { entries: chapter.script.index || [], pictured });
   chapter.visions = chapter.script.panels.map((_, index) => ({ subjects: [], anatomy: [], skipped: true, ...(seen?.[pictured.indexOf(index)] || {}) }));
   chapter.grid = { file, mediaType: art.mediaType };
   chapter.images = images;
@@ -4102,7 +4135,7 @@ async function writeNovel(story, chapter) {
   const script = {
     novel: true, title: written.title || `Chapter ${chapter.n}`, prose: written.prose, words: written.words, review: written.review,
     panels: adapted.panels, questions: adapted.questions, options: [], kind: adapted.kind, state: adapted.state,
-    facts: adapted.facts, consequences: adapted.consequences, extras: [], layout: 'wide-top', memory: kept.memory,
+    facts: adapted.facts, consequences: adapted.consequences, extras: adapted.extras || [], layout: 'wide-top', memory: kept.memory,
     ...(mapped.atlas ? { atlas: mapped.atlas } : {}),
     ...(staged.level ? { panels: staged.panels, changes: staged.changes } : {}),
     index: indexed.index || [],
@@ -4129,7 +4162,7 @@ async function indexPages(story, panels, n) {
 // The page cut (a mid-price model) and the cut checker behind it (strong): the checker compares
 // the pages with the prose and rewrites a page a reader would misread.
 async function cutChecked(bible, prose, { n, last }) {
-  const adapted = await adaptChapter(bible, prose, { n, last });
+  const adapted = await adaptChapter(bible, prose, { n, last, people: loadStory(SID())?.extras || {} });
   const checked = await checkCut(prose, adapted.panels, { n });
   const fixed = checked.problems.filter(item => item.fixed);
   if (checked.span) markCall(checked.span, checked.problems.length
@@ -4307,6 +4340,25 @@ export async function retitleNovelChapter({ chapter: n = null, title = '', openi
   return { chapter: chapter.n, title: named, opened: script !== chapter.script, cost };
 }
 
+// Director: see or set the fixed looks of people who are not leads (story.extras). A look given
+// here replaces the old one (unlike a chapter's, which only adds new names); an empty look
+// removes the name. GET-like with no body.
+export function novelPeople({ people = null } = {}) {
+  const story = loadStory(SID());
+  if (!story) throw bad('No story.', 404);
+  if (people && typeof people === 'object') {
+    const extras = { ...(story.extras || {}) };
+    for (const [raw, look] of Object.entries(people)) {
+      const name = text(raw, 60); if (!name) continue;
+      const same = Object.keys(extras).find(key => key.toLowerCase() === name.toLowerCase());
+      if (same) delete extras[same];
+      if (text(look, 300)) extras[name] = text(look, 300);
+    }
+    saveStory({ ...loadStory(SID()), extras: Object.fromEntries(Object.entries(extras).slice(-40)) });
+  }
+  return { people: loadStory(SID()).extras || {} };
+}
+
 export async function readaptNovelChapter({ chapter: n = null } = {}) {
   const story = loadStory(SID());
   if (!story?.novel?.bible) throw bad('This story is not written prose first.', 400);
@@ -4322,8 +4374,9 @@ export async function readaptNovelChapter({ chapter: n = null } = {}) {
       const mapped = await drawAtlas(story.novel.bible, atlasBefore(story, chapter.n), adapted.panels, chapter.n);
       const again = loadChapter(SID(), chapter.n);
       if (hasVotes(again)) throw bad('Readers voted while the chapter was being cut.', 409);
-      const script = { ...again.script, panels: adapted.panels, questions: adapted.questions, kind: adapted.kind || again.script.kind, state: adapted.state, facts: adapted.facts, consequences: adapted.consequences, ...(mapped.atlas ? { atlas: mapped.atlas } : {}) };
+      const script = { ...again.script, panels: adapted.panels, questions: adapted.questions, kind: adapted.kind || again.script.kind, state: adapted.state, facts: adapted.facts, consequences: adapted.consequences, extras: adapted.extras || [], ...(mapped.atlas ? { atlas: mapped.atlas } : {}) };
       saveChapter(SID(), { ...again, script, images: adapted.panels.map(() => null), visions: adapted.panels.map(() => null), readaptedAt: iso() });
+      if (again.state === 'open' && adapted.extras?.length) { const latest = loadStory(SID()); saveStory({ ...latest, extras: keepPeople(latest.extras, adapted.extras) }); }
       if (mapped.atlas && again.state === 'open') { const latest = loadStory(SID()); saveStory({ ...latest, novel: { ...latest.novel, atlas: mapped.atlas.map } }); }
       return { ok: true, chapter: chapter.n, pages: adapted.panels.length, cost: adapted.cost + mapped.cost };
     }

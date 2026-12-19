@@ -178,6 +178,7 @@ export function startStub({ batchFail = false, fail = () => false, anatomy = () 
           pages: [{ text: 'Ines weighed the saffron twice and did not like the answer. '.repeat(6), lines: [{ speaker: 'Ines Var', text: 'Light by three grains.' }], picture: 'The barge at dawn, Ines Var at her scale under an oilcloth awning.', shape: 'wide' }, { text: 'The merchant walked off along the pier.', lines: [], picture: '' }, { text: 'Rain came.', lines: [{ speaker: 'Ines Var', text: 'You cheated me.', side: 'left' }, { speaker: 'Merchant', text: 'Prove it.', side: 'right' }, { speaker: 'Ines Var', text: 'I will.', side: 'left' }], picture: 'Ines and the merchant face each other under the awning, rain.', talk: true, after: 'He walked off without the saffron.' }, { text: 'She did not like the answer.', lines: [], picture: 'A third picture that is over budget.' }],
           questions: [1, 2, 3].map(q => ({ about: `Question ${q}?`, options: [1, 2, 3].map(o => ({ label: `Answer ${q}.${o}` })) })),
           kind: 'a day at work', when: 'dusk, day 1', weather: 'rain', facts: ['The merchant cheats.'], consequences: [],
+          people: [{ name: 'Merchant', look: 'A stout man of fifty, bald, in a mustard-yellow coat.' }],
         };
         return reply(200, { id: 'gen-nadapt', model: body.model, choices: [{ message: { content: JSON.stringify(adapted) } }], usage: { cost: 0.005 } });
       }
