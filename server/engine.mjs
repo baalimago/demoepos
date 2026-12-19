@@ -218,6 +218,10 @@ export function advance() {
   if (!config.openrouterKey) return [];
   let story = loadStory(SID());
   if (!story) {
+    // 2026-12-19: during a deploy the story file read as missing for a moment (another instance
+    // was renaming it into place) and this created the seed story over The Cold Tin. A folder
+    // that holds a story file or any chapter is never seeded again; the next tick reads it afresh.
+    if (existsSync(join(storyDir(SID()), 'story.json')) || existsSync(join(storyDir(SID()), 'chapters'))) return [];
     // Two instances may both see "no story": only the one that wins the claim creates it.
     if (!claim(join(storyDir(SID()), 'claims', 'create'))) return [];
     story = createStory();
@@ -4385,6 +4389,30 @@ export async function retitleNovelChapter({ chapter: n = null, title = '', openi
 // Director: see or set the fixed looks of people who are not leads (story.extras). A look given
 // here replaces the old one (unlike a chapter's, which only adds new names); an empty look
 // removes the name. GET-like with no body.
+// Director: put a story back from copies (the 2026-12-19 accident). `peek` lists what the
+// folder holds; `chapter` writes one chapter file as given (a missing grid is found in img/ by
+// its pictures' names); `story` writes story.json. Nothing is painted or written by a model.
+export function restoreStory({ peek = false, chapter = null, story = null } = {}) {
+  const dir = storyDir(SID());
+  if (chapter && Number(chapter.n) > 0) {
+    const fixed = { ...chapter, n: Math.floor(Number(chapter.n)) };
+    if (!fixed.grid) {
+      const first = (fixed.images || []).find(Boolean);
+      const base = first?.file ? first.file.replace(/-p\d+\.[a-z]+$/, '') : null;
+      let files = [];
+      try { files = readdirSync(join(dir, 'img')); } catch {}
+      const grid = base ? files.find(name => name.startsWith(`${base}.`)) : null;
+      if (grid) fixed.grid = { file: grid, mediaType: MEDIA[grid.split('.').pop()] || 'image/png' };
+    }
+    saveChapter(SID(), fixed);
+  }
+  if (story && story.id === SID() && story.title) saveStory(story);
+  const chapters = [];
+  for (let n = 1; n <= 40; n += 1) { const one = loadChapter(SID(), n); if (one) chapters.push({ n, title: one.script?.title || null, state: one.state, novel: Boolean(one.script?.novel), images: (one.images || []).filter(Boolean).length, grid: one.grid?.file || null }); }
+  const now = loadStory(SID());
+  return { story: now ? { title: now.title, current: now.current, status: now.status } : null, chapters, peek: Boolean(peek) };
+}
+
 export function novelPeople({ people = null, drawn = null } = {}) {
   const story = loadStory(SID());
   if (!story) throw bad('No story.', 404);
