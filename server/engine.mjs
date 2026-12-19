@@ -3079,6 +3079,8 @@ export function directorView() {
       tagline: story.tagline || '',
       look: story.look || '', backstory: story.backstory || null, objective: story.objective || null, stakes: story.stakes || null, opposition: story.opposition || null, rules: story.rules || [], world: story.world || [], premise: story.premise || null,
       cast: story.cast || [], resumeTo: story.resumeTo || null,
+      // Everyone else in the story, with the look their first drawing fixed and its cut-out.
+      people: Object.entries(story.extras || {}).map(([name, look]) => ({ name, look, firstDrawn: story.drawn?.[name] || null, portrait: story.portraits?.[name] ? `/media/${SID()}/${story.portraits[name].file}` : null })),
       id: story.id, title: story.title, status: story.status, error: story.error || story.setupError || null, current: story.current,
       totalChapters: story.totalChapters, pollMinutes: story.pollMinutes, pollStyle: styleOf(story), pipeline: pipelineOf(story), review: Boolean(story.review), direction: story.direction || '', genre: genreOf(story), genres: GENRE_IDS.map(id => ({ id, label: GENRES[id].label, detail: GENRES[id].detail })),
       nextNote: story.nextNote || '', facts: story.facts, spendUsd: costSummary().totalUsd, sheet: story.sheet ? `${media(story.sheet)}?v=${Date.parse(story.createdAt)}` : null, createdAt: story.createdAt, audio: story.audio ? { ...story.audio, src: media(story.audio) } : null, state: story.state || null, audioError: story.audioError || null, soundNote: story.soundNote || '',
@@ -4193,7 +4195,7 @@ async function writeNovel(story, chapter) {
   if (Object.keys(done).length) traceNote('Kept from the last attempt', `${Object.keys(done).map(key => ({ written: 'the prose (written, edited, revised)', adapted: 'the pages (cut and checked)', indexed: 'the index entries', kept: 'the reader\'s memory', mapped: 'the map', staged: 'the floor plan and staging' }[key] || key)).join(', ')} come from the attempt before; they are not paid for again.`);
   // The editor and the page cut run on their own jobs' models (Models tab), not the writer's.
   const reused = value => ({ ...value, cost: 0 });
-  const written = done.written ? reused(done.written) : keep('written', await writeChapterProse(novel.bible, { n: chapter.n, memory: novel.memory, previous: previous?.script?.prose ? tailOf(previous.script.prose) : '', audience: novel.audience, genre: story.genre || null, events, model, geography }));
+  const written = done.written ? reused(done.written) : keep('written', await writeChapterProse(novel.bible, { n: chapter.n, memory: novel.memory, previous: previous?.script?.prose ? tailOf(previous.script.prose) : '', audience: novel.audience, genre: story.genre || null, events, model, geography, people: story.extras || {} }));
   const last = isLast(story, chapter.n);
   const adapted = done.adapted ? reused(done.adapted) : keep('adapted', await cutChecked(novel.bible, written.prose, { n: chapter.n, last }));
   const kept = done.kept ? reused(done.kept) : keep('kept', await keepMemory(written.prose, { n: chapter.n, title: written.title, memory: novel.memory, model: CHEAP_MODEL }));
