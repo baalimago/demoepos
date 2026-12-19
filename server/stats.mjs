@@ -4,7 +4,7 @@
 //    chapter (each reader dated by their latest read), favourites in Postgres;
 //  - telemetry in Postgres (server/telemetry.mjs), from 0.89.0 on: `hits` (one row per page load,
 //    read, vote, comment, suggestion) for the per-day charts, and `visitors` (running totals per
-//    network address, 0.90.0) for the paginated leaderboard.
+//    network address, 0.91.0) for the paginated leaderboard.
 // Old votes only kept a hash per network; a listed address is hashed the same way to find them.
 import { readdirSync } from 'node:fs';
 import { join } from 'node:path';
