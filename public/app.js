@@ -356,9 +356,6 @@ function drawView() {
   pager.hidden = chapters.length < 2;
   const dots = $('dots');
   const furthest = archive ? chapters.length : readNote(story.key)?.read || shown;
-  $('progress').hidden = chapters.length < 2;
-  $('progress').firstChild.style.width = `${chapters.length ? (shown / chapters.length) * 100 : 0}%`;
-  $('progress').setAttribute('aria-valuemax', String(chapters.length)); $('progress').setAttribute('aria-valuenow', String(shown));
   dots.replaceChildren(...chapters.map(chapter => {
     const item = el('li');
     const button = el('button', `${chapter.n === shown ? 'on' : ''}${chapter.n > furthest ? ' unread' : ''}`.trim(), String(chapter.n));
@@ -384,6 +381,7 @@ function drawView() {
     startReveal();
     article.querySelectorAll('.die').forEach(die => rollWatch.observe(die));
   }
+  readBar();
 
   const newest = shown === chapters.length;
   const founding = $('genesis');
@@ -982,6 +980,27 @@ function setTalk(figure, at) {
 }
 const talkAhead = figure => talkCount(figure) > 0 && talkAt(figure) < talkCount(figure);
 const talkBehind = figure => talkCount(figure) > 0 && talkAt(figure) > 0;
+
+// ---- how far into the chapter (Lorentz 2026-12-19) ---------------------------------------
+// The thin bar at the top fills as the reader scrolls toward the end of the chapter: empty with
+// the first picture in view, full when the last page's foot reaches the bottom of the window.
+var readTick = 0; // var: render() can run before this line is reached
+function readBar() {
+  readTick = 0;
+  const bar = $('progress'), article = $('chapter'), all = article && !article.hidden ? [...article.querySelectorAll('.panel')] : [];
+  bar.hidden = !all.length;
+  if (!all.length) return;
+  const first = all[0].getBoundingClientRect(), last = all[all.length - 1].getBoundingClientRect();
+  const start = Math.max(0, first.top + scrollY - innerHeight * 0.25), end = last.bottom + scrollY - innerHeight;
+  const part = end <= start ? (scrollY >= end ? 1 : 0) : Math.min(1, Math.max(0, (scrollY - start) / (end - start)));
+  bar.firstChild.style.transform = `scaleX(${part.toFixed(4)})`;
+  bar.setAttribute('aria-valuenow', String(Math.round(part * 100)));
+}
+const queueReadBar = () => { if (!readTick) readTick = requestAnimationFrame(readBar); };
+addEventListener('scroll', queueReadBar, { passive: true });
+addEventListener('resize', queueReadBar);
+// Pictures load and panels open after the first draw, and each changes the chapter's length.
+if ('ResizeObserver' in window) new ResizeObserver(queueReadBar).observe($('chapter'));
 
 // ---- scroll reading (picture-book chapters) -------------------------------------------------
 // Lorentz 2026-12-13: scrolling and the arrow keys are the same step, and things reveal as you
