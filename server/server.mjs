@@ -304,7 +304,7 @@ async function account(req, res, pathname) {
 // The director's API. What each action needs, as a permission: roles are sets of these
 // (db/migrations/001_iam.sql), so who may do what is data, not code.
 const DESK = {
-  dials: 'story.direct', 'genre/preview': 'story.direct', 'novel/draft': 'story.generate', 'novel/start': 'story.restart', 'novel/readapt': 'story.generate', 'novel/retitle': 'story.direct', 'novel/people': 'story.direct', restore: 'story.restart', 'archive/show': 'story.direct', 'novel/effects': 'story.direct', 'novel/index': 'story.direct', 'novel/atlas': 'story.generate', 'novel/levels': 'story.generate', models: 'story.direct', 'draft/save': 'story.direct', 'draft/publish': 'story.direct', option: 'story.direct', pause: 'story.direct', resume: 'story.direct',
+  dials: 'story.direct', 'genre/preview': 'story.direct', 'novel/draft': 'story.generate', 'novel/start': 'story.restart', 'novel/readapt': 'story.generate', 'novel/retitle': 'story.direct', 'novel/people': 'story.direct', 'novel/portrait': 'story.direct', restore: 'story.restart', 'archive/show': 'story.direct', 'novel/effects': 'story.direct', 'novel/index': 'story.direct', 'novel/atlas': 'story.generate', 'novel/levels': 'story.generate', models: 'story.direct', 'draft/save': 'story.direct', 'draft/publish': 'story.direct', option: 'story.direct', pause: 'story.direct', resume: 'story.direct',
   'soundtrack/remove': 'story.direct', 'genesis/close': 'story.direct', 'pitch/count': 'story.direct', 'pitch/proceed': 'story.direct', 'pitch/reroll': 'story.direct',
   generate: 'story.generate', 'draft/rewrite': 'story.generate', repaint: 'story.generate', trial: 'story.generate', bench: 'story.generate', 'cast/sheets': 'story.generate', soundtrack: 'story.generate', 'chapter/rewrite': 'story.generate', relayout: 'story.generate',
   restart: 'story.restart', letters: 'story.letter', effect: 'story.letter', level: 'story.direct',
@@ -437,6 +437,7 @@ async function admin(req, res, pathname) {
     case 'novel/readapt': return send(res, 200, await engine.readaptNovelChapter(body));
     case 'novel/retitle': return send(res, 200, await engine.retitleNovelChapter(body));
     case 'novel/people': return send(res, 200, engine.novelPeople(body));
+    case 'novel/portrait': return send(res, 200, engine.novelPortrait(body));
     case 'restore': return send(res, 200, engine.restoreStory(body));
     case 'novel/atlas': return send(res, 200, await engine.drawNovelAtlas(body));
     case 'novel/levels': return send(res, 200, await engine.stageNovelChapter(body));
