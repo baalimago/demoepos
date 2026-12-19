@@ -747,8 +747,9 @@ body.arranging .page-art .say { opacity: .95; cursor: grab; outline: 2px dashed 
 .ix-pin:hover .ix-label, .ix-pin:focus-visible .ix-label { opacity: 1; }
 .panel.later .ix-pin { visibility: hidden; }
 .index-sheet { width: min(560px, 96vw); }
-.index-list { max-height: 62vh; overflow-y: auto; padding-right: 4px; }
-.index-entry { padding: 10px 12px; margin: 0 -12px; border-left: 3px solid transparent; }
+.index-list { max-height: 62vh; overflow-y: auto; }
+/* No negative margins: an entry is exactly as wide as the list, so the list never scrolls sideways. */
+.index-entry { padding: 10px 12px 10px 11px; border-left: 3px solid transparent; overflow-wrap: anywhere; }
 .index-entry.on { border-left-color: var(--accent); background: rgba(255, 255, 255, .55); }
 .sheet .index-term { margin: 0 0 4px; font: 700 18px/1.25 "Iowan Old Style", Palatino, Georgia, serif; letter-spacing: 0; text-transform: none; }
 .index-also, .index-where { margin: 0 0 4px; font-size: 12.5px; color: #5a5040; }
