@@ -192,3 +192,22 @@ export function cutGrid(bytes, { rows = 2, cols = 2, aspect = 16 / 9, quality = 
   }
   return cells;
 }
+
+// A cut-out of one part of a picture (box = [x0, y0, x1, y1] as fractions), grown by `pad` of its
+// size on every side and kept inside the picture, at most `max` px on its long side. Used for the
+// portrait of a character off the cast sheet, cut from the picture that first drew them.
+export function cropBox(bytes, box, { pad = 0.12, max = 768, quality = 90 } = {}) {
+  const image = pixelsOf(bytes);
+  if (!image || !Array.isArray(box) || box.length !== 4 || !box.every(Number.isFinite)) return null;
+  const { width, height, data } = image;
+  const [a, b, c, d] = box.map(v => Math.max(0, Math.min(1, v)));
+  if (c - a < 0.02 || d - b < 0.02) return null;
+  const px = (c - a) * pad, py = (d - b) * pad;
+  const x0 = Math.floor(Math.max(0, a - px) * width), y0 = Math.floor(Math.max(0, b - py) * height);
+  const x1 = Math.ceil(Math.min(1, c + px) * width), y1 = Math.ceil(Math.min(1, d + py) * height);
+  const cropW = x1 - x0, cropH = y1 - y0;
+  const scale = Math.min(1, max / Math.max(cropW, cropH));
+  const outW = Math.max(1, Math.round(cropW * scale)), outH = Math.max(1, Math.round(cropH * scale));
+  const pixels = resample(data, width, x0, y0, cropW, cropH, outW, outH);
+  return { bytes: Buffer.from(encode({ data: pixels, width: outW, height: outH }, quality).data), w: outW, h: outH };
+}

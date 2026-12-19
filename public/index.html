@@ -7,12 +7,14 @@
 <meta name="description" content="A comic you steer. Readers vote on what the heroes do, the dice decide how it goes, and the next chapter is written and painted from the result.">
 <title>Demoepos</title>
 <!-- share:end -->
-<meta name="theme-color" content="#0c1826">
+<meta name="theme-color" content="#14110d">
 <link rel="icon" href="/icon.svg" type="image/svg+xml">
 <link rel="icon" href="/favicon-32.png" type="image/png" sizes="32x32">
 <link rel="apple-touch-icon" href="/apple-touch-icon.png">
 <link rel="manifest" href="/manifest.webmanifest">
 <link rel="stylesheet" href="/style.css">
+<link rel="stylesheet" href="/book.css">
+<link rel="preload" href="/fonts/eb-garamond-latin-400-normal.woff2" as="font" type="font/woff2" crossorigin>
 <script>
 // A first visit to the front page starts on the welcome page (/welcome), once. Chapter links
 // and readers who have been here before (a saved place or the welcome flag) go straight in.
@@ -92,6 +94,7 @@ try {
   </nav>
 
   <details class="keys" id="keys"><summary>Keys</summary><p><kbd>←</kbd> <kbd>→</kbd> or <kbd>A</kbd> <kbd>D</kbd> previous and next panel, then chapter · <kbd>Home</kbd> <kbd>End</kbd> first and latest · <kbd>R</kbd> replay the chapter panel by panel · <kbd>F</kbd> full screen · <kbd>Space</kbd> or <kbd>S</kbd> reveal the next panel, <kbd>W</kbd> hide it again · click a picture to hide its text · swipe sideways on a phone</p></details>
+  <section class="prologue" id="prologue" hidden aria-label="Before chapter one"><h2>Before chapter one</h2><p id="prologue-text"></p></section>
   <article class="chapter" id="chapter" hidden></article>
   <nav class="onward" id="onward" hidden aria-label="Continue reading"></nav>
   <section class="press" id="press" hidden></section>

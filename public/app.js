@@ -290,7 +290,12 @@ function apply(next) {
   view = next;
   clockSkew = Date.parse(next.time) - Date.now();
   const count = next.chapters.length;
-  if (count && !shown && !archive) {
+  if (count && !shown && archive) {
+    // An archived story is finished: it opens at its beginning, never at its last chapter
+    // (Lorentz 2026-12-19), and nothing new arrives to follow.
+    shown = 1;
+    follow = false;
+  } else if (count && !shown && !archive) {
     // Arriving without a chapter in the address: a new reader starts at chapter 1; a returning
     // one continues where they stopped, or at the first chapter that came out since.
     const note = readNote(next.story.key);
@@ -301,7 +306,7 @@ function apply(next) {
   // foot of the old chapter): it starts at its top, on its first panel, and the address follows
   // (Lorentz 2026-12-14). The jump is instant so no page further down counts as reached.
   // A reader who opened the newest chapter by its address follows the story too.
-  if (!before && count && shown === count) follow = true;
+  if (!before && count && shown === count && !archive) follow = true;
   const arrived = before > 0 && count > before && shown === count && !archive;
   if (arrived && linked() && linked() !== count) history.replaceState(null, '', `/chapter/${count}`);
   if (count && !archive) writeNote(next.story.key, shown, count);
@@ -326,11 +331,18 @@ function drawView() {
     document.title = titled && location.pathname !== '/' ? `${story.title}, chapter ${titled.n}: ${titled.title}` : `${story.title} · Demoepos`;
     $('title').textContent = story.title;
     $('tagline').textContent = story.tagline;
-    const prologue = view.pitch ? '' : story.backstory || story.concept || ''; // the pitch shows it in full below
-    $('backstory').hidden = !prologue || shown > 1;
-    $('backstory').textContent = prologue;
+    // The pre-story (backstory, or the concept when a story has none). Some stories saved the
+    // word "None" for an empty backstory, so that counts as none.
+    const real = text => typeof text === 'string' && !/^\s*(none|null|n\/a)?\s*$/i.test(text) ? text : '';
+    const prologue = view.pitch ? '' : real(story.backstory) || real(story.concept); // the pitch shows it in full below
     // While a chapter is on the page the story comes first: everything about the story folds away.
     const reading = Boolean(chapters.length) && !view.pitch && !genesis;
+    // Before any chapter it sits on the cover; once reading, it opens chapter 1 above the page,
+    // so a reader starting the story learns the world first (Lorentz 2026-12-19).
+    $('backstory').hidden = !prologue || reading;
+    $('backstory').textContent = prologue;
+    $('prologue').hidden = !prologue || !reading || shown !== 1;
+    $('prologue-text').textContent = prologue;
     if ($('about').dataset.reading !== String(reading)) { $('about').dataset.reading = String(reading); $('about').open = !reading; }
     $('about').classList.toggle('folded', reading);
     // ...and the comic is the first thing on the page: the story's name rides in the top bar

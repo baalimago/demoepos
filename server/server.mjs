@@ -304,7 +304,7 @@ async function account(req, res, pathname) {
 // The director's API. What each action needs, as a permission: roles are sets of these
 // (db/migrations/001_iam.sql), so who may do what is data, not code.
 const DESK = {
-  dials: 'story.direct', 'genre/preview': 'story.direct', 'novel/draft': 'story.generate', 'novel/start': 'story.restart', 'novel/readapt': 'story.generate', 'novel/retitle': 'story.direct', 'novel/people': 'story.direct', restore: 'story.restart', 'novel/effects': 'story.direct', 'novel/index': 'story.direct', 'novel/atlas': 'story.generate', 'novel/levels': 'story.generate', models: 'story.direct', 'draft/save': 'story.direct', 'draft/publish': 'story.direct', option: 'story.direct', pause: 'story.direct', resume: 'story.direct',
+  dials: 'story.direct', 'genre/preview': 'story.direct', 'novel/draft': 'story.generate', 'novel/start': 'story.restart', 'novel/readapt': 'story.generate', 'novel/retitle': 'story.direct', 'novel/people': 'story.direct', 'novel/portrait': 'story.direct', restore: 'story.restart', 'archive/show': 'story.direct', 'novel/effects': 'story.direct', 'novel/index': 'story.direct', 'novel/atlas': 'story.generate', 'novel/levels': 'story.generate', models: 'story.direct', 'draft/save': 'story.direct', 'draft/publish': 'story.direct', option: 'story.direct', pause: 'story.direct', resume: 'story.direct',
   'soundtrack/remove': 'story.direct', 'genesis/close': 'story.direct', 'pitch/count': 'story.direct', 'pitch/proceed': 'story.direct', 'pitch/reroll': 'story.direct',
   generate: 'story.generate', 'draft/rewrite': 'story.generate', repaint: 'story.generate', trial: 'story.generate', bench: 'story.generate', 'cast/sheets': 'story.generate', soundtrack: 'story.generate', 'chapter/rewrite': 'story.generate', relayout: 'story.generate',
   restart: 'story.restart', letters: 'story.letter', effect: 'story.letter', level: 'story.direct',
@@ -437,6 +437,7 @@ async function admin(req, res, pathname) {
     case 'novel/readapt': return send(res, 200, await engine.readaptNovelChapter(body));
     case 'novel/retitle': return send(res, 200, await engine.retitleNovelChapter(body));
     case 'novel/people': return send(res, 200, engine.novelPeople(body));
+    case 'novel/portrait': return send(res, 200, engine.novelPortrait(body));
     case 'restore': return send(res, 200, engine.restoreStory(body));
     case 'novel/atlas': return send(res, 200, await engine.drawNovelAtlas(body));
     case 'novel/levels': return send(res, 200, await engine.stageNovelChapter(body));
@@ -463,6 +464,7 @@ async function admin(req, res, pathname) {
     case 'pause': engine.setPaused(true); break;
     case 'resume': engine.setPaused(false); nudge(true); break;
     case 'restart': engine.restartStory(body); nudge(true); break;
+    case 'archive/show': engine.setArchiveShown(body.id, body.shown === true); break;
     case 'genesis/close': job = engine.closeGenesisNow(); break;
     case 'pitch/count': job = engine.settlePitch(null); break;
     case 'pitch/proceed': job = engine.settlePitch('proceed'); break;
@@ -518,9 +520,12 @@ export function createServer() {
         return send(res, 200, publicView(reader));
       }
       if (pathname === '/api/me' || pathname.startsWith('/api/account/') || pathname === '/api/favorite' || pathname.startsWith('/api/comment') || pathname.startsWith('/auth/')) return await account(req, res, pathname);
-      if (pathname === '/api/archive' && req.method === 'GET') return send(res, 200, { stories: listArchive() });
+      if (pathname === '/api/archive' && req.method === 'GET') return send(res, 200, { stories: listArchive().filter(story => !story.hidden).map(({ hidden, ...story }) => story) });
       const old = pathname.match(/^\/api\/archive\/(archive-[0-9]{14})$/);
-      if (old && req.method === 'GET') return (found => found ? send(res, 200, found) : send(res, 404, { error: 'Unknown story' }))(archiveView(old[1]));
+      if (old && req.method === 'GET') {
+        const staff = engine.archiveHidden(old[1]) && iam.can(await iam.sessionOf(req).catch(() => null), 'desk.view');
+        return (found => found ? send(res, 200, found) : send(res, 404, { error: 'Unknown story' }))(archiveView(old[1], { staff }));
+      }
       // The suggestion box: anyone may write to the makers; limited per network address.
       if (pathname === '/api/suggestion') {
         if (req.method !== 'POST') return send(res, 405, { error: 'POST only' }, { allow: 'POST' });
