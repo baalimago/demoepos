@@ -45,3 +45,11 @@
 .pager span { color: var(--muted); padding: 0 6px; }
 .find-row select { width: auto; }
 .stat-table th .link { font: inherit; letter-spacing: inherit; text-transform: inherit; padding: 0; }
+.leaf-pager { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 16px; margin-top: 14px; padding-top: 12px; border-top: 1px solid var(--rule); }
+.leaf-pager .span { color: var(--muted); font-variant-numeric: tabular-nums; font-size: 15px; }
+.leaf-pager .pages { display: flex; align-items: baseline; gap: 2px; }
+.desk .leaf-pager button.pg { min-height: 36px; min-width: 36px; padding: 4px 8px; border: 0; border-bottom: 2px solid transparent; border-radius: 0; background: none; color: var(--text-soft); font: 400 17px/1 var(--serif); font-variant-numeric: oldstyle-nums; letter-spacing: 0; }
+.desk .leaf-pager button.pg:hover:not(:disabled) { color: var(--lamp); border-bottom-color: var(--gilt-line); }
+.desk .leaf-pager button.pg.on { color: var(--gold); border-bottom-color: var(--gold); font-weight: 600; }
+.desk .leaf-pager button.pg:disabled { opacity: .3; }
+.leaf-pager .gap { color: var(--faint); padding: 0 4px; }

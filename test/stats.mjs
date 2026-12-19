@@ -110,6 +110,21 @@ try {
   assert.equal((await board('who=people&sort=pages&size=10&page=2')).rows.length, 5);
   assert.equal((await board('who=people&page=99&size=10')).page, 2);
   assert.equal((await board('size=5000')).size, 100);
+  assert.equal((await board('')).size, 15); // the top 15 unless asked for more
+  // An address of a cloud provider is a machine, not a person, whatever its user agent says.
+  await fetch(`${base}/`, { headers: from('20.114.254.94') });
+  await sleep(300);
+  assert.ok(!(await board('who=people&size=100')).rows.some(row => row.address === '20.114.254.94'));
+  const machine = (await board('who=bots')).rows.find(row => row.address === '20.114.254.94');
+  assert.deepEqual({ cloud: machine?.cloud, bot: machine?.bot }, { cloud: 'Azure', bot: false });
+  // Rows from before the provider was looked up get it once the server starts.
+  const db = await import('../server/db.mjs');
+  await db.query("update visitors set cloud = null where address in ('20.114.254.94', '203.0.113.7')");
+  const { fillClouds } = await import('../server/telemetry.mjs');
+  assert.equal(await fillClouds(), 2);
+  assert.deepEqual((await db.many("select address, cloud from visitors where address in ('20.114.254.94', '203.0.113.7') order by 1")).map(row => row.cloud), ['Azure', '']);
+  const { cloudOf } = await import('../server/cloud.mjs');
+  assert.deepEqual(['2600:1900:0:3e05::1e', '::ffff:3.5.1.1', '2a01:4f8:1:2::3', '86.50.1.2', 'nonsense'].map(cloudOf), ['Google', 'AWS', 'Hetzner', null, null]);
   assert.equal((await board('sort=address;drop table users')).sort, 'requests');
   assert.ok(stats.telemetry.since && stats.telemetry.rows >= 6);
   console.log('ok: stats');

@@ -3,6 +3,7 @@
 import * as db from './db.mjs';
 import * as iam from './iam/iam.mjs';
 import { currentStoryKey } from './engine.mjs';
+import { cloudOf } from './cloud.mjs';
 
 const BOT = /bot|crawl|spider|slurp|preview|facebookexternalhit|embedly|whatsapp|telegram|discord|curl|wget|python|go-http|node-fetch|axios|headless|lighthouse|monitor|uptime|scan/i;
 export const cleanAddress = address => String(address || '').trim().toLowerCase().replace(/^::ffff:(?=\d+\.)/, '').slice(0, 64) || null;
@@ -25,13 +26,13 @@ export function record(kind, req, { address, reader = null, chapter = null, path
     if (!where) return;
     await db.tx(async t => {
       await t.query(`
-        insert into visitors as v (address, requests, pages, reads, votes, comments, suggestions, signups, bot, staff, agent, last_user_id)
-        values ($1, 1, ($2 = 'page')::int, ($2 = 'read')::int, ($2 = 'vote')::int, ($2 = 'comment')::int, ($2 = 'suggestion')::int, ($2 = 'signup')::int, $3, $4, $5, $6)
+        insert into visitors as v (address, requests, pages, reads, votes, comments, suggestions, signups, bot, staff, agent, last_user_id, cloud)
+        values ($1, 1, ($2 = 'page')::int, ($2 = 'read')::int, ($2 = 'vote')::int, ($2 = 'comment')::int, ($2 = 'suggestion')::int, ($2 = 'signup')::int, $3, $4, $5, $6, $7)
         on conflict (address) do update set requests = v.requests + 1, pages = v.pages + excluded.pages, reads = v.reads + excluded.reads,
           votes = v.votes + excluded.votes, comments = v.comments + excluded.comments, suggestions = v.suggestions + excluded.suggestions,
           signups = v.signups + excluded.signups, bot = v.bot or excluded.bot, staff = v.staff or excluded.staff,
-          agent = coalesce(excluded.agent, v.agent), last_user_id = coalesce(excluded.last_user_id, v.last_user_id), last_seen = now()`,
-        [where, kind, bot, staff, agent || null, user?.uid || null]);
+          agent = coalesce(excluded.agent, v.agent), last_user_id = coalesce(excluded.last_user_id, v.last_user_id), cloud = excluded.cloud, last_seen = now()`,
+        [where, kind, bot, staff, agent || null, user?.uid || null, cloudOf(where) || '']);
       if (kind === 'read' && key && n != null && (await t.query('insert into visitor_chapters (address, story, chapter) values ($1, $2, $3) on conflict do nothing', [where, cut(key, 40), n])).rowCount) {
         await t.query('update visitors set chapters_read = chapters_read + 1 where address = $1', [where]);
       }
@@ -41,4 +42,17 @@ export function record(kind, req, { address, reader = null, chapter = null, path
       }
     });
   }).catch(error => { if (process.env.TELEMETRY_DEBUG) console.error('telemetry', error.message); });
+}
+
+// Addresses logged before 0.92.0 have no provider yet: look them up once, a batch at a time.
+export async function fillClouds() {
+  if (!db.configured()) return 0;
+  let done = 0;
+  for (;;) {
+    const batch = await db.many('select address from visitors where cloud is null limit 500');
+    if (!batch.length) return done;
+    await db.query('update visitors v set cloud = x.cloud from unnest($1::text[], $2::text[]) as x(address, cloud) where v.address = x.address',
+      [batch.map(row => row.address), batch.map(row => cloudOf(row.address) || '')]);
+    done += batch.length;
+  }
 }

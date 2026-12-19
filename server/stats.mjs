@@ -88,7 +88,8 @@ export async function stats({ days: span = 30 } = {}) {
     `select to_char(at at time zone 'UTC', 'YYYY-MM-DD') as day,
        count(*) filter (where kind = 'page')::int as pages,
        count(distinct address)::int as visitors
-     from hits where at >= $1::date and not staff and not bot group by 1`, [since]);
+     from hits where at >= $1::date and not staff and not bot
+       and not exists (select 1 from visitors v where v.address = hits.address and v.cloud <> '') group by 1`, [since]);
   const first = (await rows('select min(at) as at, count(*)::int as n from hits'))[0] || {};
   const dayList = Array.from({ length: width }, (_, index) => new Date(Date.parse(since) + index * DAY).toISOString().slice(0, 10));
   const series = dayList.map(day => {
@@ -117,12 +118,13 @@ export async function stats({ days: span = 30 } = {}) {
 // Sorting uses the indexes of migration 007; the page is at most 100 rows, and only those rows
 // get their accounts and their votes from before logging (hashing an address per story).
 const SORTS = { requests: 'requests', pages: 'pages', chapters: 'chapters_read', reads: 'reads', votes: 'votes', comments: 'comments', suggestions: 'suggestions', accounts: 'accounts', last: 'last_seen', first: 'first_seen' };
-const WHO = { people: 'not bot and not staff', accounts: 'accounts > 0', bots: 'bot', desk: 'staff', all: 'true' };
-export async function visitorsPage({ sort = 'requests', who = 'people', find = '', page = 1, size = 50 } = {}) {
+// People: not a bot by its user agent, not from a cloud or hosting provider, not the desk.
+const WHO = { people: "not bot and not staff and coalesce(cloud, '') = ''", accounts: 'accounts > 0', bots: "(bot or coalesce(cloud, '') <> '') and not staff", desk: 'staff', all: 'true' };
+export async function visitorsPage({ sort = 'requests', who = 'people', find = '', page = 1, size = 15 } = {}) {
   if (!db.configured()) return { rows: [], total: 0, page: 1, pages: 0, size: 0, sort, who };
   const column = SORTS[sort] ? SORTS[sort] : 'requests';
   const filter = WHO[who] ? WHO[who] : WHO.people;
-  const per = Math.min(100, Math.max(10, Number(size) || 50));
+  const per = Math.min(100, Math.max(10, Number(size) || 15));
   const text = String(find || '').trim().toLowerCase().slice(0, 64);
   const params = [text];
   // An address that starts with the text, or an account used from it whose name or username has it.
@@ -132,7 +134,7 @@ export async function visitorsPage({ sort = 'requests', who = 'people', find = '
   const pages = Math.max(1, Math.ceil(total / per));
   const at = Math.min(pages, Math.max(1, Math.floor(Number(page) || 1)));
   const found = await db.many(
-    `select address, requests, pages, reads, chapters_read as "chaptersRead", votes, comments, suggestions, signups, accounts, bot, staff, agent,
+    `select address, requests, pages, reads, chapters_read as "chaptersRead", votes, comments, suggestions, signups, accounts, bot, staff, agent, nullif(cloud, '') as cloud,
        first_seen as "firstSeen", last_seen as "lastSeen",
        coalesce((select json_agg(json_build_object('id', u.id, 'name', u.display_name, 'username', u.username) order by va.last_seen desc)
          from (select * from visitor_accounts where address = visitors.address order by last_seen desc limit 3) va join users u on u.id = va.user_id), '[]') as "accountList"

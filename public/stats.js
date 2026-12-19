@@ -109,7 +109,7 @@ export function createStats({ h, api }) {
   }
 
   // The leaderboard by network address: sorted, filtered and paged by the server (/api/admin/visitors).
-  const V = { sort: 'requests', who: 'people', find: '', page: 1, size: 50, data: null, loading: false, error: '', key: '', timer: 0 };
+  const V = { sort: 'requests', who: 'people', find: '', page: 1, size: 15, data: null, loading: false, error: '', key: '', timer: 0 };
   const queryOf = () => `sort=${V.sort}&who=${V.who}&page=${V.page}&size=${V.size}&find=${encodeURIComponent(V.find.trim())}`;
   async function loadVisitors(force = false) {
     const key = queryOf();
@@ -126,22 +126,29 @@ export function createStats({ h, api }) {
     const cols = [['address', 'Network address'], ['requests', 'Requests'], ['pages', 'Pages'], ['chapters', 'Chapters read'], ['votes', 'Votes (logged)'], ['all', 'Votes (all time)'],
       ['comments', 'Comments'], ['suggestions', 'Suggestions'], ['accounts', 'Accounts'], ['first', 'First seen'], ['last', 'Last seen']];
     const sortable = new Set(['requests', 'pages', 'chapters', 'votes', 'comments', 'suggestions', 'accounts', 'first', 'last']);
-    const seg = h('div', { class: 'seg', role: 'group', 'aria-label': 'Who to show' }, [['people', 'People'], ['accounts', 'Signed in'], ['bots', 'Bots'], ['desk', 'The desk'], ['all', 'Everyone']].map(([value, label]) =>
+    const seg = h('div', { class: 'seg', role: 'group', 'aria-label': 'Who to show' }, [['people', 'People'], ['accounts', 'Signed in'], ['bots', 'Bots and clouds'], ['desk', 'The desk'], ['all', 'Everyone']].map(([value, label]) =>
       h('button', { type: 'button', class: V.who === value ? 'on' : '', 'aria-pressed': String(V.who === value), onclick: () => setV({ who: value, page: 1 }) }, label)));
     const find = h('input', { type: 'search', id: 'stats-find', placeholder: 'Address or account name', value: V.find, 'aria-label': 'Find an address or an account',
       oninput: event => { V.find = event.target.value; V.page = 1; clearTimeout(V.timer); V.timer = setTimeout(() => loadVisitors(), 250); } });
-    const size = h('select', { 'aria-label': 'Rows per page', onchange: event => setV({ size: Number(event.target.value), page: 1 }) }, [25, 50, 100].map(value => h('option', { value, selected: V.size === value }, `${value} a page`)));
-    const pager = page && page.pages > 1 ? h('nav', { class: 'pager', 'aria-label': 'Pages of addresses' },
-      h('button', { type: 'button', disabled: page.page <= 1, onclick: () => setV({ page: 1 }) }, 'First'),
-      h('button', { type: 'button', disabled: page.page <= 1, onclick: () => setV({ page: page.page - 1 }) }, 'Previous'),
-      h('span', {}, `Page ${n(page.page)} of ${n(page.pages)}`),
-      h('button', { type: 'button', disabled: page.page >= page.pages, onclick: () => setV({ page: page.page + 1 }) }, 'Next'),
-      h('button', { type: 'button', disabled: page.page >= page.pages, onclick: () => setV({ page: page.pages }) }, 'Last')) : null;
+    const size = h('select', { 'aria-label': 'Rows per page', class: 'size', onchange: event => setV({ size: Number(event.target.value), page: 1 }) }, [15, 50, 100].map(value => h('option', { value, selected: V.size === value }, `Top ${value}`)));
+    // Page numbers like a book's: the first, the last, and two either side of this one.
+    const pager = page && page.pages > 1 ? (() => {
+      const near = [...new Set([1, page.pages, ...[-2, -1, 0, 1, 2].map(step => page.page + step)])].filter(value => value >= 1 && value <= page.pages).sort((a, b) => a - b);
+      const items = [];
+      near.forEach((value, index) => { if (index && value - near[index - 1] > 1) items.push(h('span', { class: 'gap', 'aria-hidden': 'true' }, '…')); items.push(value); });
+      const go = (value, label, text, off) => h('button', { type: 'button', class: `pg${value === page.page && !text ? ' on' : ''}`, disabled: off, 'aria-label': label, 'aria-current': value === page.page && !text ? 'page' : null, onclick: () => setV({ page: value }) }, text || n(value));
+      return h('nav', { class: 'leaf-pager', 'aria-label': 'Pages of addresses' },
+        h('span', { class: 'span' }, `${n((page.page - 1) * page.size + 1)}–${n(Math.min(page.total, page.page * page.size))} of ${n(page.total)}`),
+        h('div', { class: 'pages' },
+          go(page.page - 1, 'Previous page', '‹', page.page <= 1),
+          items.map(item => (typeof item === 'number' ? go(item, `Page ${item}`) : item)),
+          go(page.page + 1, 'Next page', '›', page.page >= page.pages)));
+    })() : null;
     const rows = page?.rows || [];
     return h('section', { class: 'card', id: 'stats-people' },
       h('div', { class: 'card-head' }, h('h2', {}, 'By network address'), seg),
       h('p', { class: 'muted' }, data.telemetry.since
-        ? `Logged since ${when(data.telemetry.since)}. Click a column to rank by it. "Votes (all time)" also counts votes from before logging, found through the hash the vote limit kept for the same network. "Accounts" are the accounts signed in from that address.`
+        ? `Logged since ${when(data.telemetry.since)}. Click a column to rank by it. "Votes (all time)" also counts votes from before logging, found through the hash the vote limit kept for the same network. "Accounts" are the accounts signed in from that address. Bots (by browser name) and addresses of cloud and hosting providers are not counted as people.`
         : 'Nothing logged yet. Every page load, read, vote, comment and suggestion is logged with its network address from now on.'),
       h('div', { class: 'find-row' }, h('div', { class: 'find' }, find), size, page ? h('span', { class: 'muted' }, `${n(page.total)} address${page.total === 1 ? '' : 'es'}`) : null, V.loading ? h('span', { class: 'muted' }, 'Loading…') : null),
       V.error ? h('p', { class: 'alert' }, V.error) : null,
@@ -150,7 +157,7 @@ export function createStats({ h, api }) {
           h('thead', {}, h('tr', {}, cols.map(([key, label]) => h('th', { 'aria-sort': page.sort === key ? 'descending' : null },
             sortable.has(key) ? h('button', { class: 'link', type: 'button', onclick: () => setV({ sort: key, page: 1 }) }, label, page.sort === key ? ' ↓' : '') : label)))),
           h('tbody', {}, rows.map((row, index) => h('tr', { title: row.agent || '' },
-            h('td', {}, h('span', { class: 'rank' }, n((page.page - 1) * page.size + index + 1)), h('code', {}, row.address), row.bot ? h('span', { class: 'chip' }, 'bot') : null, row.staff ? h('span', { class: 'chip ok' }, 'desk') : null,
+            h('td', {}, h('span', { class: 'rank' }, n((page.page - 1) * page.size + index + 1)), h('code', {}, row.address), row.bot ? h('span', { class: 'chip' }, 'bot') : null, row.cloud ? h('span', { class: 'chip warn', title: 'This address belongs to a cloud or hosting provider: a machine, not a reader' }, row.cloud) : null, row.staff ? h('span', { class: 'chip ok' }, 'desk') : null,
               row.accountList.length ? h('small', { class: 'acct' }, row.accountList.map(account => account.username ? `${account.name} (@${account.username})` : account.name).join(', '), row.accounts > row.accountList.length ? ` and ${row.accounts - row.accountList.length} more` : '') : null),
             [row.requests, row.pages, row.chaptersRead, row.votes, row.votesAllTime, row.comments, row.suggestions, row.accounts].map(value => h('td', { class: 'num' }, n(value))),
             h('td', { class: 'nowrap' }, when(row.firstSeen)), h('td', { class: 'nowrap' }, when(row.lastSeen))))))),

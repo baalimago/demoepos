@@ -615,5 +615,5 @@ if (import.meta.url === `file://${process.argv[1]}` || process.argv[1]?.endsWith
   process.on('uncaughtException', error => console.error('uncaught exception', error));
   createServer().listen(config.port, () => console.log(`demoepos ${config.version} listening on :${config.port}`));
   probeRuntime();
-  if (db.configured()) db.ready().catch(() => {});
+  if (db.configured()) db.ready().then(() => telemetry.fillClouds()).catch(() => {});
 }
