@@ -574,4 +574,5 @@ export async function housekeep() {
   await db.query('delete from oauth_states where expires_at < now()');
   await db.query(`delete from rate_limits where window_start < now() - interval '1 day'`);
   await db.query(`delete from audit_log where at < now() - interval '400 days'`);
+  await db.query(`delete from hits where at < now() - interval '400 days'`).catch(() => {});
 }

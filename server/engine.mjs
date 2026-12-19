@@ -4570,3 +4570,14 @@ export async function novelEffects({ chapter: n = null } = {}) {
   return { ok: true, chapter: chapter.n, effects: seen };
 }
 
+
+// ---- popularity stats (server/stats.mjs reads the files) -----------------------------------------
+// The running story and every archived one, each with the key that telemetry and favourites use.
+export function statsFolders() {
+  const current = loadStory(SID());
+  const list = current ? [{ id: SID(), story: current, current: true }] : [];
+  for (const old of listArchive()) { const story = loadStory(old.id); if (story) list.push({ id: old.id, story, current: false }); }
+  return list.map(item => ({ ...item, key: storyKey(item.story) }));
+}
+// The hash the vote limit keeps per network, for joining logged addresses to old votes.
+export const networkMark = (story, address) => addressMark(story, address);

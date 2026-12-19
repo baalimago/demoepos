@@ -4,6 +4,7 @@ import { createPipeline } from './pipeline.js';
 import { createLevels } from './levels.js';
 import { createBench } from './bench.js';
 import { drawMap } from './atlas.js';
+import { createStats } from './stats.js';
 const $ = id => document.getElementById(id);
 function h(tag, props = {}, ...children) {
   const node = document.createElement(tag);
@@ -129,12 +130,15 @@ const forget = prefix => { for (const key of Object.keys(drafts)) if (key.starts
 const pipeline = createPipeline({ h, api, act, toast, usd: (value, digits) => usd(value, digits), when: iso => when(iso), isOpen: () => view() === 'pipeline/runs' && !$('desk').hidden && pipeline.root.isConnected, openModels: role => go('pipeline', 'models', `model-${role}`) });
 const levels = createLevels({ h, act, mark });
 const bench = createBench({ h, act, usd: (value, digits) => usd(value, digits), when: iso => when(iso) });
+const overview = createStats({ h, api });
 window.addEventListener('desk-redraw', () => draw());
 window.addEventListener('desk-refresh', () => refresh(true));
 
 // Five tabs. Three of them hold a few views each, picked with the row of pills under the tabs.
 // The address keeps the place (#story/levels), and the old one-word addresses still land right.
+// Overview comes first: how popular it is, before the detail (Lorentz, 2026-12-19).
 const TABS = [
+  { id: 'overview', label: 'Overview' },
   { id: 'now', label: 'Now' },
   { id: 'story', label: 'Story', subs: [['bible', 'Story bible'], ['map', 'Map'], ['chapters', 'Chapters'], ['levels', 'Levels']] },
   { id: 'pipeline', label: 'Pipeline', subs: [['runs', 'Runs'], ['models', 'Models'], ['bench', 'Benchmark']] },
@@ -142,13 +146,13 @@ const TABS = [
   { id: 'admin', label: 'Admin', subs: [['people', 'People'], ['engine', 'Engine room']] },
 ];
 const OLD_PLACES = { map: 'story/map', direction: 'now', chapters: 'story/chapters', levels: 'story/levels', models: 'pipeline/models', people: 'admin/people', engine: 'admin/engine' };
-let tab = 'now';
+let tab = 'overview';
 const sub = Object.fromEntries(TABS.filter(item => item.subs).map(item => [item.id, item.subs[0][0]]));
 function readPlace() {
   const raw = location.hash.slice(1);
   const [first, second] = (OLD_PLACES[raw] || raw).split('/');
   const found = TABS.find(item => item.id === first);
-  tab = found ? found.id : 'now';
+  tab = found ? found.id : 'overview';
   if (found?.subs) sub[tab] = found.subs.some(([id]) => id === second) ? second : found.subs[0][0];
   // An old or unknown address is rewritten to the place it opened, so bookmarks heal.
   if (raw && raw !== view()) history.replaceState(null, '', `#${view()}`);
@@ -215,6 +219,7 @@ function draw() {
   // while they are on screen a change of state only renews the status on top.
   if (view() === 'pipeline/runs' && pipeline.root.isConnected && desk.firstElementChild?.classList.contains('summary')) { desk.firstElementChild.replaceWith(summary(story, current)); return; }
   const body = {
+    overview: () => overview.show(),
     now: () => [h('div', { class: 'columns' }, h('div', {}, stage(story, current)), h('div', {}, direction(story)))],
     'story/bible': () => [h('div', { class: 'duo' }, bible(story) || h('section', { class: 'card' }, h('h2', {}, 'The story'), h('p', { class: 'muted' }, 'This story was not founded by a vote, so it has no written premise here.'), artStyle(story)), h('section', { class: 'card' }, h('h2', {}, 'Sound'), soundtrack(story)))],
     'story/map': () => mapView(),
@@ -757,6 +762,7 @@ function boxCard() {
       h('ul', { class: 'calls box' }, list.map(item => h('li', { class: item.status === 'new' ? 'fresh' : '' },
         h('p', { class: 'box-body' }, item.body),
         h('small', {}, `${when(item.at)}${item.page ? ` · on ${item.page}` : ''} · `, item.user ? h('button', { class: 'link', type: 'button', onclick: () => openUser(item.user) }, item.name) : 'not signed in',
+          item.address ? [' · from ', h('button', { class: 'link', type: 'button', title: 'What else came from this address', onclick: () => { overview.focus(item.address); go('overview', null, 'stats-people'); } }, item.address)] : '',
           item.fromSameAddress > 1 ? ` · ${item.fromSameAddress} from this network address` : '', ' ', h('span', { class: `chip ${item.status === 'new' ? 'bad' : 'ok'}` }, item.status)),
         edit && h('div', { class: 'box-actions' },
           item.status !== 'read' && h('button', { class: 'link', type: 'button', onclick: () => boxAct('box/status', { id: item.id, status: 'read' }, () => 'Marked as read.') }, 'Mark read'),

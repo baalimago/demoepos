@@ -9,6 +9,8 @@ import * as iam from './iam/iam.mjs';
 import { bootstrap, seedStatus } from './iam/seed.mjs';
 import * as box from './suggestions.mjs';
 import * as support from './support.mjs';
+import * as telemetry from './telemetry.mjs';
+import { stats as popularity } from './stats.mjs';
 const { archiveView, engineStatus, genesisVote, heroVote, listArchive, pitchVote, publicView, shareView, suggest, vote } = engine;
 import { storyDir } from './store.mjs';
 import { activeJobs, getJob, recentJobs } from './jobs.mjs';
@@ -270,6 +272,7 @@ async function account(req, res, pathname) {
   const body = await readBody(req, 4096);
   if (pathname === '/api/account/register' || pathname === '/api/account/login') {
     const session = pathname.endsWith('register') ? await iam.register({ ...body, reader: anonymous }, contextOf(req)) : await iam.login({ identifier: body.email ?? body.username ?? body.name, password: body.password }, contextOf(req));
+    if (pathname.endsWith('register')) telemetry.record('signup', req, { address: client, reader: session.user?.reader });
     res.setHeader('set-cookie', sessionCookies(session));
     return send(res, 200, await meView(session.user));
   }
@@ -295,6 +298,7 @@ async function account(req, res, pathname) {
   if (pathname === '/api/comment') {
     if (!iam.can(user, 'comment.write')) return send(res, 403, { error: 'Your account cannot do that.' });
     engine.addComment(user, body.chapter, body);
+    telemetry.record('comment', req, { address: client, reader: user.reader, chapter: body.chapter });
     return send(res, 200, publicView(user.reader));
   }
   if (pathname === '/api/comment/remove') { engine.removeComment(body.chapter, String(body.id), user); return send(res, 200, publicView(user.reader)); }
@@ -351,6 +355,7 @@ async function admin(req, res, pathname) {
   if (req.method === 'GET') {
     // How this request reached us, for checking which address the limits see.
     if (action === 'whoami') return send(res, 200, { client: clientOf(req), forwardedFor: req.headers['x-forwarded-for'] || null, realIp: req.headers['x-real-ip'] || null, socket: req.socket.remoteAddress || null, headers: Object.keys(req.headers).filter(name => /forward|real-ip|client|via|cf-|fly-|true-/.test(name)) });
+    if (action === 'stats') return send(res, 200, await popularity({ days: new URL(req.url, 'http://localhost').searchParams.get('days') }));
     if (action === 'state') return send(res, 200, { ...mine, boxNew: await box.waiting().catch(() => 0), admins: await staffView(), ...engine.directorView(), jobs: recentJobs(8), lastTick: lastTick() });
     if (action === 'users' || action === 'roles' || action === 'audit') {
       if (!iam.can(user, 'iam.view')) return send(res, 403, { error: 'Your role does not allow that.' });
@@ -505,7 +510,10 @@ export function createServer() {
         // The desk's own reading is not readership.
         const staff = await iam.sessionOf(req).catch(() => null);
         if (staff && iam.can(staff, 'desk.view')) return send(res, 200, { counted: false });
-        return send(res, 200, { counted: engine.recordView(await readerOf(req, res, false), address, body.chapter) });
+        const viewer = await readerOf(req, res, false);
+        const counted = engine.recordView(viewer, address, body.chapter);
+        telemetry.record('read', req, { address, reader: viewer, chapter: body.chapter, path: counted ? null : 'again' });
+        return send(res, 200, { counted });
       }
       if (pathname === '/api/vote') {
         if (req.method !== 'POST') return send(res, 405, { error: 'POST only' }, { allow: 'POST' });
@@ -517,6 +525,7 @@ export function createServer() {
         else if (body.pitch !== undefined) pitchVote(reader, body.pitch, address);
         else if (body.genesis !== undefined) genesisVote(reader, body.genesis, body.option, body.label, address);
         else vote(reader, body.chapter, body.option, body.label, address, body.question);
+        telemetry.record('vote', req, { address, reader, chapter: Number.isInteger(body.chapter) ? body.chapter : null, path: body.hero !== undefined ? 'hero' : body.pitch !== undefined ? 'pitch' : body.genesis !== undefined ? 'founding' : null });
         return send(res, 200, publicView(reader));
       }
       if (pathname === '/api/me' || pathname.startsWith('/api/account/') || pathname === '/api/favorite' || pathname.startsWith('/api/comment') || pathname.startsWith('/auth/')) return await account(req, res, pathname);
@@ -532,7 +541,10 @@ export function createServer() {
         if (req.headers.origin && sameOrigin(req)) return send(res, 403, { error: 'Cross-site request refused' });
         const address = clientOf(req);
         if (!voteBudget(address)) return send(res, 429, { error: 'Too many requests. Try again in a minute.' }, { 'retry-after': '60' });
-        return send(res, 200, await box.submit(await readBody(req, 4096), { address, user: await iam.sessionOf(req) }));
+        const sender = await iam.sessionOf(req);
+        const sent = await box.submit(await readBody(req, 4096), { address, raw: telemetry.cleanAddress(address), user: sender });
+        telemetry.record('suggestion', req, { address, reader: sender?.reader || null });
+        return send(res, 200, sent);
       }
       // Votes as a currency: how it works and the reader's balance, adding votes to an option,
       // buying a pack at Stripe, and Stripe telling us it was paid.
@@ -552,6 +564,10 @@ export function createServer() {
       if (pathname === '/api/stripe/webhook') {
         if (req.method !== 'POST') return send(res, 405, { error: 'POST only' }, { allow: 'POST' });
         return send(res, 200, await support.webhook(await readRaw(req), req.headers['stripe-signature']));
+      }
+      // Telemetry: every page a person opens (not its scripts, pictures or API calls).
+      if (req.method === 'GET' && (/^\/(?:index\.html|support|welcome|about|drafts(?:\/.*)?)?$/.test(pathname) || /^\/chapter\/[1-9][0-9]{0,4}\/?$/.test(pathname) || /^\/archive\/archive-[0-9]{14}\/?$/.test(pathname))) {
+        telemetry.record('page', req, { address: clientOf(req), reader: (/(?:^|;\s*)reader=([0-9a-f]{32})(?:;|$)/.exec(req.headers.cookie || '') || [])[1] || null, path: pathname, chapter: Number((pathname.match(/^\/chapter\/(\d+)/) || [])[1]) || null });
       }
       if (pathname === '/support' && (req.method === 'GET' || req.method === 'HEAD')) return serveStatic(res, '/support.html');
       if ((pathname === '/welcome' || pathname === '/about') && (req.method === 'GET' || req.method === 'HEAD')) return serveStatic(res, '/welcome.html');

@@ -8,7 +8,7 @@ const fail = (message, status = 400) => Object.assign(new Error(message), { stat
 const PER_HOUR = Math.max(1, Number(process.env.SUGGESTIONS_PER_HOUR || 5));
 const PER_DAY = Math.max(PER_HOUR, Number(process.env.SUGGESTIONS_PER_DAY || 20));
 
-export async function submit({ text, page, website }, { address, user = null } = {}) {
+export async function submit({ text, page, website }, { address, raw = null, user = null } = {}) {
   // Bots fill every field; people never see this one. Answer as if it worked.
   if (website) return { ok: true };
   const body = String(text ?? '').replace(/\r\n?/g, '\n').replace(/[^\S\n]+/g, ' ').replace(/\n{3,}/g, '\n\n').trim();
@@ -19,14 +19,15 @@ export async function submit({ text, page, website }, { address, user = null } =
   await throttle(`suggest:day:${where}`, PER_DAY, 86_400, 'That is a lot of suggestions for one day. Try again tomorrow.');
   if (await db.one(`select 1 from suggestions where address_mark = $1 and body = $2 and created_at > now() - interval '1 day'`, [where, body])) return { ok: true };
   const path = typeof page === 'string' && /^\/[\w\-/.]{0,119}$/.test(page) ? page : null;
-  await db.query('insert into suggestions (body, page, user_id, address_mark) values ($1, $2, $3, $4)', [body, path, user?.uid || null, where]);
+  await db.query('insert into suggestions (body, page, user_id, address_mark, address) values ($1, $2, $3, $4, $5)', [body, path, user?.uid || null, where, raw]);
   return { ok: true };
 }
 
-// For the desk. `fromSameAddress` counts what else came from the same place, without saying where.
+// For the desk. `address` is the sender's network address (kept since 0.89.0); `fromSameAddress`
+// counts what else came from the same place, older notes included (they kept only the hash).
 export async function list({ status = null, limit = 100 } = {}) {
   const rows = await db.many(
-    `select s.id::int as id, s.body, s.page, s.status, s.created_at as "at", u.id as user, u.display_name as name,
+    `select s.id::int as id, s.body, s.page, s.status, s.created_at as "at", s.address, u.id as user, u.display_name as name,
        (select count(*)::int from suggestions o where o.address_mark = s.address_mark) as "fromSameAddress"
      from suggestions s left join users u on u.id = s.user_id
      where ($1::text is null or s.status = $1) order by s.created_at desc limit $2`,

@@ -2,7 +2,7 @@
 import { spawnSync } from 'node:child_process';
 import { startDatabase } from './pg.mjs';
 
-const files = process.argv.slice(2).length ? process.argv.slice(2) : ['api', 'story', 'admin', 'questions', 'accounts', 'casting', 'iam', 'models', 'pipeline', 'support', 'levels', 'must', 'lean', 'studio', 'genres', 'novel', 'novel-live', 'novel-stop', 'bench', 'batch', 'archive', 'theme'];
+const files = process.argv.slice(2).length ? process.argv.slice(2) : ['api', 'story', 'admin', 'questions', 'accounts', 'casting', 'iam', 'models', 'pipeline', 'support', 'levels', 'must', 'lean', 'studio', 'genres', 'novel', 'novel-live', 'novel-stop', 'bench', 'batch', 'archive', 'theme', 'stats'];
 const database = await startDatabase();
 const admin = new URL(database.url); admin.pathname = '/postgres';
 let failed = 0;

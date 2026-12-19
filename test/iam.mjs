@@ -208,7 +208,7 @@ try {
     assert.equal((await g.call('/api/suggestion', { text: 'A dark mode for the lettering, please.', page: '/<script>' }, from('203.0.113.51'))).status, 200); // signed in
     let inbox = (await boss.call('/api/admin/box')).body;
     assert.deepEqual([inbox.counts, inbox.suggestions.map(item => [item.body, item.page, item.name, item.status, item.fromSameAddress])], [{ total: 2, new: 2 }, [['A dark mode for the lettering, please.', null, 'Gina', 'new', 1], ['Let us zoom into\n\n a panel by tapping it.', '/chapter/1', null, 'new', 1]]]);
-    assert.ok(!JSON.stringify(inbox).includes('203.0.113')); // the address itself is never kept
+    assert.deepEqual(inbox.suggestions.map(item => item.address), ['203.0.113.51', '203.0.113.50']); // the sender's address is kept for the desk (0.89.0)
     assert.equal((await boss.call('/api/admin/state')).body.boxNew, 2);
     // One network address gets five an hour (the repeat counted too); another address is not held back by it.
     for (let i = 0; i < 3; i += 1) assert.equal((await anyone.call('/api/suggestion', { text: `Flood number ${i}, more of the same` }, from('203.0.113.50'))).status, 200);
