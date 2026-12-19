@@ -29,6 +29,7 @@ export function indexPrompt({ pages = [], known = [], n = 1, audience = 'adult' 
     '- "how": how it works and what it is used for, or why it matters in its craft, 2 or 3 plain sentences. Concrete: materials, temperatures, sizes, who uses it.',
     '- Never mention the characters, places or events of the story, never say what it means for them, never hint at secrets or what comes next. No "in this story", no "here". The same entry would fit any book.',
     '- Things that exist in the real world (or did): describe them truthfully, as they really are.',
+    '- Describe ONLY the real-world thing, even when the story gives it its own form: no named events, offices, ranks, fees, laws or customs of the story\'s world (an entry for "assay" explains assaying metal; it never mentions a guild\'s exam, a stamp or a fee from the pages). Never copy story names into an entry.',
     '- A thing the story invented (a made-up material, a custom of its own world): only if the pages state plainly what it is; then describe only that, as fact, adding nothing. If the pages leave it a mystery, leave it out: the index must never explain a mystery before the story does.',
     `- Write for ${audience === 'young' ? 'a reader of 10 to 14' : 'an adult reader'}. No jargon inside the explanation itself.`,
     'Also give, for each entry:',
