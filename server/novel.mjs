@@ -604,7 +604,7 @@ export function gridPrompt({ look = '', cast = [], extras = [], pictures = [], s
     `Art style for all four: ${look || NOVEL_LOOK}`,
     ...(sheet ? ['The first reference picture is the cast sheet: draw each person exactly as on it (face, hair, build, clothes).'] : []),
     ...(previous ? [`The ${sheet ? 'second' : 'first'} reference picture is the previous chapter\'s sheet: keep places and clothes the same where they return.`] : []),
-    ...earlier.map((seen, at) => `Reference picture ${(sheet ? 1 : 0) + (previous ? 1 : 0) + at + 1} is an earlier chapter's sheet: ${seen.who.join(' and ')} ${seen.who.length > 1 ? 'appear' : 'appears'} in its ${seen.cell} picture. Draw ${seen.who.length > 1 ? 'them' : 'that person'} with the same face, age, hair and clothes; take nothing else from it.`),
+    ...(() => { let at = (sheet ? 1 : 0) + (previous ? 1 : 0); return earlier.map(seen => `${seen.previous ? 'In the previous chapter\'s sheet' : `Reference picture ${(at += 1)} is the sheet where they were first drawn`}: ${seen.who.join(' and ')} ${seen.who.length > 1 ? 'are' : 'is'} in its ${seen.cell} picture. Draw ${seen.who.length > 1 ? 'them' : 'that person'} exactly as there: same face, age, hair, build and clothes${seen.previous ? '' : '; take nothing else from that sheet'}.`); })(),
     'The people (use these looks):',
     ...cast.map(member => `- ${member.name}: ${member.look}`),
     ...extras.filter(extra => cells.some(picture => namedIn(picture, extra.name))).map(extra => `- ${extra.name} (not on the cast sheet; looks the same in every picture of the book): ${extra.look}`),

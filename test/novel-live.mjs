@@ -130,7 +130,13 @@ try {
   assert.match(second, /Ines weighs saffron/); // the keeper's memory came along
   // The page cut of chapter 2 is told the look chapter 1 gave the merchant, word for word.
   const cut2 = stub.calls.filter(c => /You turn a chapter of a serial novel/.test(c.body?.messages?.[0]?.content || '')).at(-1).body.messages[1].content;
-  assert.match(cut2, /PEOPLE ALREADY DRAWN[^]*Merchant: A stout man of fifty, bald, in a mustard-yellow coat\./);
+  // Lorentz 2026-12-19: the first drawing is the character. The look at chapter 1's sheet described
+  // the merchant as painted; that replaced the page cut's words, and chapter 2 copies it.
+  assert.match(cut2, /PEOPLE ALREADY DRAWN[^]*Merchant: A gaunt man with a red beard in a mustard-yellow coat, as painted\./);
+  const listed = await call('/api/admin/novel/people', {});
+  assert.equal(listed.body.drawn.Merchant, 1);
+  const grid2 = stub.calls.filter(c => c.path.endsWith('/images') && /2 by 2 grid/.test(c.body?.prompt || '')).at(-1).body.prompt;
+  if (/merchant/i.test(grid2.split('The people')[1] || '')) assert.match(grid2, /previous chapter's sheet: Merchant is in its/);
   const people = await call('/api/admin/novel/people', { people: { Merchant: 'A thin man of fifty in a mustard-yellow coat.', Nobody: '' } });
   assert.equal(people.status, 200);
   assert.equal(people.body.people.Merchant, 'A thin man of fifty in a mustard-yellow coat.');

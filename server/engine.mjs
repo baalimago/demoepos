@@ -1096,24 +1096,48 @@ export function keepPeople(known = {}, extras = []) {
   for (const extra of extras || []) if (extra?.name && extra?.look && !have.has(extra.name.toLowerCase())) { out[extra.name] = extra.look; have.add(extra.name.toLowerCase()); }
   return Object.fromEntries(Object.entries(out).slice(-40));
 }
-// The latest other chapter whose pictures show these people: its sheet goes to the painter so
-// someone without a cast-sheet entry keeps their face. One sheet at most, and never the chapter
-// already sent as the previous one.
-function peopleReference(story, chapter, names, skip = []) {
-  if (!names.length) return [];
-  const where = ['top left', 'top right', 'bottom left', 'bottom right'];
-  for (let n = (story.current || chapter.n) ; n >= 1; n -= 1) {
-    if (n === chapter.n || skip.includes(n)) continue;
-    const other = loadChapter(SID(), n);
-    if (!other?.grid || !other.script?.panels) continue;
-    const pictured = other.script.panels.map((panel, index) => (panel.picture && other.images?.[index] ? index : -1)).filter(index => index >= 0).slice(0, 4);
-    const k = pictured.findIndex(index => names.some(name => namedIn(other.script.panels[index].picture, name)));
-    if (k < 0) continue;
-    const who = names.filter(name => namedIn(other.script.panels[pictured[k]].picture, name));
-    const art = artReference(other.grid, `chapter ${n}'s pictures, for ${who.join(' and ')}`);
-    return art.length ? [{ ...art[0], who, cell: where[k], n }] : [];
+// Lorentz 2026-12-19: "The moment a character is shown a second time, she needs to be sourced
+// from the first drawing", and whatever that drawing made up becomes the character. So the canon
+// of someone off the cast sheet is the chapter that first pictured them (story.drawn, or the
+// earliest chapter whose pictures name them). Returns one entry per canon chapter (at most two),
+// each { n, who, cell, previous, image }; the previous chapter's sheet is already sent, so its
+// entry carries no image.
+const CELLS = ['top left', 'top right', 'bottom left', 'bottom right'];
+// The cell of a chapter's sheet that shows this person: their name in a picture's description
+// first, else a pictured page the map says they are on (older chapters' pictures say "an older
+// woman in an apron", not the name).
+function cellShowing(other, name) {
+  if (!other?.grid || !other.script?.panels) return null;
+  const pictured = other.script.panels.map((panel, index) => (panel.picture && other.images?.[index] ? index : -1)).filter(index => index >= 0).slice(0, 4);
+  let k = pictured.findIndex(index => namedIn(other.script.panels[index].picture, name));
+  if (k < 0) k = pictured.findIndex(index => (other.script.atlas?.pages?.[index]?.who || []).some(who => namedIn(who, name) || namedIn(name, who)));
+  return k >= 0 ? CELLS[k] : null;
+}
+function firstDrawing(name, upTo) {
+  for (let n = 1; n <= upTo; n += 1) { const cell = cellShowing(loadChapter(SID(), n), name); if (cell) return { n, cell }; }
+  return null;
+}
+const cellOf = (n, name) => cellShowing(loadChapter(SID(), n), name) || CELLS[0];
+function peopleReference(story, chapter, names, previousN = null) {
+  const byChapter = new Map();
+  for (const name of names) {
+    const known = Object.entries(story.drawn || {}).find(([key]) => key.toLowerCase() === name.toLowerCase())?.[1];
+    const first = known ? { n: known, cell: cellOf(known, name) } : firstDrawing(name, Math.max(story.current || 0, chapter.n));
+    if (!first || first.n === chapter.n || !first.cell) continue;
+    const entry = byChapter.get(first.n) || { n: first.n, who: [], cells: [] };
+    entry.who.push(name); entry.cells.push(first.cell);
+    byChapter.set(first.n, entry);
   }
-  return [];
+  const out = [];
+  for (const entry of [...byChapter.values()].sort((a, b) => a.n - b.n)) {
+    const cell = [...new Set(entry.cells)].join(' and ');
+    if (entry.n === previousN) { out.push({ n: entry.n, who: entry.who, cell, previous: true }); continue; }
+    if (out.filter(one => !one.previous).length >= 2) continue;
+    const other = loadChapter(SID(), entry.n);
+    const art = artReference(other.grid, `chapter ${entry.n}'s pictures, the first drawing of ${entry.who.join(' and ')}`);
+    if (art.length) out.push({ n: entry.n, who: entry.who, cell, previous: false, image: art[0] });
+  }
+  return out;
 }
 const sheetReference = story => {
   if (!story.sheet) return [];
@@ -1158,7 +1182,7 @@ function cleanMarks(raw, entries) {
   return out.slice(0, 3);
 }
 const sheetEffects = () => EFFECTS.filter(kind => !['shake', 'flash', 'none'].includes(kind));
-async function lookSheet(art, count, cast = [], index = null) {
+async function lookSheet(art, count, cast = [], index = null, describe = []) {
   const entries = index?.entries || [];
   try {
     const copy = makeCopy(art.bytes, 1600, 900);
@@ -1175,6 +1199,7 @@ async function lookSheet(art, count, cast = [], index = null) {
         '"faces": every visible face, so speech bubbles never cover one: { "name": "who it is, from the cast if you can tell, else a short description", "box": [x0, y0, x1, y1] }, the box around the whole head, hair to chin and ear to ear.',
         '"details": up to 4 things the reader must still see when speech bubbles are laid over the picture, besides faces: hands holding or doing something, the object the moment is about, a gesture, a sign or a letter. { "what": "a few words", "box": [x0, y0, x1, y1] }, the box tight around it. [] when the faces are all that matters.',
         marksAsk(entries, index?.pictured || []),
+        describe.length ? `"people" (at the top level, beside "pictures"): these people are drawn here for the first time, and every later picture will copy how they look here. Describe each exactly as painted: { "name": "", "look": "at most 35 words: woman or man, apparent age, build, face, hair colour and style, clothes with their colours, anything distinctive" }. ${describe.map(one => `${one.name} (the ${one.cell} picture)`).join('; ')}.` : '',
         `Reply with one JSON object only: { "pictures": [ { "effect": "", "at": null, "wind": null, "color": null, "water": null, "energy": "calm", "faces": [], "details": []${entries.length ? ', "marks": []' : ''} } ] } with four entries in reading order.`,
       ].filter(Boolean).join('\n'),
       user: `The sheet is attached.${cast.length ? ` The people who may appear: ${cast.map(member => `${member.name} (${String(member.look || '').slice(0, 120)})`).join('; ')}.` : ''}`,
@@ -1195,7 +1220,8 @@ async function lookSheet(art, count, cast = [], index = null) {
     const box = raw => (Array.isArray(raw) && raw.length === 4 && raw.every(value => Number.isFinite(value) && value >= 0 && value <= 1) && raw[2] - raw[0] > 0.05 && raw[3] - raw[1] > 0.04 ? raw.map(value => Math.round(value * 1000) / 1000) : null);
     const faces = raw => (Array.isArray(raw) ? raw : []).slice(0, 6).map(face => ({ name: text(face?.name, 60), box: Array.isArray(face?.box) && face.box.length === 4 && face.box.every(value => Number.isFinite(value) && value >= 0 && value <= 1) && face.box[2] > face.box[0] && face.box[3] > face.box[1] ? face.box.map(value => Math.round(value * 1000) / 1000) : null })).filter(face => face.box);
     const details = raw => faces((Array.isArray(raw) ? raw : []).map(detail => ({ name: detail?.what, box: detail?.box }))).slice(0, 4).map(({ name, box: at }) => ({ what: name, box: at }));
-    return list.slice(0, count).map(one => ({ faces: faces(one?.faces), details: details(one?.details), ...(entries.length ? { marks: cleanMarks(one?.marks, entries) } : {}), fx: cleanFx({ ...(one || {}), kind: one?.effect }), water: box(one?.water), energy: ENERGIES.includes(String(one?.energy || '').toLowerCase()) ? String(one.energy).toLowerCase() : null }));
+    const people = (Array.isArray(reply.value?.people) ? reply.value.people : []).map(one => ({ name: text(one?.name, 60), look: text(one?.look, 300) })).filter(one => one.name && one.look);
+    return Object.assign(list.slice(0, count).map(one => ({ faces: faces(one?.faces), details: details(one?.details), ...(entries.length ? { marks: cleanMarks(one?.marks, entries) } : {}), fx: cleanFx({ ...(one || {}), kind: one?.effect }), water: box(one?.water), energy: ENERGIES.includes(String(one?.energy || '').toLowerCase()) ? String(one.energy).toLowerCase() : null })), { people });
   } catch (error) {
     traceNote('No effects', `The look at the picture sheet failed (${String(error.message || error).slice(0, 200)}); the pages show still pictures.`, null, 'paint');
     return null;
@@ -1212,15 +1238,17 @@ async function paintNovel(story, chapter, fail, log) {
   const before = previous?.grid ? artReference(previous.grid, 'the previous chapter\'s pictures') : [];
   const extras = Object.entries(keepPeople(story.extras, chapter.script.extras)).map(([name, look]) => ({ name, look }));
   const shown = extras.filter(extra => pictured.some(index => namedIn(chapter.script.panels[index].picture, extra.name))).map(extra => extra.name);
-  // People also in the previous chapter's pictures are already covered by that reference.
-  const inPrevious = previous?.grid ? shown.filter(name => (previous.script?.panels || []).some((panel, index) => panel.picture && previous.images?.[index] && namedIn(panel.picture, name))) : [];
-  const earlier = peopleReference(story, chapter, shown.filter(name => !inPrevious.includes(name)), previous?.grid ? [previous.n] : []);
+  const earlier = peopleReference(story, chapter, shown, previous?.grid ? previous.n : null);
+  // Shown here for the first time (or this is the chapter that first drew them, being repainted):
+  // this picture becomes their canon, so the look at the sheet describes them as painted.
+  const canon = new Set(earlier.flatMap(one => one.who));
+  const newcomers = shown.filter(name => !canon.has(name)).map(name => ({ name, cell: CELLS[pictured.findIndex(index => namedIn(chapter.script.panels[index].picture, name))] || CELLS[0] }));
   const prompt = gridPrompt({ look: story.look, cast: story.cast || [], extras, earlier, pictures: pictured.map(index => { const panel = chapter.script.panels[index]; const told = chapter.level && panel.stage ? stageBrief(chapter.level, panel.stage, { size: panel.shot?.size || 'wide', picture: panel.picture }).slice(1).map(line => line.replace(/^- /, '')).join(' ').slice(0, 500) : ''; return told ? `${panel.picture} Positions: ${told}` : panel.picture; }), sheet: sheet.length > 0, previous: before.length > 0 });
-  if (earlier.length) traceNote('Reference for people off the cast sheet', `${earlier[0].who.join(' and ')} ${earlier[0].who.length > 1 ? 'were' : 'was'} last pictured in chapter ${earlier[0].n} (${earlier[0].cell}); that sheet goes to the painter so they keep their look.`, null, 'paint');
+  if (earlier.length) traceNote('First drawings of people off the cast sheet', earlier.map(one => `${one.who.join(' and ')}: first drawn in chapter ${one.n} (${one.cell})${one.previous ? ', the previous chapter\'s sheet' : ''}`).join('; ') + '. Those pictures go to the painter so they look the same.', null, 'paint');
   pictured.forEach(index => panelStage(index, 'painting'));
   let art;
   try {
-    art = await paint({ step: 'paint', prompt, references: [...sheet, ...before, ...earlier.map(({ who, cell, n, ...image }) => image)], aspectRatio: '16:9', resolution: '2K', tag: { grid: true, panels: pictured.map(index => index + 1), ...(earlier.length ? { people: earlier[0].who } : {}) } });
+    art = await paint({ step: 'paint', prompt, references: [...sheet, ...before, ...earlier.filter(one => one.image).map(one => one.image)], aspectRatio: '16:9', resolution: '2K', tag: { grid: true, panels: pictured.map(index => index + 1), ...(earlier.length ? { people: earlier.flatMap(one => one.who) } : {}) } });
   } catch (error) {
     if (error instanceof LeaseLost) throw error;
     fail('paint', error);
@@ -1241,7 +1269,21 @@ async function paintNovel(story, chapter, fail, log) {
   markCall(art.span, { file, verdict: 'kept', why: `One sheet of ${pictured.length} pictures, cut apart for pages ${pictured.map(index => index + 1).join(', ')}.` });
   // One cheap look at the whole sheet picks each picture's moving effects (weather, embers, glare,
   // running water), so the pages keep the comic's immersion for about a third of a cent.
-  const seen = await lookSheet(art, pictured.length, [...(story.cast || []), ...extras.filter(extra => shown.includes(extra.name))], { entries: chapter.script.index || [], pictured });
+  const seen = await lookSheet(art, pictured.length, [...(story.cast || []), ...extras.filter(extra => shown.includes(extra.name))], { entries: chapter.script.index || [], pictured }, newcomers);
+  if (newcomers.length) {
+    // Whatever the first drawing made up is now the character: its description replaces the
+    // words the page cut gave, and later chapters copy it (and get this sheet as a reference).
+    const fresh = loadStory(SID());
+    const looks = { ...(fresh.extras || {}) }, drawn = { ...(fresh.drawn || {}) };
+    for (const { name } of newcomers) {
+      const got = seen?.people?.find(one => one.name.toLowerCase() === name.toLowerCase());
+      const key = Object.keys(looks).find(other => other.toLowerCase() === name.toLowerCase()) || name;
+      if (got?.look) looks[key] = got.look;
+      drawn[key] = chapter.n;
+    }
+    saveStory({ ...fresh, extras: looks, drawn });
+    traceNote('First drawings kept as canon', newcomers.map(({ name }) => `${name}: ${looks[Object.keys(looks).find(other => other.toLowerCase() === name.toLowerCase())] || '(no description came back)'}`).join(' | '), null, 'paint');
+  }
   chapter.visions = chapter.script.panels.map((_, index) => ({ subjects: [], anatomy: [], skipped: true, ...(seen?.[pictured.indexOf(index)] || {}) }));
   chapter.grid = { file, mediaType: art.mediaType };
   chapter.images = images;
@@ -4343,7 +4385,7 @@ export async function retitleNovelChapter({ chapter: n = null, title = '', openi
 // Director: see or set the fixed looks of people who are not leads (story.extras). A look given
 // here replaces the old one (unlike a chapter's, which only adds new names); an empty look
 // removes the name. GET-like with no body.
-export function novelPeople({ people = null } = {}) {
+export function novelPeople({ people = null, drawn = null } = {}) {
   const story = loadStory(SID());
   if (!story) throw bad('No story.', 404);
   if (people && typeof people === 'object') {
@@ -4356,7 +4398,14 @@ export function novelPeople({ people = null } = {}) {
     }
     saveStory({ ...loadStory(SID()), extras: Object.fromEntries(Object.entries(extras).slice(-40)) });
   }
-  return { people: loadStory(SID()).extras || {} };
+  if (drawn && typeof drawn === 'object') {
+    // Which chapter first drew each person (their canon picture); 0 or null forgets it.
+    const map = { ...(loadStory(SID()).drawn || {}) };
+    for (const [raw, n] of Object.entries(drawn)) { const name = text(raw, 60); if (!name) continue; if (Number(n) > 0) map[name] = Math.floor(Number(n)); else delete map[name]; }
+    saveStory({ ...loadStory(SID()), drawn: map });
+  }
+  const now = loadStory(SID());
+  return { people: now.extras || {}, drawn: now.drawn || {} };
 }
 
 export async function readaptNovelChapter({ chapter: n = null } = {}) {

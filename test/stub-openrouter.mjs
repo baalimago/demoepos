@@ -171,7 +171,7 @@ export function startStub({ batchFail = false, fail = () => false, anatomy = () 
       }
       if (/This sheet holds four illustrations/.test(body.messages[0].content)) {
         const pictures = [{ effect: 'fog', at: null, wind: 'left', color: null, water: [0.05, 0.3, 0.35, 0.49], energy: 'calm', ...(/"marks"/.test(body.messages[0].content) ? { marks: [{ term: 'saffron', box: [0.1, 0.1, 0.2, 0.2] }, { term: 'unknown', box: [0.1, 0.1, 0.2, 0.2] }] } : {}) }, { effect: 'rain', at: null, wind: null, color: null, water: null, energy: 'tense', faces: [{ name: 'Ines Var', box: [0.55, 0.04, 0.65, 0.2] }, { name: 'the merchant', box: [0.85, 0.05, 0.94, 0.21] }] }, { effect: 'none', water: null, energy: 'calm' }, { effect: 'embers', at: [0.6, 0.85], color: '#ff9040', water: null, energy: 'calm' }];
-        return reply(200, { id: 'gen-sheetlook', model: body.model, choices: [{ message: { content: JSON.stringify({ pictures }) } }], usage: { cost: 0.003 } });
+        return reply(200, { id: 'gen-sheetlook', model: body.model, choices: [{ message: { content: JSON.stringify({ pictures, ...(/"people" \(at the top level/.test(body.messages[0].content) ? { people: [{ name: 'Merchant', look: 'A gaunt man with a red beard in a mustard-yellow coat, as painted.' }] } : {}) }) } }], usage: { cost: 0.003 } });
       }
       if (/You turn a chapter of a serial novel into the pages of an illustrated book/.test(body.messages[0].content)) {
         const adapted = {
