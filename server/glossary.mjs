@@ -29,11 +29,12 @@ export function indexPrompt({ pages = [], known = [], n = 1, audience = 'adult' 
     '- "how": how it works and what it is used for, or why it matters in its craft, 2 or 3 plain sentences. Concrete: materials, temperatures, sizes, who uses it.',
     '- Never mention the characters, places or events of the story, never say what it means for them, never hint at secrets or what comes next. No "in this story", no "here". The same entry would fit any book.',
     '- Things that exist in the real world (or did): describe them truthfully, as they really are.',
+    '- Describe ONLY the real-world thing, even when the story gives it its own form: no named events, offices, ranks, fees, laws or customs of the story\'s world (an entry for "assay" explains assaying metal; it never mentions a guild\'s exam, a stamp or a fee from the pages). Never copy story names into an entry.',
     '- A thing the story invented (a made-up material, a custom of its own world): only if the pages state plainly what it is; then describe only that, as fact, adding nothing. If the pages leave it a mystery, leave it out: the index must never explain a mystery before the story does.',
     `- Write for ${audience === 'young' ? 'a reader of 10 to 14' : 'an adult reader'}. No jargon inside the explanation itself.`,
     'Also give, for each entry:',
     '- "term": the name a reader would look it up by, as the pages spell it, 1 to 4 words, lower case unless it is a proper noun.',
-    '- "also": up to 3 other words or phrases the pages use for the same thing (so the page can underline them), [] if none.',
+    '- "also": up to 3 other names the pages use for the same thing (so the page can underline them), [] if none. Never a plain part of the term ("pan" for "alder pan", "hearth" for "hearthstone"): those are everyday words.',
     '- "page": the number of the page where it first matters.',
     '- "picture": the number of a page WITH a picture whose description shows the thing clearly, or null. Only count it when the picture description names the thing or plainly includes it.',
     '- "look": when "picture" is set, a few words saying what the thing looks like in that picture, so it can be found and marked ("the cracked grey slab around the furnace pit"); else "".',
@@ -60,7 +61,7 @@ export function cleanIndex(raw, { pages = [], known = [] } = {}) {
     const term = text(one?.term, 48);
     const what = text(one?.what, 360), how = text(one?.how, 600);
     if (!term || !what || seen.has(keyOf(term))) continue;
-    const also = (Array.isArray(one?.also) ? one.also : []).map(item => text(item, 48)).filter(item => item && keyOf(item) !== keyOf(term) && !seen.has(keyOf(item))).slice(0, 3);
+    const also = (Array.isArray(one?.also) ? one.also : []).map(item => text(item, 48)).filter(item => item && !keyOf(term).replace(/ /g, '').includes(keyOf(item).replace(/ /g, '')) && !seen.has(keyOf(item))).slice(0, 3);
     // The term (or one of its other names) must be on the pages, or the reader could never find it.
     const used = [term, ...also].filter(said);
     if (!used.length) continue;

@@ -451,7 +451,16 @@ export async function keepMemory(prose, { n, title = '', memory = null, model = 
 // (one per page) so the rest of the engine (poll, publish, desk) works unchanged; panel.caption is
 // the page's text.
 export const PICTURES_PER_CHAPTER = 4;
-export function adaptPrompt(bible, prose, { n, last = false }) {
+// People who are not leads have no cast sheet, so each chapter's painter used to invent them
+// afresh (Lorentz 2026-12-19: Mera was an old grey woman in chapter 1, a braided redhead in the
+// assayer chapter and a headscarfed woman in chapter 8). The page cut now names a fixed look for
+// everyone else it pictures; the first look given is kept for the whole story (story.extras).
+export const namedIn = (picture, name) => {
+  const words = String(name || '').toLowerCase().replace(/[^a-z\u00c0-\u024f]+/g, ' ').split(' ').filter(word => word.length > 2 && !['the', 'old', 'of', 'and'].includes(word));
+  const said = ` ${String(picture || '').toLowerCase().replace(/[^a-z\u00c0-\u024f]+/g, ' ')} `;
+  return words.some(word => said.includes(` ${word} `) || said.includes(` ${word}s `));
+};
+export function adaptPrompt(bible, prose, { n, last = false, people = {} }) {
   const system = [
     'You turn a chapter of a serial novel into the pages of an illustrated book and write the questions its readers vote on. Readers see ONLY these pages, never the full chapter, so the pages must carry the whole chapter: every scene, every turn, what the point-of-view character notices and thinks when it matters. You add nothing to the story.',
     'PAGES: 6 to 8, in order. Each page:',
@@ -461,11 +470,13 @@ export function adaptPrompt(bible, prose, { n, last = false }) {
     '- "talk": true for at most 2 pictured pages where two people (or three) speak to each other face to face. On a talk page the exchange is shown as speech bubbles in the picture, one reply at a time as the reader steps through: put that exchange in "lines" (2 to 6 lines, word for word or trimmed, in the order spoken: { "speaker": "the name as in the chapter", "text": "", "side": "left" or "right", where the speaker stands in the picture }) and leave it OUT of the text. The reader sees the page in time order: "text" first (only what happens BEFORE the first line is spoken: how they come to be face to face), then the picture with the lines, then "after" (only what happens after the last line). Nothing in "text" may happen after the talk has begun, and the lines must make sense where they fall. Its picture puts each speaker on their side, facing each other, faces clear, and leaves the upper part of the picture calm (wall, sky) for the bubbles. Otherwise "talk": false.',
     `- "picture": a description for a painter, or "" for no picture. Exactly ${PICTURES_PER_CHAPTER} pages in the chapter get a picture, spread through it: the first page (a wide view that sets the place) and three more, one of them the chapter\'s key moment. Vary the camera: a wide view, a medium shot of people together, a close look at a face or a hand with an object. A picture description says where, who (by name, with one look detail), what they are doing, their faces, and the light, 25 to 45 words. Each picture must stand on its own: name the place and the people again, never "the same room".`,
     last ? 'This is the last chapter: no questions.' : 'QUESTIONS: exactly 3 questions about what could happen next, each with 3 answers of one sentence. One about what a lead does or decides, one about what someone else or the world does, one about how a lead feels or what they make of something. Every answer must be plausible from what is on the pages, follow from causes the chapter has shown, and be possible together with any answer to the other questions. No answer may hand the heroes a lucky break. Name only people and places the pages have shown.',
+    '"people": everyone in a picture who is not a lead: { "name": "their name exactly as in the chapter, or a plain label such as the mule-driver", "look": "for the painter, at most 30 words: woman or man, rough age, build, hair, clothes with their colours" }. Build a new look from what the prose says about them (keep every detail it gives, such as hair colour) and fill the gaps plainly; make it clearly different from the leads. For anyone listed under PEOPLE ALREADY DRAWN, copy that look word for word and never change it. In a picture description, give such a person a detail from that same look.',
     'Also: "kind" (what kind of chapter it was, 2 to 5 words), "when" (time of day and day of the story at the end), "weather" (a few words), "facts" (up to 5 lasting facts established on the page), "consequences" (up to 3 lasting changes, or none).',
-    'Reply with one JSON object only: { "pages": [ { "text": "", "lines": [], "picture": "", "talk": false, "after": "" } ], "questions": [ { "about": "the question", "options": [ { "label": "" }, { "label": "" }, { "label": "" } ] } ], "kind": "", "when": "", "weather": "", "facts": [], "consequences": [] }',
+    'Reply with one JSON object only: { "pages": [ { "text": "", "lines": [], "picture": "", "talk": false, "after": "" } ], "questions": [ { "about": "the question", "options": [ { "label": "" }, { "label": "" }, { "label": "" } ] } ], "kind": "", "when": "", "weather": "", "facts": [], "consequences": [], "people": [ { "name": "", "look": "" } ] }',
   ].join('\n');
   const names = bible.cast.map(member => `${member.name}: ${member.look}`).join('\n');
-  return { system, user: `THE LEADS (for the painter):\n${names}\n\nCHAPTER ${n}:\n${prose}` };
+  const known = Object.entries(people || {}).filter(([name, look]) => name && look);
+  return { system, user: `THE LEADS (for the painter):\n${names}${known.length ? `\n\nPEOPLE ALREADY DRAWN (copy these looks word for word):\n${known.map(([name, look]) => `${name}: ${look}`).join('\n')}` : ''}\n\nCHAPTER ${n}:\n${prose}` };
 }
 
 export function cleanAdaptation(raw, { last = false } = {}) {
@@ -496,11 +507,12 @@ export function cleanAdaptation(raw, { last = false } = {}) {
   if (pictures < 2) problems.push(`${PICTURES_PER_CHAPTER} pages need a picture`);
   if (!last && questions.length < 3) problems.push('exactly 3 questions with 3 answers each are needed');
   if (problems.length) throw new Error(`adaptation rejected: ${problems.join('; ')}`);
-  return { panels, questions, kind: text(raw?.kind, 60), state: { when: text(raw?.when, 120), weather: text(raw?.weather, 120) }, facts: list(raw?.facts, 5, 240), consequences: list(raw?.consequences, 3, 240) };
+  return { panels, questions, kind: text(raw?.kind, 60), state: { when: text(raw?.when, 120), weather: text(raw?.weather, 120) }, facts: list(raw?.facts, 5, 240), consequences: list(raw?.consequences, 3, 240), extras: cleanPeople(raw?.people) };
 }
+export const cleanPeople = raw => [...new Map((Array.isArray(raw) ? raw : []).map(one => ({ name: text(one?.name, 60), look: text(one?.look, 300) })).filter(one => one.name && one.look).map(one => [one.name.toLowerCase(), one])).values()].slice(0, 10);
 
-export async function adaptChapter(bible, prose, { n, last = false, model = null }, { call = chatJson } = {}) {
-  const ask = { step: 'novel-adapt', ...adaptPrompt(bible, prose, { n, last }), maxTokens: 16000, temperature: 0.5, reasoning: 'low', model }; // with no effort named, the model thinks at length and runs out of room (0.66.0 lost $0.67 that way)
+export async function adaptChapter(bible, prose, { n, last = false, model = null, people = {} }, { call = chatJson } = {}) {
+  const ask = { step: 'novel-adapt', ...adaptPrompt(bible, prose, { n, last, people }), maxTokens: 16000, temperature: 0.5, reasoning: 'low', model }; // with no effort named, the model thinks at length and runs out of room (0.66.0 lost $0.67 that way)
   let made;
   try { made = await call(ask); return { ...cleanAdaptation(made.value, { last }), cost: made.cost }; }
   catch (error) {
@@ -583,7 +595,7 @@ export async function writeDraft({ choices, genre, audience = 'adult', note = ''
 // The one paint of a chapter: its pictures as a 2 x 2 grid on one sheet, which the server cuts
 // into four. Pages with fewer pictures fill the last cells with a quiet detail that is thrown away.
 export const NOVEL_LOOK = 'Hand-inked line art with flat, muted watercolour washes, like a literary picture book for adults: restrained, grounded, natural faces and proportions, no glow effects.';
-export function gridPrompt({ look = '', cast = [], pictures = [], sheet = false, previous = false }) {
+export function gridPrompt({ look = '', cast = [], extras = [], pictures = [], sheet = false, previous = false, earlier = [] }) {
   const cells = [...pictures.slice(0, 4)];
   while (cells.length < 4) cells.push('A quiet still life: an object from the place on a table, no people.');
   const where = ['Top left', 'Top right', 'Bottom left', 'Bottom right'];
@@ -592,8 +604,10 @@ export function gridPrompt({ look = '', cast = [], pictures = [], sheet = false,
     `Art style for all four: ${look || NOVEL_LOOK}`,
     ...(sheet ? ['The first reference picture is the cast sheet: draw each person exactly as on it (face, hair, build, clothes).'] : []),
     ...(previous ? [`The ${sheet ? 'second' : 'first'} reference picture is the previous chapter\'s sheet: keep places and clothes the same where they return.`] : []),
+    ...(() => { let at = (sheet ? 1 : 0) + (previous ? 1 : 0); return earlier.map(seen => `${seen.previous ? 'In the previous chapter\'s sheet' : `Reference picture ${(at += 1)} is the sheet where they were first drawn`}: ${seen.who.join(' and ')} ${seen.who.length > 1 ? 'are' : 'is'} in its ${seen.cell} picture. Draw ${seen.who.length > 1 ? 'them' : 'that person'} exactly as there: same face, age, hair, build and clothes${seen.previous ? '' : '; take nothing else from that sheet'}.`); })(),
     'The people (use these looks):',
     ...cast.map(member => `- ${member.name}: ${member.look}`),
+    ...extras.filter(extra => cells.some(picture => namedIn(picture, extra.name))).map(extra => `- ${extra.name} (not on the cast sheet; looks the same in every picture of the book): ${extra.look}`),
     ...cells.map((picture, index) => `${where[index]}: ${picture}`),
     'Faces show what each person feels. No text, no letters, no captions, no speech bubbles, no panel numbers anywhere.',
   ].join('\n');

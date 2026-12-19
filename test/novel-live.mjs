@@ -93,6 +93,7 @@ try {
   assert.equal(staged.staging[1].length, 0); // a page without a picture is not
   assert.match(grid.prompt, /Bottom right: A quiet still life/); // the unused fourth cell
   assert.equal(grid.input_references.length, 1); // the cast sheet
+  assert.match(grid.prompt, /- Merchant \(not on the cast sheet[^\n]*mustard-yellow coat/); // people off the cast sheet keep one look
   assert.equal(stub.calls.filter(c => /inspect one comic illustration/.test(c.body?.messages?.[0]?.content || '')).length, 0); // no picture check on pages
 
   // The world map: what the pages showed, page by page; the cellar no page named stays hidden.
@@ -127,6 +128,18 @@ try {
   assert.match(second, /FORTUNE: /);
   assert.match(second, /THE STORY SO FAR/);
   assert.match(second, /Ines weighs saffron/); // the keeper's memory came along
+  // The page cut of chapter 2 is told the look chapter 1 gave the merchant, word for word.
+  const cut2 = stub.calls.filter(c => /You turn a chapter of a serial novel/.test(c.body?.messages?.[0]?.content || '')).at(-1).body.messages[1].content;
+  // Lorentz 2026-12-19: the first drawing is the character. The look at chapter 1's sheet described
+  // the merchant as painted; that replaced the page cut's words, and chapter 2 copies it.
+  assert.match(cut2, /PEOPLE ALREADY DRAWN[^]*Merchant: A gaunt man with a red beard in a mustard-yellow coat, as painted\./);
+  const listed = await call('/api/admin/novel/people', {});
+  assert.equal(listed.body.drawn.Merchant, 1);
+  const grid2 = stub.calls.filter(c => c.path.endsWith('/images') && /2 by 2 grid/.test(c.body?.prompt || '')).at(-1).body.prompt;
+  if (/merchant/i.test(grid2.split('The people')[1] || '')) assert.match(grid2, /previous chapter's sheet: Merchant is in its/);
+  const people = await call('/api/admin/novel/people', { people: { Merchant: 'A thin man of fifty in a mustard-yellow coat.', Nobody: '' } });
+  assert.equal(people.status, 200);
+  assert.equal(people.body.people.Merchant, 'A thin man of fifty in a mustard-yellow coat.');
   assert.doesNotMatch(second, /d20|voted/i);
   assert.match(second, /THE MAP \(readers see it too/);
   assert.match(second, /The Cellar of Debts/); // the writer knows the whole map, fog or not
