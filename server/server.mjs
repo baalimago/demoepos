@@ -10,7 +10,7 @@ import { bootstrap, seedStatus } from './iam/seed.mjs';
 import * as box from './suggestions.mjs';
 import * as support from './support.mjs';
 import * as telemetry from './telemetry.mjs';
-import { stats as popularity } from './stats.mjs';
+import { stats as popularity, visitorsPage } from './stats.mjs';
 const { archiveView, engineStatus, genesisVote, heroVote, listArchive, pitchVote, publicView, shareView, suggest, vote } = engine;
 import { storyDir } from './store.mjs';
 import { activeJobs, getJob, recentJobs } from './jobs.mjs';
@@ -272,7 +272,7 @@ async function account(req, res, pathname) {
   const body = await readBody(req, 4096);
   if (pathname === '/api/account/register' || pathname === '/api/account/login') {
     const session = pathname.endsWith('register') ? await iam.register({ ...body, reader: anonymous }, contextOf(req)) : await iam.login({ identifier: body.email ?? body.username ?? body.name, password: body.password }, contextOf(req));
-    if (pathname.endsWith('register')) telemetry.record('signup', req, { address: client, reader: session.user?.reader });
+    if (pathname.endsWith('register')) telemetry.record('signup', req, { address: client, reader: session.user?.reader, user: session.user });
     res.setHeader('set-cookie', sessionCookies(session));
     return send(res, 200, await meView(session.user));
   }
@@ -355,6 +355,7 @@ async function admin(req, res, pathname) {
   if (req.method === 'GET') {
     // How this request reached us, for checking which address the limits see.
     if (action === 'whoami') return send(res, 200, { client: clientOf(req), forwardedFor: req.headers['x-forwarded-for'] || null, realIp: req.headers['x-real-ip'] || null, socket: req.socket.remoteAddress || null, headers: Object.keys(req.headers).filter(name => /forward|real-ip|client|via|cf-|fly-|true-/.test(name)) });
+    if (action === 'visitors') { const q = new URL(req.url, 'http://localhost').searchParams; return send(res, 200, await visitorsPage({ sort: q.get('sort'), who: q.get('who'), find: q.get('find'), page: q.get('page'), size: q.get('size') })); }
     if (action === 'stats') return send(res, 200, await popularity({ days: new URL(req.url, 'http://localhost').searchParams.get('days') }));
     if (action === 'state') return send(res, 200, { ...mine, boxNew: await box.waiting().catch(() => 0), admins: await staffView(), ...engine.directorView(), jobs: recentJobs(8), lastTick: lastTick() });
     if (action === 'users' || action === 'roles' || action === 'audit') {

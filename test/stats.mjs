@@ -75,14 +75,42 @@ try {
   assert.equal(running.chapters.find(row => row.n === 1).voters, 1);
   assert.equal(running.chapters.find(row => row.n === 1).readers, 1);
   assert.equal(running.totals.networks, 1);
-  const person = stats.people.find(row => row.address === '203.0.113.7');
+  const board = async query => (await call(`/api/admin/visitors?${query}`, undefined, desk)).body;
+  assert.equal((await call('/api/admin/visitors')).status, 401);
+  let list = await board('who=all');
+  const person = list.rows.find(row => row.address === '203.0.113.7');
   assert.ok(person, 'reader A by address, ::ffff: prefix dropped');
   assert.deepEqual({ votes: person.votes, votesAllTime: person.votesAllTime, chaptersRead: person.chaptersRead, pages: person.pages, bot: person.bot, staff: person.staff },
     { votes: 1, votesAllTime: 1, chaptersRead: 1, pages: 1, bot: false, staff: false });
-  assert.equal(stats.people.find(row => row.address === '198.51.100.23').suggestions, 1);
-  assert.equal(stats.people.find(row => row.address === '198.51.100.9').bot, true);
-  assert.equal(stats.people.find(row => row.address === '192.0.2.50').staff, true);
-  assert.equal(stats.unknownNetworks.length, 0, 'the only voting network is known by its address now');
+  assert.equal(list.rows.find(row => row.address === '198.51.100.23').suggestions, 1);
+  assert.equal(list.rows.find(row => row.address === '198.51.100.9').bot, true);
+  assert.equal(list.rows.find(row => row.address === '192.0.2.50').staff, true);
+  assert.deepEqual((await board('who=people')).rows.map(row => row.address).sort(), ['198.51.100.23', '203.0.113.7']);
+  assert.deepEqual((await board('who=bots')).rows.map(row => row.address), ['198.51.100.9']);
+  // An account signed in from an address shows on its row and can be searched for.
+  const reg = await call('/api/account/register', { name: 'Paulina', email: 'paulina@example.com', password: 'a-long-password' }, '', from('203.0.113.80'));
+  assert.equal(reg.status, 200);
+  await fetch(`${base}/chapter/1`, { headers: { ...from('203.0.113.80'), cookie: reg.cookie } });
+  await call('/api/view', { chapter: 1 }, reg.cookie, from('203.0.113.80'));
+  await call('/api/view', { chapter: 1 }, reg.cookie, from('203.0.113.80'));
+  await sleep(300);
+  list = await board('who=accounts');
+  assert.deepEqual(list.rows.map(row => row.address).sort(), ['192.0.2.50', '203.0.113.80']); // the desk's own sign-in counts too
+  const paulina = list.rows.find(row => row.address === '203.0.113.80');
+  assert.deepEqual({ address: paulina.address, accounts: paulina.accounts, names: paulina.accountList.map(item => item.name), chapters: paulina.chaptersRead, reads: paulina.reads, signups: paulina.signups },
+    { address: '203.0.113.80', accounts: 1, names: ['Paulina'], chapters: 1, reads: 2, signups: 1 });
+  assert.equal((await board('who=all&find=paul')).rows[0].address, '203.0.113.80');
+  assert.equal((await board('who=all&find=203.0.113.8')).total, 1);
+  // Ranked by a column, paged, at most 100 a page, unknown sorts fall back to requests.
+  for (let i = 0; i < 12; i += 1) await fetch(`${base}/`, { headers: from(`192.0.2.${100 + i}`) });
+  await sleep(400);
+  list = await board('who=people&sort=pages&size=10');
+  assert.deepEqual({ size: list.size, rows: list.rows.length, pages: list.pages, total: list.total, sort: list.sort }, { size: 10, rows: 10, pages: 2, total: 15, sort: 'pages' });
+  assert.ok(list.rows.every((row, i) => !i || list.rows[i - 1].pages >= row.pages));
+  assert.equal((await board('who=people&sort=pages&size=10&page=2')).rows.length, 5);
+  assert.equal((await board('who=people&page=99&size=10')).page, 2);
+  assert.equal((await board('size=5000')).size, 100);
+  assert.equal((await board('sort=address;drop table users')).sort, 'requests');
   assert.ok(stats.telemetry.since && stats.telemetry.rows >= 6);
   console.log('ok: stats');
 } finally {

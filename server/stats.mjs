@@ -2,9 +2,10 @@
 // chapters and stories do best, who is behind a suggestion). Two sources:
 //  - the story files, complete from the start: votes (each with its time), comments, reads per
 //    chapter (each reader dated by their latest read), favourites in Postgres;
-//  - telemetry in Postgres (server/telemetry.mjs), from 0.89.0 on: page loads, reads, votes,
-//    comments and suggestions per network address.
-// Old votes only kept a hash per network; a logged address is hashed the same way to find them.
+//  - telemetry in Postgres (server/telemetry.mjs), from 0.89.0 on: `hits` (one row per page load,
+//    read, vote, comment, suggestion) for the per-day charts, and `visitors` (running totals per
+//    network address, 0.90.0) for the paginated leaderboard.
+// Old votes only kept a hash per network; a listed address is hashed the same way to find them.
 import { readdirSync } from 'node:fs';
 import { join } from 'node:path';
 import * as db from './db.mjs';
@@ -89,28 +90,6 @@ export async function stats({ days: span = 30 } = {}) {
        count(distinct address)::int as visitors
      from hits where at >= $1::date and not staff and not bot group by 1`, [since]);
   const first = (await rows('select min(at) as at, count(*)::int as n from hits'))[0] || {};
-  const people = await rows(
-    `select address, count(*)::int as requests,
-       count(*) filter (where kind = 'page')::int as pages,
-       count(distinct (story, chapter)) filter (where kind = 'read')::int as "chaptersRead",
-       count(*) filter (where kind = 'vote')::int as votes,
-       count(*) filter (where kind = 'comment')::int as comments,
-       count(*) filter (where kind = 'suggestion')::int as suggestions,
-       count(distinct reader)::int as readers, bool_or(bot) as bot, bool_or(staff) as staff,
-       min(at) as "firstSeen", max(at) as "lastSeen", (array_agg(agent order by at desc))[1] as agent
-     from hits where address is not null group by address order by max(at) desc limit 300`);
-  // Every vote per network, old ones included, found through the vote limit's hash of the address.
-  for (const person of people) {
-    person.votesAllTime = 0;
-    for (const item of scanned) {
-      const row = item.networks.get(engine.networkMark(item.story, person.address));
-      if (row) { person.votesAllTime += row.votes; row.known = person.address; }
-    }
-  }
-  const unknown = scanned.flatMap(item => [...item.networks.entries()].filter(([, row]) => !row.known)
-    .map(([mark, row]) => ({ story: item.story.title, network: mark.slice(0, 8), polls: row.polls, votes: row.votes, readers: row.readers.size })))
-    .sort((a, b) => b.votes - a.votes).slice(0, 50);
-
   const dayList = Array.from({ length: width }, (_, index) => new Date(Date.parse(since) + index * DAY).toISOString().slice(0, 10));
   const series = dayList.map(day => {
     const files = scanned.reduce((sum, item) => { const row = item.days[day]; if (row) for (const field of Object.keys(sum)) sum[field] += row[field]; return sum; }, { votes: 0, extra: 0, comments: 0, reads: 0 });
@@ -131,5 +110,41 @@ export async function stats({ days: span = 30 } = {}) {
       networks: item.networks.size,
     },
   }));
-  return { at: new Date().toISOString(), days: series, telemetry: { configured: db.configured(), since: first.at || null, rows: first.n || 0 }, stories, people, unknownNetworks: unknown };
+  return { at: new Date().toISOString(), days: series, telemetry: { configured: db.configured(), since: first.at || null, rows: first.n || 0 }, stories };
+}
+
+// The leaderboard by network address: one page of `visitors`, sorted and filtered on the server.
+// Sorting uses the indexes of migration 007; the page is at most 100 rows, and only those rows
+// get their accounts and their votes from before logging (hashing an address per story).
+const SORTS = { requests: 'requests', pages: 'pages', chapters: 'chapters_read', reads: 'reads', votes: 'votes', comments: 'comments', suggestions: 'suggestions', accounts: 'accounts', last: 'last_seen', first: 'first_seen' };
+const WHO = { people: 'not bot and not staff', accounts: 'accounts > 0', bots: 'bot', desk: 'staff', all: 'true' };
+export async function visitorsPage({ sort = 'requests', who = 'people', find = '', page = 1, size = 50 } = {}) {
+  if (!db.configured()) return { rows: [], total: 0, page: 1, pages: 0, size: 0, sort, who };
+  const column = SORTS[sort] ? SORTS[sort] : 'requests';
+  const filter = WHO[who] ? WHO[who] : WHO.people;
+  const per = Math.min(100, Math.max(10, Number(size) || 50));
+  const text = String(find || '').trim().toLowerCase().slice(0, 64);
+  const params = [text];
+  // An address that starts with the text, or an account used from it whose name or username has it.
+  const search = text ? `and (address like $1 || '%' or exists (select 1 from visitor_accounts va join users u on u.id = va.user_id where va.address = visitors.address
+      and (u.username like '%' || $1 || '%' or lower(u.display_name) like '%' || $1 || '%')))` : `and $1 = ''`;
+  const total = (await db.one(`select count(*)::int as n from visitors where ${filter} ${search}`, params)).n;
+  const pages = Math.max(1, Math.ceil(total / per));
+  const at = Math.min(pages, Math.max(1, Math.floor(Number(page) || 1)));
+  const found = await db.many(
+    `select address, requests, pages, reads, chapters_read as "chaptersRead", votes, comments, suggestions, signups, accounts, bot, staff, agent,
+       first_seen as "firstSeen", last_seen as "lastSeen",
+       coalesce((select json_agg(json_build_object('id', u.id, 'name', u.display_name, 'username', u.username) order by va.last_seen desc)
+         from (select * from visitor_accounts where address = visitors.address order by last_seen desc limit 3) va join users u on u.id = va.user_id), '[]') as "accountList"
+     from visitors where ${filter} ${search}
+     order by ${column} desc, address limit ${per} offset ${(at - 1) * per}`, params);
+  const folders = engine.statsFolders().map(folder => ({ folder, dir: storyDir(folder.id) }));
+  for (const row of found) {
+    row.votesAllTime = 0;
+    for (const { folder, dir } of folders) {
+      const mark = engine.networkMark(folder.story, row.address);
+      for (const poll of list(join(dir, 'voters'))) row.votesAllTime += readJson(join(dir, 'voters', poll, `${mark}.json`))?.readers?.length || 0;
+    }
+  }
+  return { rows: found, total, page: at, pages, size: per, sort: Object.keys(SORTS).find(key => SORTS[key] === column), who: WHO[who] ? who : 'people', find: text };
 }

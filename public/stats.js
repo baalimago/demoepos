@@ -3,8 +3,15 @@
 // what each network address did. Data from /api/admin/stats (server/stats.mjs).
 export function createStats({ h, api }) {
   const when = iso => (iso ? new Date(iso).toLocaleString([], { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' }) : '');
-  const T = { data: null, loading: false, error: '', at: 0, days: 30, story: '', sort: 'readers', people: 'people', find: '' };
-  const redraw = () => window.dispatchEvent(new Event('desk-redraw'));
+  const T = { data: null, loading: false, error: '', at: 0, days: 30, story: '', sort: 'readers' };
+  // Redraws the desk, keeping the caret in the address search if it was there.
+  const redraw = () => {
+    const box = document.activeElement?.id === 'stats-find' ? document.activeElement : null;
+    const caret = box?.selectionStart;
+    window.dispatchEvent(new Event('desk-redraw'));
+    const again = box && document.getElementById('stats-find');
+    if (again) { again.focus(); again.setSelectionRange(caret, caret); }
+  };
   const n = value => Number(value || 0).toLocaleString();
   const day = iso => new Date(`${iso}T12:00:00Z`).toLocaleDateString([], { month: 'short', day: 'numeric' });
 
@@ -101,30 +108,53 @@ export function createStats({ h, api }) {
             cols.slice(1).map(([key]) => h('td', { class: 'num' }, key === (T.sort === 'n' ? 'readers' : T.sort) ? h('span', { class: 'cell-bar', style: `--w:${Math.round(((row[key] || 0) / top) * 100)}%` }, n(row[key])) : n(row[key])))))))));
   }
 
+  // The leaderboard by network address: sorted, filtered and paged by the server (/api/admin/visitors).
+  const V = { sort: 'requests', who: 'people', find: '', page: 1, size: 50, data: null, loading: false, error: '', key: '', timer: 0 };
+  const queryOf = () => `sort=${V.sort}&who=${V.who}&page=${V.page}&size=${V.size}&find=${encodeURIComponent(V.find.trim())}`;
+  async function loadVisitors(force = false) {
+    const key = queryOf();
+    if (V.loading || (!force && V.key === key && V.data)) return;
+    V.loading = true; V.error = ''; V.key = key;
+    try { V.data = await api(`visitors?${key}`); }
+    catch (error) { V.error = error.message; }
+    finally { V.loading = false; if (V.key !== queryOf()) loadVisitors(); else redraw(); }
+  }
+  const setV = change => { Object.assign(V, change); loadVisitors(); redraw(); };
   function peopleCard(data) {
-    const all = data.people;
-    const shown = all.filter(row => (T.people === 'all' || (!row.bot && !row.staff)) && (!T.find || row.address.includes(T.find.trim())));
-    const head = ['Network address', 'Requests', 'Pages', 'Chapters read', 'Votes (logged)', 'Votes (all time)', 'Comments', 'Suggestions', 'Readers', 'First seen', 'Last seen'];
-    const seg = h('div', { class: 'seg', role: 'group', 'aria-label': 'Who to show' }, [['people', 'People'], ['all', 'With bots and the desk']].map(([value, label]) =>
-      h('button', { type: 'button', class: T.people === value ? 'on' : '', 'aria-pressed': String(T.people === value), onclick: () => { T.people = value; redraw(); } }, label)));
-    const find = h('input', { type: 'search', placeholder: 'Find an address', value: T.find, 'aria-label': 'Find a network address', oninput: event => { T.find = event.target.value; const at = event.target.selectionStart; redraw(); requestAnimationFrame(() => { const box = document.getElementById('stats-find'); if (box) { box.focus(); box.setSelectionRange(at, at); } }); }, id: 'stats-find' });
+    loadVisitors();
+    const page = V.data;
+    const cols = [['address', 'Network address'], ['requests', 'Requests'], ['pages', 'Pages'], ['chapters', 'Chapters read'], ['votes', 'Votes (logged)'], ['all', 'Votes (all time)'],
+      ['comments', 'Comments'], ['suggestions', 'Suggestions'], ['accounts', 'Accounts'], ['first', 'First seen'], ['last', 'Last seen']];
+    const sortable = new Set(['requests', 'pages', 'chapters', 'votes', 'comments', 'suggestions', 'accounts', 'first', 'last']);
+    const seg = h('div', { class: 'seg', role: 'group', 'aria-label': 'Who to show' }, [['people', 'People'], ['accounts', 'Signed in'], ['bots', 'Bots'], ['desk', 'The desk'], ['all', 'Everyone']].map(([value, label]) =>
+      h('button', { type: 'button', class: V.who === value ? 'on' : '', 'aria-pressed': String(V.who === value), onclick: () => setV({ who: value, page: 1 }) }, label)));
+    const find = h('input', { type: 'search', id: 'stats-find', placeholder: 'Address or account name', value: V.find, 'aria-label': 'Find an address or an account',
+      oninput: event => { V.find = event.target.value; V.page = 1; clearTimeout(V.timer); V.timer = setTimeout(() => loadVisitors(), 250); } });
+    const size = h('select', { 'aria-label': 'Rows per page', onchange: event => setV({ size: Number(event.target.value), page: 1 }) }, [25, 50, 100].map(value => h('option', { value, selected: V.size === value }, `${value} a page`)));
+    const pager = page && page.pages > 1 ? h('nav', { class: 'pager', 'aria-label': 'Pages of addresses' },
+      h('button', { type: 'button', disabled: page.page <= 1, onclick: () => setV({ page: 1 }) }, 'First'),
+      h('button', { type: 'button', disabled: page.page <= 1, onclick: () => setV({ page: page.page - 1 }) }, 'Previous'),
+      h('span', {}, `Page ${n(page.page)} of ${n(page.pages)}`),
+      h('button', { type: 'button', disabled: page.page >= page.pages, onclick: () => setV({ page: page.page + 1 }) }, 'Next'),
+      h('button', { type: 'button', disabled: page.page >= page.pages, onclick: () => setV({ page: page.pages }) }, 'Last')) : null;
+    const rows = page?.rows || [];
     return h('section', { class: 'card', id: 'stats-people' },
       h('div', { class: 'card-head' }, h('h2', {}, 'By network address'), seg),
       h('p', { class: 'muted' }, data.telemetry.since
-        ? `Logged since ${when(data.telemetry.since)}. "Votes (all time)" also counts votes from before that, found through the hash the vote limit kept for the same network. "Readers" is how many browsers or accounts used that address.`
+        ? `Logged since ${when(data.telemetry.since)}. Click a column to rank by it. "Votes (all time)" also counts votes from before logging, found through the hash the vote limit kept for the same network. "Accounts" are the accounts signed in from that address.`
         : 'Nothing logged yet. Every page load, read, vote, comment and suggestion is logged with its network address from now on.'),
-      h('div', { class: 'find' }, find),
-      !shown.length ? h('p', { class: 'muted' }, all.length ? 'No address matches.' : 'No visitors logged yet.') :
+      h('div', { class: 'find-row' }, h('div', { class: 'find' }, find), size, page ? h('span', { class: 'muted' }, `${n(page.total)} address${page.total === 1 ? '' : 'es'}`) : null, V.loading ? h('span', { class: 'muted' }, 'Loading…') : null),
+      V.error ? h('p', { class: 'alert' }, V.error) : null,
+      !page ? h('p', { class: 'muted' }, 'Counting…') : !rows.length ? h('p', { class: 'muted' }, V.find ? 'No address or account matches.' : 'Nobody here yet.') :
         h('div', { class: 'people-wrap' }, h('table', { class: 'cost-table stat-table' },
-          h('thead', {}, h('tr', {}, head.map(label => h('th', {}, label)))),
-          h('tbody', {}, shown.map(row => h('tr', { title: row.agent || '' },
-            h('td', {}, h('code', {}, row.address), row.bot ? h('span', { class: 'chip' }, 'bot') : null, row.staff ? h('span', { class: 'chip ok' }, 'desk') : null),
-            [row.requests, row.pages, row.chaptersRead, row.votes, row.votesAllTime, row.comments, row.suggestions, row.readers].map(value => h('td', { class: 'num' }, n(value))),
+          h('thead', {}, h('tr', {}, cols.map(([key, label]) => h('th', { 'aria-sort': page.sort === key ? 'descending' : null },
+            sortable.has(key) ? h('button', { class: 'link', type: 'button', onclick: () => setV({ sort: key, page: 1 }) }, label, page.sort === key ? ' ↓' : '') : label)))),
+          h('tbody', {}, rows.map((row, index) => h('tr', { title: row.agent || '' },
+            h('td', {}, h('span', { class: 'rank' }, n((page.page - 1) * page.size + index + 1)), h('code', {}, row.address), row.bot ? h('span', { class: 'chip' }, 'bot') : null, row.staff ? h('span', { class: 'chip ok' }, 'desk') : null,
+              row.accountList.length ? h('small', { class: 'acct' }, row.accountList.map(account => account.username ? `${account.name} (@${account.username})` : account.name).join(', '), row.accounts > row.accountList.length ? ` and ${row.accounts - row.accountList.length} more` : '') : null),
+            [row.requests, row.pages, row.chaptersRead, row.votes, row.votesAllTime, row.comments, row.suggestions, row.accounts].map(value => h('td', { class: 'num' }, n(value))),
             h('td', { class: 'nowrap' }, when(row.firstSeen)), h('td', { class: 'nowrap' }, when(row.lastSeen))))))),
-      data.unknownNetworks.length ? h('details', { class: 'older' }, h('summary', {}, `Networks that voted before logging and have not been back (${data.unknownNetworks.length})`),
-        h('div', { class: 'people-wrap' }, h('table', { class: 'cost-table stat-table' },
-          h('thead', {}, h('tr', {}, ['Story', 'Network (hash)', 'Polls', 'Votes', 'Readers'].map(label => h('th', {}, label)))),
-          h('tbody', {}, data.unknownNetworks.map(row => h('tr', {}, h('td', {}, row.story), h('td', {}, h('code', {}, row.network)), [row.polls, row.votes, row.readers].map(value => h('td', { class: 'num' }, n(value))))))))) : null);
+      pager);
   }
 
   function show() {
@@ -133,7 +163,7 @@ export function createStats({ h, api }) {
     const range = h('div', { class: 'seg', role: 'group', 'aria-label': 'How many days' }, [14, 30, 90].map(value =>
       h('button', { type: 'button', class: T.days === value ? 'on' : '', 'aria-pressed': String(T.days === value), onclick: () => { T.days = value; load(true); redraw(); } }, `${value} days`)));
     const head = h('div', { class: 'card-head stats-head' }, h('h2', {}, 'How it is going'), h('div', { class: 'row-actions' }, range,
-      h('button', { type: 'button', onclick: () => load(true) }, T.loading ? 'Loading…' : 'Refresh')));
+      h('button', { type: 'button', onclick: () => { load(true); loadVisitors(true); } }, T.loading ? 'Loading…' : 'Refresh')));
     if (!data) return [h('section', { class: 'card' }, head, T.error ? h('p', { class: 'alert' }, T.error) : h('p', { class: 'muted' }, 'Counting…'))];
     if (!T.story) T.story = data.stories.find(item => item.current)?.key || data.stories[0]?.key || '';
     const rows = data.days, from = data.telemetry.since ? data.telemetry.since.slice(0, 10) : null;
@@ -157,6 +187,6 @@ export function createStats({ h, api }) {
     ];
   }
   // Opens the address table on one address (from the suggestion box).
-  function focus(address) { T.find = address || ''; T.people = 'all'; load(); }
+  function focus(address) { Object.assign(V, { find: address || '', who: 'all', page: 1 }); load(); loadVisitors(); }
   return { show, focus };
 }

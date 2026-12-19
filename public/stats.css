@@ -37,3 +37,11 @@
 .older { margin-top: 14px; }
 .older summary { cursor: pointer; color: var(--muted); }
 .stat-table .nowrap { white-space: nowrap; }
+.find-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; margin: 4px 0 12px; }
+.find-row .find { flex: 1 1 260px; max-width: 360px; margin: 0; }
+.stat-table .rank { display: inline-block; min-width: 2.6em; color: var(--muted); font-variant-numeric: tabular-nums; }
+.stat-table .acct { display: block; margin-left: 2.6em; color: var(--text-soft); }
+.pager { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 12px; }
+.pager span { color: var(--muted); padding: 0 6px; }
+.find-row select { width: auto; }
+.stat-table th .link { font: inherit; letter-spacing: inherit; text-transform: inherit; padding: 0; }
