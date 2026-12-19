@@ -349,7 +349,14 @@ function bible(story) {
     story.opposition && h('p', {}, h('b', {}, 'In their way: '), story.opposition),
     story.world?.length ? h('details', {}, h('summary', {}, `The world (${story.world.length})`), h('ul', { class: 'looks' }, story.world.map(line => h('li', {}, line)))) : null,
     story.rules?.length ? h('details', {}, h('summary', {}, `Rules of the world (${story.rules.length})`), h('ul', { class: 'looks' }, story.rules.map(rule => h('li', {}, rule)))) : null,
-    story.cast?.length ? h('details', {}, h('summary', {}, `Cast (${story.cast.length})`), h('ul', { class: 'looks' }, story.cast.map(member => h('li', {}, h('b', {}, `${member.name}: `), `${member.nature} ${member.look}`, member.sheet && h('div', { class: 'muted' }, sheetWords(member.sheet))))), sheetsForm(story)) : null,
+    story.cast?.length || story.people?.length ? h('details', {}, h('summary', {}, `Cast (${(story.cast || []).length + (story.people || []).length}: ${(story.cast || []).length} main, ${(story.people || []).length} side)`),
+      h('h3', {}, 'Main characters'),
+      h('ul', { class: 'looks' }, (story.cast || []).map(member => h('li', {}, h('b', {}, `${member.name}: `), `${member.nature} ${member.look}`, member.sheet && h('div', { class: 'muted' }, sheetWords(member.sheet))))), sheetsForm(story),
+      story.people?.length ? h('h3', {}, 'Side characters') : null,
+      story.people?.length ? h('p', { class: 'muted' }, 'Fixed by their first drawing: the cut-out goes to the painter every time they appear again, and the look goes to the writer and the page cut.') : null,
+      story.people?.length ? h('ul', { class: 'people' }, story.people.map(person => h('li', {},
+        person.portrait ? h('img', { src: person.portrait, alt: `${person.name} as first drawn`, loading: 'lazy' }) : h('span', { class: 'no-portrait' }, 'not drawn yet'),
+        h('div', {}, h('b', {}, person.name), person.firstDrawn ? h('small', { class: 'muted' }, ` first drawn in chapter ${person.firstDrawn}`) : null, h('div', { class: 'muted' }, person.look))))) : null) : null,
     story.premise?.length ? h('details', {}, h('summary', {}, 'What the readers chose'), h('ul', { class: 'looks' }, story.premise.map(item => h('li', {}, h('b', {}, `${item.title}: `), item.label, item.by === 'chance' ? ' (by chance)' : item.by === 'default' ? ' (default)' : '')))) : null,
   );
 }
