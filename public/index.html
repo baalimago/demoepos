@@ -24,6 +24,13 @@
 </header>
 
 <button class="map-scroll" id="map-scroll" type="button" aria-haspopup="dialog" aria-label="Map" hidden><svg viewBox="0 0 48 48" aria-hidden="true"><path class="sheet-body" d="M12 13h24v22H12z"/><path class="sheet-lines" d="M16 20h12M16 25h16M16 30h9"/><path class="sheet-route" d="M30 30q2-4 0-7"/><rect class="roll" x="8" y="8" width="32" height="7" rx="3.5"/><rect class="roll" x="8" y="33" width="32" height="7" rx="3.5"/><path class="roll-end" d="M11 8.5v6M37 8.5v6M11 33.5v6M37 33.5v6"/></svg></button>
+<button class="index-tab" id="index-tab" type="button" aria-haspopup="dialog" aria-label="Index" title="Index" hidden><svg viewBox="0 0 48 48" aria-hidden="true"><path class="book" d="M9 12h13q2 0 2 2v24q0-2-2-2H9z"/><path class="book" d="M39 12H26q-2 0-2 2v24q0-2 2-2h13z"/><path class="book-lines" d="M13 18h6M13 23h7M13 28h5M28 18h7M28 23h6M28 28h7"/><circle class="book-pin" cx="35" cy="34" r="6"/><path class="book-i" d="M35 31.5v.1M35 33.6v3.4"/></svg></button>
+<dialog id="index-sheet" class="sheet index-sheet" aria-labelledby="index-title">
+  <form method="dialog" class="sheet-close"><button aria-label="Close">×</button></form>
+  <h2 id="index-title">Index</h2>
+  <p class="sheet-lead">Things the story leans on that are not everyday knowledge, explained plainly.</p>
+  <div class="index-list"></div>
+</dialog>
 <dialog id="map-sheet" class="sheet map-sheet" aria-labelledby="map-title">
   <form method="dialog" class="sheet-close"><button aria-label="Close">×</button></form>
   <h2 id="map-title">The map so far</h2>

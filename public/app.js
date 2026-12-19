@@ -2,6 +2,7 @@
 import { placeLetters, tailOf, toFrame } from './layout.js';
 import { weather } from './fx.js';
 import { makeAtlas } from './atlas.js';
+import { makeIndex } from './glossary.js';
 
 const $ = id => document.getElementById(id);
 const el = (tag, cls, text) => {
@@ -248,6 +249,8 @@ let talkDraft = ''; // a comment being typed survives the page's periodic redraw
 
 let view = null;        // last /api/story answer
 let worldMap = null;    // the map beside the story (atlas.js), made once the page is set up
+let bookIndex = null;   // the index of obscure things (glossary.js)
+const indexUsed = new WeakMap(); // per drawn chapter: entries already linked on an earlier page
 // A link to /chapter/3 opens on chapter 3; the plain address follows the newest chapter.
 const linked = () => Number(/^\/chapter\/(\d+)\/?$/.exec(location.pathname)?.[1] || 0);
 let shown = linked();   // chapter number on screen
@@ -305,9 +308,11 @@ function apply(next) {
 }
 
 function render() {
+  if (!bookIndex) bookIndex = makeIndex({ getView: () => view, getShown: () => shown });
   drawView();
   if (!worldMap) worldMap = makeAtlas({ getView: () => view, getShown: () => shown });
   worldMap.tick();
+  bookIndex.tick();
 }
 function drawView() {
   const { story, chapters, ballot, generating, genesis } = view;
@@ -833,6 +838,8 @@ function drawPage(chapter, panel, index) {
       page.append(after);
     }
   } else page.append(words);
+  if (!indexUsed.has(chapter)) indexUsed.set(chapter, new Set());
+  bookIndex?.decorate(page, chapter, panel, indexUsed.get(chapter));
   if (calm) page.classList.add('seen'); else pageWatch.observe(page);
   return page;
 }
@@ -958,7 +965,7 @@ const rollWatch = new IntersectionObserver(entries => {
 const figures = () => [...document.querySelectorAll('#chapter .panel')];
 const readKey = () => `read:${view?.story.key}`;
 function readChapters() { try { const list = JSON.parse(localStorage.getItem(readKey())); return Array.isArray(list) ? list : []; } catch { return []; } }
-function setNow(figure) { for (const other of figures()) other.classList.toggle('now', other === figure); worldMap?.tick(); }
+function setNow(figure) { for (const other of figures()) other.classList.toggle('now', other === figure); worldMap?.tick(); bookIndex?.tick(); }
 // Speech bubbles of a talk page that are still to come, and those already said.
 const nowFigure = () => figures().find(figure => figure.classList.contains('now')) || null;
 // A talk page plays its conversation one line at a time, each line fading out as the next comes,

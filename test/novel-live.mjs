@@ -62,6 +62,12 @@ try {
   assert.equal(chapter.panels[2].energy, 'tense');
   assert.deepEqual(chapter.panels[2].faces.map(face => face.box), [[0.1, 0.08, 0.3, 0.4], [0.7, 0.1, 0.88, 0.42]]); // sheet fractions turned into the picture's own
   assert.match(chapter.panels[0].caption, /^Ines weighed the saffron/);
+  // The index (Lorentz 2026-12-19): obscure things the chapter leans on, objectively explained and
+  // marked on the picture. An entry whose word is not on the pages is dropped.
+  assert.deepEqual(chapter.index.map(entry => entry.term), ['saffron']);
+  assert.equal(chapter.index[0].page, 1);
+  assert.match(chapter.index[0].what, /crocus/);
+  assert.deepEqual(chapter.panels[0].marks, [{ term: 'saffron', box: [0.2, 0.2, 0.4, 0.4] }]);
   assert.equal(chapter.panels[0].lines[0].text, 'Light by three grains.');
   // The cut checker read the pages against the prose and rewrote page 2, which read the wrong way.
   assert.equal(chapter.panels[1].caption, 'The merchant turned his back and walked away along the pier.');
@@ -127,6 +133,7 @@ try {
   const after = (await call('/api/story')).body;
   assert.ok(after.atlas.places.some(place => place.id === 'mill' && place.n === 2));
   assert.equal(after.chapters[1].panels[0].at, 'mill');
+  assert.equal(after.chapters[1].index, undefined); // saffron is already in the index: not written twice
   const redraw = await call('/api/admin/novel/atlas', { redraw: true });
   assert.equal(redraw.status, 200, JSON.stringify(redraw.body));
   assert.equal(redraw.body.drawn.length, 2);

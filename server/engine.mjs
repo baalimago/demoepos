@@ -25,6 +25,7 @@ import { BENCH_ID, BENCH_VERSION, BENCH_STORY, BENCH_CHAPTERS, benchLevel, bench
 import { ROLES, QUALITIES, modelOf, setChooser, catalogue, checkChoices, painterAbilities, cleanId as cleanModelId } from './models.mjs';
 import { writeDraft, audienceOf, buildBible, writeChapterProse, keepMemory, adaptChapter, checkCut, tailOf, gridPrompt, NOVEL_LOOK, titleFor } from './novel.mjs';
 import { cartographerPrompt, mergeAtlas, publicAtlas, atlasBrief } from './atlas.mjs';
+import { writeIndex, knownTerms, marksAsk, keyOf as indexKey } from './glossary.mjs';
 import { ICONS, ICON_OF, landOf, layoutPicture, mapPrompt, iconSheetPrompt } from './atlas-art.mjs';
 import {
   admitVoter, appendCost, appendCostNote, readCostNotes, castVote, claim, loadChapter, readCosts, loadStory, readJson, readVote, saveChapter, saveStory, storyDir, tally, writeBytes, writeJson, clearVotes,
@@ -1116,8 +1117,22 @@ function saveArt(n, index, art, wide = index === 0) {
 
 // Moving effects for the four pictures of a novel sheet, from one look at the sheet. Returns
 // [{ fx, water, energy }] in reading order, or null when the look failed (the pages then show still pictures).
+// The picture check's boxes around index entries (server/glossary.mjs), kept only for terms the
+// chapter's index has, one box per term, as fractions of the picture.
+function cleanMarks(raw, entries) {
+  const out = [];
+  for (const mark of Array.isArray(raw) ? raw : []) {
+    const entry = entries.find(one => indexKey(one.term) === indexKey(mark?.term) || (one.also || []).some(word => indexKey(word) === indexKey(mark?.term)));
+    const box = mark?.box;
+    if (!entry || out.some(one => one.term === entry.term)) continue;
+    if (!Array.isArray(box) || box.length !== 4 || !box.every(value => Number.isFinite(value) && value >= 0 && value <= 1) || box[2] <= box[0] || box[3] <= box[1]) continue;
+    out.push({ term: entry.term, box: box.map(value => Math.round(value * 1000) / 1000) });
+  }
+  return out.slice(0, 3);
+}
 const sheetEffects = () => EFFECTS.filter(kind => !['shake', 'flash', 'none'].includes(kind));
-async function lookSheet(art, count, cast = []) {
+async function lookSheet(art, count, cast = [], index = null) {
+  const entries = index?.entries || [];
   try {
     const copy = makeCopy(art.bytes, 1600, 900);
     const image = copy ? { bytes: Buffer.from(copy.bytes), mediaType: 'image/jpeg', what: 'the sheet of four pictures' } : { bytes: art.bytes, mediaType: art.mediaType, what: 'the sheet of four pictures' };
@@ -1132,8 +1147,9 @@ async function lookSheet(art, count, cast = []) {
         '"energy": "calm", "tense" or "frantic", the mood of the picture.',
         '"faces": every visible face, so speech bubbles never cover one: { "name": "who it is, from the cast if you can tell, else a short description", "box": [x0, y0, x1, y1] }, the box around the whole head, hair to chin and ear to ear.',
         '"details": up to 4 things the reader must still see when speech bubbles are laid over the picture, besides faces: hands holding or doing something, the object the moment is about, a gesture, a sign or a letter. { "what": "a few words", "box": [x0, y0, x1, y1] }, the box tight around it. [] when the faces are all that matters.',
-        'Reply with one JSON object only: { "pictures": [ { "effect": "", "at": null, "wind": null, "color": null, "water": null, "energy": "calm", "faces": [], "details": [] } ] } with four entries in reading order.',
-      ].join('\n'),
+        marksAsk(entries, index?.pictured || []),
+        `Reply with one JSON object only: { "pictures": [ { "effect": "", "at": null, "wind": null, "color": null, "water": null, "energy": "calm", "faces": [], "details": []${entries.length ? ', "marks": []' : ''} } ] } with four entries in reading order.`,
+      ].filter(Boolean).join('\n'),
       user: `The sheet is attached.${cast.length ? ` The people who may appear: ${cast.map(member => `${member.name} (${String(member.look || '').slice(0, 120)})`).join('; ')}.` : ''}`,
     });
     const list = Array.isArray(reply.value?.pictures) ? reply.value.pictures : [];
@@ -1147,11 +1163,12 @@ async function lookSheet(art, count, cast = []) {
       one.water = inCell(k, one.water);
       if (Array.isArray(one.faces)) one.faces = one.faces.map(face => ({ ...face, box: inCell(k, face?.box) }));
       if (Array.isArray(one.details)) one.details = one.details.map(detail => ({ ...detail, box: inCell(k, detail?.box) }));
+      if (Array.isArray(one.marks)) one.marks = one.marks.map(mark => ({ ...mark, box: inCell(k, mark?.box) }));
     }
     const box = raw => (Array.isArray(raw) && raw.length === 4 && raw.every(value => Number.isFinite(value) && value >= 0 && value <= 1) && raw[2] - raw[0] > 0.05 && raw[3] - raw[1] > 0.04 ? raw.map(value => Math.round(value * 1000) / 1000) : null);
     const faces = raw => (Array.isArray(raw) ? raw : []).slice(0, 6).map(face => ({ name: text(face?.name, 60), box: Array.isArray(face?.box) && face.box.length === 4 && face.box.every(value => Number.isFinite(value) && value >= 0 && value <= 1) && face.box[2] > face.box[0] && face.box[3] > face.box[1] ? face.box.map(value => Math.round(value * 1000) / 1000) : null })).filter(face => face.box);
     const details = raw => faces((Array.isArray(raw) ? raw : []).map(detail => ({ name: detail?.what, box: detail?.box }))).slice(0, 4).map(({ name, box: at }) => ({ what: name, box: at }));
-    return list.slice(0, count).map(one => ({ faces: faces(one?.faces), details: details(one?.details), fx: cleanFx({ ...(one || {}), kind: one?.effect }), water: box(one?.water), energy: ENERGIES.includes(String(one?.energy || '').toLowerCase()) ? String(one.energy).toLowerCase() : null }));
+    return list.slice(0, count).map(one => ({ faces: faces(one?.faces), details: details(one?.details), ...(entries.length ? { marks: cleanMarks(one?.marks, entries) } : {}), fx: cleanFx({ ...(one || {}), kind: one?.effect }), water: box(one?.water), energy: ENERGIES.includes(String(one?.energy || '').toLowerCase()) ? String(one.energy).toLowerCase() : null }));
   } catch (error) {
     traceNote('No effects', `The look at the picture sheet failed (${String(error.message || error).slice(0, 200)}); the pages show still pictures.`, null, 'paint');
     return null;
@@ -1191,7 +1208,7 @@ async function paintNovel(story, chapter, fail, log) {
   markCall(art.span, { file, verdict: 'kept', why: `One sheet of ${pictured.length} pictures, cut apart for pages ${pictured.map(index => index + 1).join(', ')}.` });
   // One cheap look at the whole sheet picks each picture's moving effects (weather, embers, glare,
   // running water), so the pages keep the comic's immersion for about a third of a cent.
-  const seen = await lookSheet(art, pictured.length, story.cast || []);
+  const seen = await lookSheet(art, pictured.length, story.cast || [], { entries: chapter.script.index || [], pictured });
   chapter.visions = chapter.script.panels.map((_, index) => ({ subjects: [], anatomy: [], skipped: true, ...(seen?.[pictured.indexOf(index)] || {}) }));
   chapter.grid = { file, mediaType: art.mediaType };
   chapter.images = images;
@@ -2729,6 +2746,7 @@ const withLayout = (chapter, id = SID()) => chapter.script.panels.map((panel, in
   ...(chapter.visions?.[index]?.water ? { water: chapter.visions[index].water } : {}),
   ...(chapter.script.novel && chapter.visions?.[index]?.faces?.length ? { faces: chapter.visions[index].faces } : {}),
   ...(chapter.script.novel && chapter.visions?.[index]?.details?.length ? { details: chapter.visions[index].details } : {}),
+  ...(chapter.images?.[index] && chapter.visions?.[index]?.marks?.length ? { marks: chapter.visions[index].marks } : {}),
   ledges: chapter.visions?.[index]?.ledges || null,
   keep: chapter.images?.[index] && !chapter.visions?.[index]?.failed ? chapter.visions?.[index]?.subjects || null : null,
   placed: chapter.script.panels[index]?.placed || null,
@@ -2825,6 +2843,7 @@ export function publicView(reader, id = SID()) {
     if (!chapter?.script || chapter.state === 'generating' || chapter.state === 'review') continue;
     chapters.push({
       n, title: chapter.script.title, comments: commentsOf(chapter, id), layout: layoutOf(chapter.script), panels: withLayout(chapter, id), artLate: Boolean(chapter.artLate),
+      ...(chapter.script.index?.length ? { index: chapter.script.index.map(({ term, also, what, how, page }) => ({ term, also, what, how, page })) } : {}),
       publishedAt: chapter.publishedAt,
       consequences: chapter.script.consequences || [],
       conditions: chapter.script.state ? { when: chapter.script.state.when, weather: chapter.script.state.weather } : null,
@@ -3670,7 +3689,7 @@ const STAGES = [
   ['write', 'Narrator', 'text'], ['check', 'Sceptical reader', 'text'], ['shot', 'Shot checker', 'text'], ['logic', 'Logic editor', 'text'], ['keep', 'Script supervisor (continuity)', 'text'], ['model', 'Figure sheet', 'art'], ['plate', 'Set painter', 'art'], ['paint', 'Painter', 'art'], ['repaint', 'Painter, again after a mistake', 'art'],
   ['look', 'Picture check', 'vision'], ['music', 'Composer', 'music'],
   ['novel-bible', 'Series bible', 'text'], ['novel-audit', 'Bible audit', 'text'], ['novel-chapter', 'Novelist', 'text'], ['novel-edit', 'Editor', 'text'], ['novel-revise', 'Revision (flagged passages)', 'text'],
-  ['novel-adapt', 'Page cut', 'text'], ['novel-cutcheck', 'Cut checker', 'text'], ['novel-title', 'Chapter title', 'text'], ['novel-keep', 'Memory keeper', 'text'], ['staging', 'Stager', 'text'], ['atlas', 'Cartographer', 'text'], ['map', 'Map painter', 'art'],
+  ['novel-adapt', 'Page cut', 'text'], ['novel-cutcheck', 'Cut checker', 'text'], ['novel-title', 'Chapter title', 'text'], ['novel-keep', 'Memory keeper', 'text'], ['novel-index', 'Index writer', 'text'], ['staging', 'Stager', 'text'], ['atlas', 'Cartographer', 'text'], ['map', 'Map painter', 'art'],
 ];
 export function costReport() {
   const current = loadStory(SID());
@@ -4067,13 +4086,14 @@ async function writeNovel(story, chapter) {
   // stopped and started again never pays for it twice.
   const keep = (key, value) => { const fresh = loadChapter(SID(), chapter.n); saveChapter(SID(), { ...fresh, partial: { ...(fresh.partial || {}), [key]: value } }); return value; };
   const done = loadChapter(SID(), chapter.n)?.partial || {};
-  if (Object.keys(done).length) traceNote('Kept from the last attempt', `${Object.keys(done).map(key => ({ written: 'the prose (written, edited, revised)', adapted: 'the pages (cut and checked)', kept: 'the reader\'s memory', mapped: 'the map', staged: 'the floor plan and staging' }[key] || key)).join(', ')} come from the attempt before; they are not paid for again.`);
+  if (Object.keys(done).length) traceNote('Kept from the last attempt', `${Object.keys(done).map(key => ({ written: 'the prose (written, edited, revised)', adapted: 'the pages (cut and checked)', indexed: 'the index entries', kept: 'the reader\'s memory', mapped: 'the map', staged: 'the floor plan and staging' }[key] || key)).join(', ')} come from the attempt before; they are not paid for again.`);
   // The editor and the page cut run on their own jobs' models (Models tab), not the writer's.
   const reused = value => ({ ...value, cost: 0 });
   const written = done.written ? reused(done.written) : keep('written', await writeChapterProse(novel.bible, { n: chapter.n, memory: novel.memory, previous: previous?.script?.prose ? tailOf(previous.script.prose) : '', audience: novel.audience, genre: story.genre || null, events, model, geography }));
   const last = isLast(story, chapter.n);
   const adapted = done.adapted ? reused(done.adapted) : keep('adapted', await cutChecked(novel.bible, written.prose, { n: chapter.n, last }));
   const kept = done.kept ? reused(done.kept) : keep('kept', await keepMemory(written.prose, { n: chapter.n, title: written.title, memory: novel.memory, model: CHEAP_MODEL }));
+  const indexed = done.indexed ? reused(done.indexed) : keep('indexed', await indexPages(story, adapted.panels, chapter.n));
   const mapped = done.mapped ? reused(done.mapped) : keep('mapped', await drawAtlas(novel.bible, before, adapted.panels, chapter.n));
   const staged = done.staged ? reused(done.staged) : keep('staged', await stageNovel(story, chapter, written.prose, adapted.panels, scene));
   // A newly found settlement gets its map painted now (once); known maps cost nothing.
@@ -4085,8 +4105,25 @@ async function writeNovel(story, chapter) {
     facts: adapted.facts, consequences: adapted.consequences, extras: [], layout: 'wide-top', memory: kept.memory,
     ...(mapped.atlas ? { atlas: mapped.atlas } : {}),
     ...(staged.level ? { panels: staged.panels, changes: staged.changes } : {}),
+    index: indexed.index || [],
   };
-  return { script, model: written.model, cost: written.cost + adapted.cost + kept.cost + mapped.cost + mapArt + staged.cost, note: story.nextNote || null, plan: null, level: staged.level, levelLink: staged.link, sceneStart: scene || null, checks: null };
+  return { script, model: written.model, cost: written.cost + adapted.cost + kept.cost + mapped.cost + mapArt + staged.cost + (indexed.cost || 0), note: story.nextNote || null, plan: null, level: staged.level, levelLink: staged.link, sceneStart: scene || null, checks: null };
+}
+
+// The index at the back of the book (server/glossary.mjs): up to three obscure things the chapter
+// turns on, explained objectively. One cheap call; a failure leaves the chapter without entries.
+const pageWords = panel => [panel.caption, ...(panel.lines || []).map(line => `${line.speaker}: "${line.text}"`), panel.after].filter(Boolean).join('\n');
+function indexBefore(n) {
+  const entries = [];
+  for (let i = 1; i < n; i += 1) entries.push(...(loadChapter(SID(), i)?.script?.index || []));
+  return entries;
+}
+async function indexPages(story, panels, n) {
+  const pages = panels.map(panel => ({ text: pageWords(panel), picture: panel.picture || '' }));
+  const made = await writeIndex({ pages, known: knownTerms(indexBefore(n)), n, audience: story.novel?.audience || 'adult' }, { call: chatJson });
+  if (made.span) markCall(made.span, { verdict: 'kept', why: made.index.length ? `Index entries: ${made.index.map(entry => entry.term).join(', ')}.` : 'Nothing obscure enough for the index in this chapter.' });
+  traceNote('The index', made.error ? `No entries: ${made.error}` : made.index.length ? `${made.index.length} entr${made.index.length === 1 ? 'y' : 'ies'}: ${made.index.map(entry => entry.term).join(', ')}.` : 'Nothing obscure enough for the index.', { index: made.index });
+  return { index: made.index, cost: made.cost };
 }
 
 // The page cut (a mid-price model) and the cut checker behind it (strong): the checker compares
@@ -4290,6 +4327,58 @@ export async function readaptNovelChapter({ chapter: n = null } = {}) {
       if (mapped.atlas && again.state === 'open') { const latest = loadStory(SID()); saveStory({ ...latest, novel: { ...latest.novel, atlas: mapped.atlas.map } }); }
       return { ok: true, chapter: chapter.n, pages: adapted.panels.length, cost: adapted.cost + mapped.cost };
     }
+  }
+}
+
+// Director: write the index entries of a published novel chapter that has none (or `again`), and
+// mark them on its pictures with a look at the sheet that asks only for the marks, so the effects,
+// faces and bubbles of the chapter stay as they are. One chapter a call (two cheap calls).
+export async function novelIndex({ chapter: n = null, again = false } = {}) {
+  const story = loadStory(SID());
+  const chapter = loadChapter(SID(), Number(n) || story?.current);
+  if (!chapter?.script?.novel) throw bad('That chapter is not a picture-book chapter.', 400);
+  let cost = 0;
+  let index = chapter.script.index;
+  if (!Array.isArray(index) || again) {
+    const made = await indexPages(story, chapter.script.panels, chapter.n);
+    index = made.index; cost += made.cost;
+    const fresh = loadChapter(SID(), chapter.n);
+    saveChapter(SID(), { ...fresh, script: { ...fresh.script, index } });
+  }
+  let marks = null;
+  if (index.length && chapter.grid) {
+    const pictured = chapter.script.panels.map((panel, i) => (chapter.images?.[i] ? i : -1)).filter(i => i >= 0);
+    const bytes = readFileSync(join(storyDir(SID()), 'img', chapter.grid.file));
+    marks = await markSheet({ bytes, mediaType: chapter.grid.mediaType }, pictured, index);
+    if (marks) {
+      const fresh = loadChapter(SID(), chapter.n);
+      saveChapter(SID(), { ...fresh, visions: fresh.script.panels.map((_, i) => ({ ...(fresh.visions?.[i] || { subjects: [], anatomy: [], skipped: true }), ...(pictured.includes(i) ? { marks: marks[pictured.indexOf(i)] || [] } : {}) })) });
+    }
+  }
+  return { ok: true, chapter: chapter.n, index, marks, cost };
+}
+// Only the index marks, from one look at a chapter's sheet: [[{ term, box }] per picture] or null.
+async function markSheet(art, pictured, entries) {
+  try {
+    const copy = makeCopy(art.bytes, 1600, 900);
+    const image = copy ? { bytes: Buffer.from(copy.bytes), mediaType: 'image/jpeg', what: 'the sheet of four pictures' } : { bytes: art.bytes, mediaType: art.mediaType, what: 'the sheet of four pictures' };
+    const reply = await chatJson({
+      step: 'look', model: modelOf('vision').id, reasoning: 'low', temperature: 0, maxTokens: 2000, image, tag: { grid: true, marks: true },
+      system: [
+        'This sheet holds four illustrations in a 2 by 2 grid: top left, top right, bottom left, bottom right.',
+        'ALL positions are fractions of the WHOLE SHEET (0,0 its top left corner, 1,1 its bottom right), so a picture in the top right has x above 0.5 and y below 0.5.',
+        marksAsk(entries, pictured),
+        'Reply with one JSON object only: { "pictures": [ { "marks": [] } ] } with four entries in reading order.',
+      ].join('\n'),
+      user: 'The sheet is attached.',
+    });
+    const list = Array.isArray(reply.value?.pictures) ? reply.value.pictures : [];
+    const local = (k, x, y) => [Math.max(0, Math.min(1, (x - (k % 2) * 0.5) * 2)), Math.max(0, Math.min(1, (y - Math.floor(k / 2) * 0.5) * 2))];
+    const marks = pictured.map((_, k) => cleanMarks((list[k]?.marks || []).map(mark => (Array.isArray(mark?.box) && mark.box.length === 4 && mark.box.every(Number.isFinite) ? { ...mark, box: [...local(k, mark.box[0], mark.box[1]), ...local(k, mark.box[2], mark.box[3])] } : mark)), entries));
+    markCall(reply.span, { verdict: 'kept', why: `Index marks: ${marks.flat().map(mark => mark.term).join(', ') || 'none in the pictures'}.` });
+    return marks;
+  } catch (error) {
+    return null;
   }
 }
 
