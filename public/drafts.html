@@ -9,17 +9,17 @@
 <link rel="apple-touch-icon" href="/apple-touch-icon.png">
 <link rel="manifest" href="/manifest.webmanifest">
 <meta name="robots" content="noindex">
+<link rel="stylesheet" href="/theme.css">
 <style>
-  :root { --paper: #f4efe6; --ink: #24201b; --soft: #6d645a; --line: #d9cfbf; --accent: #8a3b22; }
-  @media (prefers-color-scheme: dark) { :root { --paper: #191714; --ink: #e8e1d5; --soft: #9a9083; --line: #3a352e; --accent: #d98b63; } }
-  * { box-sizing: border-box; }
-  body { margin: 0; background: var(--paper); color: var(--ink); font: 19px/1.65 "Iowan Old Style", "Palatino Linotype", Palatino, Georgia, serif; }
+  /* Drafts read as a paper leaf; type and colours come from theme.css */
+  :root { --soft: var(--faded); --line: var(--rule-paper); }
+  body { background: var(--paper); color: var(--ink); line-height: 1.65; }
   main { max-width: 38rem; margin: 0 auto; padding: 3rem 1.25rem 6rem; }
-  a { color: var(--accent); }
-  .meta, nav, .note, details summary, .badge { font: 14px/1.5 system-ui, sans-serif; color: var(--soft); }
+  a { color: var(--wax); }
+  .meta, nav, .note, details summary, .badge { font: 14px/1.5 var(--serif); color: var(--soft); }
   h1 { font-size: 2.1rem; line-height: 1.15; margin: 0 0 .5rem; font-weight: 600; letter-spacing: -.01em; }
   h2.chapter { font-size: 1.5rem; margin: 4rem 0 .25rem; font-weight: 600; }
-  .num { font: 13px/1 system-ui, sans-serif; text-transform: uppercase; letter-spacing: .14em; color: var(--soft); margin-top: 4rem; }
+  .num { font: 13px/1 var(--serif); text-transform: uppercase; letter-spacing: .14em; color: var(--soft); margin-top: 4rem; }
   .num + h2.chapter { margin-top: .4rem; }
   .prose p { margin: 0; text-indent: 1.5em; }
   .prose p.first, .prose p.after { text-indent: 0; }
@@ -28,14 +28,14 @@
   .premise { font-style: italic; color: var(--soft); margin: 1rem 0 2rem; }
   details { border-top: 1px solid var(--line); padding: .6rem 0; }
   details summary { cursor: pointer; }
-  details .inner { font: 15px/1.55 system-ui, sans-serif; color: var(--ink); padding: .5rem 0 1rem; }
+  details .inner { font: 15px/1.55 var(--serif); color: var(--ink); padding: .5rem 0 1rem; }
   details .inner h4 { margin: 1rem 0 .25rem; font-size: 13px; text-transform: uppercase; letter-spacing: .08em; color: var(--soft); }
   details .inner p { margin: .2rem 0 .6rem; }
   .list a { display: block; text-decoration: none; color: inherit; border-bottom: 1px solid var(--line); padding: 1.1rem 0; }
   .list a strong { display: block; font-size: 1.25rem; }
   .list a span { display: block; font-size: 16px; color: var(--soft); }
   .badge { display: inline-block; border: 1px solid var(--line); border-radius: 99px; padding: 0 .6em; margin-right: .3em; }
-  .toc { margin: 1rem 0 2rem; padding: 0; list-style: none; font: 15px/1.8 system-ui, sans-serif; }
+  .toc { margin: 1rem 0 2rem; padding: 0; list-style: none; font: 15px/1.8 var(--serif); }
 </style>
 </head>
 <body>

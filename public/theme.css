@@ -1,0 +1,77 @@
+/* demoepos theme: the one look every page shares (0.88.0, Lorentz 2026-12-19: "shared look and feel for the entire app").
+   Loaded FIRST by every page: reader (index), welcome, support, drafts and the director's desk.
+   It holds the type, the colour tokens, the base page and the components more than one page uses.
+   Page sheets (style.css + book.css for the reader, admin.css for the desk, inline styles on welcome
+   and drafts) do layout only and take every colour, font and radius from the tokens below.
+   Change a colour or the type here and every page follows. Do not redefine these tokens elsewhere. */
+
+@font-face { font-family: "EB Garamond"; src: url(/fonts/eb-garamond-latin-400-normal.woff2) format("woff2"); font-weight: 400; font-style: normal; font-display: swap; }
+@font-face { font-family: "EB Garamond"; src: url(/fonts/eb-garamond-latin-400-italic.woff2) format("woff2"); font-weight: 400; font-style: italic; font-display: swap; }
+@font-face { font-family: "EB Garamond"; src: url(/fonts/eb-garamond-latin-600-normal.woff2) format("woff2"); font-weight: 600 800; font-style: normal; font-display: swap; }
+
+:root {
+  /* The palette: ink and paper, gold leaf, wax red */
+  --ink: #14110d; --deep: #1f1a13; --well: #18140f; --raise: #2a2318;
+  --paper: #f4ecdb; --paper-deep: #e9dcc0; --card: #fbf6ea;
+  --gold: #b8893a; --lamp: #d9ae5c; --wax: #9e2a22;
+  --text-soft: #cbbd9f; --muted: #a8997c; --faded: #6d5f4b; --faint: #7d6f58; --ink-soft: #2a241c;
+  --rule: #3a3126; --rule-strong: #5a4b38; --rule-paper: #d8c8a6; --gilt-line: rgba(184, 137, 58, .55);
+  --ok: #9bb57a; --bad: #e0857a; --bad-bg: #3a1d1a; --warn-bg: #2a2416;
+  /* Kinds of work on the desk (text, picture, vision check, music) */
+  --kind-text: #8fb3a8; --kind-art: #c4675c; --kind-vision: var(--lamp); --kind-music: #a99ad0; --kind-code: var(--faint);
+  /* Type and shape */
+  --serif: "EB Garamond", Garamond, "Iowan Old Style", "Palatino Linotype", Palatino, Georgia, serif;
+  --display: var(--serif);
+  --mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  --radius: 2px;
+  --shadow: 0 22px 44px -26px rgba(0, 0, 0, .9);
+  /* Older names still used by page sheets; they point at the palette above */
+  --night: var(--ink); --sea: var(--gold); --accent: var(--wax); --gold-bright: var(--lamp);
+}
+
+* { box-sizing: border-box; }
+[hidden] { display: none !important; }
+html { scroll-behavior: smooth; }
+@media (prefers-reduced-motion: reduce) { html { scroll-behavior: auto; } }
+body {
+  margin: 0; min-height: 100vh; color: var(--paper);
+  background: radial-gradient(1100px 620px at 50% -12%, #2a2318 0%, transparent 62%), var(--ink);
+  background-attachment: fixed;
+  font: 19px/1.55 var(--serif); -webkit-font-smoothing: antialiased;
+}
+button { font: inherit; color: inherit; cursor: pointer; }
+button:focus-visible, a:focus-visible, summary:focus-visible { outline: 2px solid var(--lamp); outline-offset: 4px; }
+::selection { background: rgba(184, 137, 58, .35); }
+* { scrollbar-color: var(--rule-strong) transparent; }
+
+/* Masthead: the small gilt wordmark on the top line (reader, support, desk) */
+.masthead { display: flex; align-items: baseline; gap: 14px; padding: 16px clamp(16px, 4vw, 40px); }
+.wordmark { font: 600 15px/1 var(--serif); letter-spacing: .3em; text-transform: uppercase; color: var(--lamp); text-decoration: none; }
+.strap { font-size: 13px; letter-spacing: .22em; text-transform: uppercase; color: var(--text-soft); }
+
+/* Small capitals label above a value or a section */
+.eyebrow { font-size: 12px; font-weight: 600; letter-spacing: .2em; text-transform: uppercase; color: var(--lamp); }
+
+/* Buttons. The gold "Begin reading" is the primary action everywhere. Every desk button is a .btn. */
+.btn, .desk :where(button:not(.link)) { display: inline-flex; align-items: center; justify-content: center; gap: 8px; min-height: 44px; padding: 10px 18px; background: transparent; color: var(--paper); border: 1px solid var(--gilt-line); border-radius: var(--radius); font: 600 16px/1.1 var(--serif); letter-spacing: .04em; text-decoration: none; transition: background .15s, color .15s, border-color .15s; }
+.btn:hover, .desk :where(button:not(.link)):hover { border-color: var(--lamp); color: var(--paper); }
+.btn.primary, .begin, .desk :where(button.primary) { background: var(--gold); border-color: var(--gold); color: var(--ink); }
+.btn.primary:hover, .begin:hover, .desk :where(button.primary):hover { background: var(--lamp); border-color: var(--lamp); color: var(--ink); }
+.btn.danger, .desk :where(button.danger) { background: var(--wax); border-color: var(--wax); color: var(--paper); }
+.btn.danger:hover, .desk :where(button.danger):hover { background: #b8342a; border-color: #b8342a; }
+.btn:disabled, .desk :where(button:not(.link)):disabled { opacity: .45; cursor: default; }
+
+/* Cards: a dark leaf with a fine rule */
+.card { background: var(--deep); border: 1px solid var(--rule); border-radius: var(--radius); box-shadow: var(--shadow); }
+
+/* Chips: small capitals in a thin frame */
+.chip { display: inline-block; padding: 1px 8px; border-radius: var(--radius); border: 1px solid currentColor; font-size: 12px; font-weight: 600; letter-spacing: .12em; text-transform: uppercase; }
+.chip.ok { color: var(--ok); } .chip.bad { color: var(--bad); } .chip.warn { color: var(--lamp); }
+
+/* Form fields on dark ground. Every desk field is a .control. */
+.control, .desk :where(input:not([type=radio]):not([type=checkbox]), textarea, select) { width: 100%; padding: 10px 12px; background: var(--well); color: var(--paper); border: 1px solid var(--rule-strong); border-radius: var(--radius); font: inherit; }
+.control:focus-visible, .desk :where(input, textarea, select):focus-visible { outline: 2px solid var(--lamp); outline-offset: 1px; }
+
+/* A passing note at the foot of the screen */
+.toast { position: fixed; left: 50%; bottom: 24px; transform: translateX(-50%); max-width: min(560px, 92vw); padding: 12px 18px; background: var(--paper); color: var(--ink); border: 1px solid var(--ink); border-left: 4px solid var(--gold); box-shadow: var(--shadow); font-weight: 600; z-index: 10; }
+.toast.bad { border-left-color: var(--wax); }

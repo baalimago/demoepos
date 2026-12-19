@@ -160,6 +160,10 @@ db/schema.sql   Postgres schema v3: universes, rulesets, stories, turns, takes, 
 test/           npm test (runs the whole loop against a stand-in for OpenRouter)
 ```
 
+### One look for every page (0.88.0)
+
+`public/theme.css` is the app's one look: the EB Garamond type, the colour tokens (ink, paper, gold, lamp, wax red, rules, ok/bad, the desk's kinds of work), the page itself, the masthead, and the shared components `.btn` (`.primary`, `.danger`), `.card`, `.chip`, `.control`, `.eyebrow` and `.toast`. Every page loads it before any other sheet: the reader and /support (then `style.css` + `book.css`), /welcome and /drafts (inline layout), and the desk (`style.css` + `book.css` + `admin.css`). Every desk button is a `.btn` and every desk field a `.control` without extra markup. Change a colour or the type in `theme.css` and every page follows; page sheets hold layout and use the tokens. `test/theme.mjs` fails if a page skips theme.css, redefines a token or a font, or if `admin.css` uses a colour that is not a token.
+
 ## Configuration
 
 | Env | Meaning |

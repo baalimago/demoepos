@@ -1,25 +1,8 @@
 /* The reader in the welcome page's look (0.85.0, Lorentz 2026-12-19: "make that theme the norm").
    A bound book rather than a comic: EB Garamond, ink and paper, gold leaf and a wax-red accent,
    thin rules and soft shadows instead of thick outlines, hard drop shadows and tilted stamps.
-   Loaded after style.css by the reading page and /support only; the desk keeps its own look. */
-@font-face { font-family: "EB Garamond"; src: url(/fonts/eb-garamond-latin-400-normal.woff2) format("woff2"); font-weight: 400; font-style: normal; font-display: swap; }
-@font-face { font-family: "EB Garamond"; src: url(/fonts/eb-garamond-latin-400-italic.woff2) format("woff2"); font-weight: 400; font-style: italic; font-display: swap; }
-@font-face { font-family: "EB Garamond"; src: url(/fonts/eb-garamond-latin-600-normal.woff2) format("woff2"); font-weight: 600 800; font-style: normal; font-display: swap; }
-
-:root {
-  --ink: #14110d; --night: #14110d; --deep: #1f1a13; --paper: #f4ecdb; --paper-deep: #e9dcc0;
-  --gold: #b8893a; --lamp: #d9ae5c; --sea: #b8893a; --accent: #9e2a22; --wax: #9e2a22;
-  --muted: #a8997c; --faded: #6d5f4b; --rule: #3a3126; --card: #fbf6ea;
-  --serif: "EB Garamond", Garamond, "Iowan Old Style", "Palatino Linotype", Palatino, Georgia, serif;
-  --display: var(--serif);
-}
-body {
-  background: radial-gradient(1100px 620px at 50% -12%, #2a2318 0%, transparent 62%), var(--ink);
-  background-attachment: fixed;
-  font: 19px/1.55 var(--serif); -webkit-font-smoothing: antialiased;
-}
-button:focus-visible, a:focus-visible, summary:focus-visible { outline: 2px solid var(--lamp); outline-offset: 4px; }
-
+   Loaded after theme.css and style.css by the reading page, /support and the desk. Fonts and colour
+   tokens live in theme.css; this sheet only restyles reader components in that look. */
 /* Headings: the book's serif, upright, no comic offsets */
 h1, .chapter-head h2, .ballot h2, .press-head h2, .sheet h2, .casting h3, .next-chapter span, .letter, .step .num, .die {
   font-family: var(--serif); text-transform: none; letter-spacing: .005em; font-weight: 400;
@@ -28,12 +11,10 @@ h1, .cover.small h1, body.reading .cover h1 { text-shadow: none; line-height: 1;
 h1 { font-size: clamp(48px, 10vw, 104px); }
 h1::first-letter { color: var(--lamp); }
 
-/* Masthead like the welcome page's top line */
-.wordmark { font: 600 15px/1 var(--serif); letter-spacing: .3em; text-transform: uppercase; color: var(--lamp); }
-.strap { font-size: 13px; letter-spacing: .22em; color: #cbbd9f; }
-.what { font-style: italic; font-size: 15px; color: #cbbd9f; text-decoration-color: rgba(184, 137, 58, .6); }
+/* Masthead (the wordmark itself is in theme.css) */
+.what { font-style: italic; font-size: 15px; color: var(--text-soft); text-decoration-color: rgba(184, 137, 58, .6); }
 body.reading .what { border-color: rgba(184, 137, 58, .55); color: var(--lamp); font-style: normal; font-weight: 400; font-size: 16px; }
-.sound { border: 1px solid rgba(184, 137, 58, .55); border-radius: 0; color: #cbbd9f; font-size: 12px; letter-spacing: .2em; }
+.sound { border: 1px solid rgba(184, 137, 58, .55); border-radius: 0; color: var(--text-soft); font-size: 12px; letter-spacing: .2em; }
 .sound:hover { color: var(--paper); border-color: var(--gold); }
 .sound[aria-pressed="true"] { background: var(--gold); border-color: var(--gold); color: var(--ink); }
 .votes-badge { border-radius: 0 !important; border-color: rgba(184, 137, 58, .55) !important; }

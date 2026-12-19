@@ -14,21 +14,11 @@
 <link rel="icon" href="/favicon-32.png" type="image/png" sizes="32x32">
 <link rel="apple-touch-icon" href="/apple-touch-icon.png">
 <link rel="preload" href="/fonts/eb-garamond-latin-400-normal.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="/theme.css">
 <style>
-@font-face { font-family: "EB Garamond"; src: url(/fonts/eb-garamond-latin-400-normal.woff2) format("woff2"); font-weight: 400; font-style: normal; font-display: swap; }
-@font-face { font-family: "EB Garamond"; src: url(/fonts/eb-garamond-latin-400-italic.woff2) format("woff2"); font-weight: 400; font-style: italic; font-display: swap; }
-@font-face { font-family: "EB Garamond"; src: url(/fonts/eb-garamond-latin-600-normal.woff2) format("woff2"); font-weight: 600; font-style: normal; font-display: swap; }
-:root {
-  --ink: #14110d; --ink-soft: #2a241c; --paper: #f4ecdb; --paper-deep: #e9dcc0; --gold: #b8893a; --gold-bright: #d9ae5c;
-  --wax: #9e2a22; --faded: #6d5f4b; --serif: "EB Garamond", Garamond, "Iowan Old Style", "Palatino Linotype", Palatino, Georgia, serif;
-}
-* { box-sizing: border-box; }
-[hidden] { display: none !important; }
-html { scroll-behavior: smooth; }
-@media (prefers-reduced-motion: reduce) { html { scroll-behavior: auto; } }
-body { margin: 0; background: var(--ink); color: var(--paper); font: 20px/1.55 var(--serif); -webkit-font-smoothing: antialiased; }
+/* Welcome page layout; type and colours come from theme.css */
+body { background: var(--ink); font-size: 20px; }
 a { color: inherit; }
-a:focus-visible, button:focus-visible { outline: 2px solid var(--gold-bright); outline-offset: 4px; }
 
 /* Opening spread: dark, like the inside cover of a bound book */
 .opening { position: relative; min-height: 100svh; display: grid; grid-template-rows: auto 1fr auto; padding: clamp(18px, 4vw, 40px); overflow: hidden; isolation: isolate; }
@@ -36,25 +26,25 @@ a:focus-visible, button:focus-visible { outline: 2px solid var(--gold-bright); o
 .opening::after { content: ""; position: absolute; inset: 0; z-index: -1; background: radial-gradient(120% 90% at 50% 40%, rgba(20, 17, 13, .35) 0%, rgba(20, 17, 13, .92) 70%), linear-gradient(to bottom, rgba(20, 17, 13, .2), var(--ink) 98%); }
 .top { display: flex; justify-content: space-between; align-items: baseline; gap: 16px; font-size: 15px; letter-spacing: .22em; text-transform: uppercase; }
 .mark { font-weight: 600; color: var(--gold-bright); text-decoration: none; letter-spacing: .3em; }
-.top a.skip { color: #cbbd9f; text-decoration: none; font-size: 13px; letter-spacing: .16em; }
+.top a.skip { color: var(--text-soft); text-decoration: none; font-size: 13px; letter-spacing: .16em; }
 .top a.skip:hover { color: var(--paper); }
 .title-block { align-self: center; justify-self: center; max-width: 760px; text-align: center; padding: 6vh 0; }
 .ornament { display: block; width: 120px; height: 14px; margin: 0 auto 26px; color: var(--gold); }
 .title-block h1 { margin: 0; font-weight: 400; font-size: clamp(54px, 11vw, 112px); line-height: .95; letter-spacing: .02em; }
 .title-block h1 .cap { color: var(--gold-bright); }
-.etym { margin: 14px 0 0; font-style: italic; font-size: clamp(16px, 2vw, 19px); color: #cbbd9f; }
+.etym { margin: 14px 0 0; font-style: italic; font-size: clamp(16px, 2vw, 19px); color: var(--text-soft); }
 .lede { max-width: 34ch; margin: 34px auto 0; font-size: clamp(22px, 3.2vw, 29px); line-height: 1.35; }
 .actions { display: flex; flex-wrap: wrap; justify-content: center; gap: 14px 26px; margin-top: 40px; align-items: center; }
 .begin { display: inline-block; padding: 13px 30px 14px; border: 1px solid var(--gold); background: var(--gold); color: var(--ink); font: 600 17px/1 var(--serif); letter-spacing: .18em; text-transform: uppercase; text-decoration: none; transition: background .2s, color .2s; }
 .begin:hover { background: transparent; color: var(--gold-bright); }
-.quiet { font-size: 17px; font-style: italic; color: #cbbd9f; text-decoration-color: rgba(184, 137, 58, .6); text-underline-offset: 4px; }
+.quiet { font-size: 17px; font-style: italic; color: var(--text-soft); text-decoration-color: rgba(184, 137, 58, .6); text-underline-offset: 4px; }
 .quiet:hover { color: var(--paper); }
 .scroll-hint { justify-self: center; font-size: 13px; letter-spacing: .24em; text-transform: uppercase; color: var(--faded); }
 
 /* The pages that follow: paper */
 .leaf { background: var(--paper); color: var(--ink); }
 .leaf section { max-width: 760px; margin: 0 auto; padding: clamp(56px, 10vw, 110px) clamp(22px, 5vw, 40px); }
-.leaf section + section { border-top: 1px solid #d8c8a6; }
+.leaf section + section { border-top: 1px solid var(--rule-paper); }
 .chapter-mark { margin: 0 0 6px; font-size: 14px; letter-spacing: .3em; text-transform: uppercase; color: var(--wax); }
 .leaf h2 { margin: 0 0 22px; font-weight: 400; font-size: clamp(34px, 5.4vw, 50px); line-height: 1.08; }
 .leaf p { margin: 0 0 16px; }
@@ -86,7 +76,7 @@ a:focus-visible, button:focus-visible { outline: 2px solid var(--gold-bright); o
 .colophon { background: var(--ink); color: #a99a7e; text-align: center; padding: 50px 20px 60px; font-size: 16px; }
 .colophon .begin { margin-bottom: 26px; }
 .colophon p { margin: 6px 0; }
-.colophon a:not(.begin) { color: #cbbd9f; }
+.colophon a:not(.begin) { color: var(--text-soft); }
 </style>
 </head>
 <body>
