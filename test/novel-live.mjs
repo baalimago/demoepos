@@ -135,8 +135,10 @@ try {
   assert.match(cut2, /PEOPLE ALREADY DRAWN[^]*Merchant: A gaunt man with a red beard in a mustard-yellow coat, as painted\./);
   const listed = await call('/api/admin/novel/people', {});
   assert.equal(listed.body.drawn.Merchant, 1);
+  assert.match(listed.body.portraits.Merchant?.src || '', /\/media\/.+person-merchant-.+\.jpg$/); // cut out of his first drawing
+  assert.equal((await fetch(new URL(listed.body.portraits.Merchant.src, base))).status, 200);
   const grid2 = stub.calls.filter(c => c.path.endsWith('/images') && /2 by 2 grid/.test(c.body?.prompt || '')).at(-1).body.prompt;
-  if (/merchant/i.test(grid2.split('The people')[1] || '')) assert.match(grid2, /previous chapter's sheet: Merchant is in its/);
+  if (/merchant/i.test(grid2.split('The people')[1] || '')) assert.match(grid2, /Reference picture \d is Merchant as first drawn/);
   const people = await call('/api/admin/novel/people', { people: { Merchant: 'A thin man of fifty in a mustard-yellow coat.', Nobody: '' } });
   assert.equal(people.status, 200);
   assert.equal(people.body.people.Merchant, 'A thin man of fifty in a mustard-yellow coat.');

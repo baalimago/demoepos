@@ -595,7 +595,7 @@ export async function writeDraft({ choices, genre, audience = 'adult', note = ''
 // The one paint of a chapter: its pictures as a 2 x 2 grid on one sheet, which the server cuts
 // into four. Pages with fewer pictures fill the last cells with a quiet detail that is thrown away.
 export const NOVEL_LOOK = 'Hand-inked line art with flat, muted watercolour washes, like a literary picture book for adults: restrained, grounded, natural faces and proportions, no glow effects.';
-export function gridPrompt({ look = '', cast = [], extras = [], pictures = [], sheet = false, previous = false, earlier = [] }) {
+export function gridPrompt({ look = '', cast = [], extras = [], pictures = [], sheet = false, previous = false, earlier = [], portraits = [] }) {
   const cells = [...pictures.slice(0, 4)];
   while (cells.length < 4) cells.push('A quiet still life: an object from the place on a table, no people.');
   const where = ['Top left', 'Top right', 'Bottom left', 'Bottom right'];
@@ -605,6 +605,7 @@ export function gridPrompt({ look = '', cast = [], extras = [], pictures = [], s
     ...(sheet ? ['The first reference picture is the cast sheet: draw each person exactly as on it (face, hair, build, clothes).'] : []),
     ...(previous ? [`The ${sheet ? 'second' : 'first'} reference picture is the previous chapter\'s sheet: keep places and clothes the same where they return.`] : []),
     ...(() => { let at = (sheet ? 1 : 0) + (previous ? 1 : 0); return earlier.map(seen => `${seen.previous ? 'In the previous chapter\'s sheet' : `Reference picture ${(at += 1)} is the sheet where they were first drawn`}: ${seen.who.join(' and ')} ${seen.who.length > 1 ? 'are' : 'is'} in its ${seen.cell} picture. Draw ${seen.who.length > 1 ? 'them' : 'that person'} exactly as there: same face, age, hair, build and clothes${seen.previous ? '' : '; take nothing else from that sheet'}.`); })(),
+    ...(() => { const start = (sheet ? 1 : 0) + (previous ? 1 : 0) + earlier.filter(seen => !seen.previous).length; return portraits.map((name, at) => `Reference picture ${start + at + 1} is ${name} as first drawn: wherever ${name} appears, draw this same person (face, age, hair, build, clothes), only in the new pose.`); })(),
     'The people (use these looks):',
     ...cast.map(member => `- ${member.name}: ${member.look}`),
     ...extras.filter(extra => cells.some(picture => namedIn(picture, extra.name))).map(extra => `- ${extra.name} (not on the cast sheet; looks the same in every picture of the book): ${extra.look}`),
