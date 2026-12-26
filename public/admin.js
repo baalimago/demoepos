@@ -26,7 +26,7 @@ let skew = 0;
 let confirmRestart = false;
 let pick = 'leading';  // the "call it now" choice
 // The Costs and Models tabs: the full ledger and OpenRouter's model list, fetched when a tab is opened.
-const C = { report: null, loading: false, error: '', open: new Set(), at: 0, story: 'all', page: {} };
+const C = { report: null, loading: false, error: '', open: new Set(), at: 0, story: 'all', page: {}, sort: {} };
 const M = { view: null, loading: false, error: '' };
 const sum = (list, pick = entry => entry.costUsd || 0) => list.reduce((total, item) => total + pick(item), 0);
 const tokens = value => (value == null ? '' : value >= 10000 ? `${Math.round(value / 1000)}k` : value >= 1000 ? `${(value / 1000).toFixed(1)}k` : String(value));
@@ -974,10 +974,12 @@ async function loadModels(fresh = false) {
   M.loading = false;
   if (view() === 'pipeline/models') draw();
 }
-function bars(rows, total, head = ['', 'Calls', 'Each', 'Total', 'Share', '']) {
+const barValue = (row, key) => (key === 'label' ? String(row.label) : key === 'each' ? (row.calls ? row.usd / row.calls : null) : row[key]);
+function bars(rows, total, head = ['', 'Calls', 'Each', 'Total', 'Share', ''], id = null) {
   const top = Math.max(...rows.map(row => row.usd), 0.000001);
+  const keys = [['label', 'text'], ['calls'], ['each'], ['usd'], [total ? 'usd' : null], [null]];
   return h('table', { class: 'cost-table bars' },
-    h('thead', {}, h('tr', {}, head.map(label => h('th', {}, label)))),
+    id ? sortHead(id, head.map((label, i) => [label || i === 0 ? keys[i][0] : null, label || (i === 0 ? 'Name' : ''), keys[i][1]])) : h('thead', {}, h('tr', {}, head.map(label => h('th', {}, label)))),
     h('tbody', {}, rows.map(row => h('tr', {},
       h('td', {}, row.label, row.note ? h('small', {}, row.note) : null),
       h('td', {}, String(row.calls)), h('td', {}, usd(row.calls ? row.usd / row.calls : 0, 3)), h('td', {}, h('b', {}, usd(row.usd, 2))),
@@ -1015,6 +1017,35 @@ function paged(id, items, size) {
     h('span', {}, `Page ${at + 1} of ${pages}, ${items.length} rows`),
     h('button', { type: 'button', disabled: at >= pages - 1, onclick: go(at + 1) }, 'Next')) : null };
 }
+// Sortable cost tables: a click on a column header sorts by it (numbers biggest first, words A to Z),
+// a second click turns the order round, a third goes back to the table's own order. `id` names the table.
+function sortHead(id, cols) {
+  const now = C.sort[id];
+  return h('thead', {}, h('tr', {}, cols.map(([key, label]) => {
+    if (!key) return h('th', {}, label);
+    const on = now?.key === key;
+    const flip = () => {
+      const first = cols.find(col => col[0] === key)[2] === 'text' ? 'asc' : 'desc';
+      C.sort[id] = !on ? { key, dir: first } : now.dir === first ? { key, dir: first === 'asc' ? 'desc' : 'asc' } : undefined;
+      for (const page of Object.keys(C.page)) if (page === id || page.startsWith(`${id}:`)) C.page[page] = 0;
+      draw();
+    };
+    return h('th', { 'aria-sort': on ? (now.dir === 'asc' ? 'ascending' : 'descending') : null },
+      h('button', { class: 'link sort', type: 'button', title: 'Sort by this column', onclick: flip }, label, h('span', { 'aria-hidden': 'true' }, on ? (now.dir === 'asc' ? ' ↑' : ' ↓') : '')));
+  })));
+}
+// Rows in the order chosen with sortHead; `value` gives a row's value for a column. Empty values go last.
+function sortRows(id, rows, value) {
+  const now = C.sort[id];
+  if (!now) return rows;
+  const sign = now.dir === 'asc' ? 1 : -1;
+  return rows.map((row, index) => ({ row, index, v: value(row, now.key) })).sort((a, b) => {
+    const blankA = a.v == null || a.v === '', blankB = b.v == null || b.v === '';
+    if (blankA || blankB) return blankA - blankB || a.index - b.index;
+    const diff = typeof a.v === 'string' ? a.v.localeCompare(b.v, undefined, { numeric: true }) : a.v - b.v;
+    return sign * diff || a.index - b.index;
+  }).map(item => item.row);
+}
 function costPage() {
   if (!C.report && !C.loading && !C.error) loadCosts();
   if (!C.report) return [h('section', { class: 'card' }, h('h2', {}, 'Every call'), h('p', { class: C.error ? 'alert' : 'muted' }, C.error || 'Loading the ledger.'))];
@@ -1042,12 +1073,28 @@ function costPage() {
     return { label: model, calls: calls.length, usd: sum(calls), note: calls.some(entry => entry.promptTokens != null) ? `${tokens(sum(calls, entry => entry.promptTokens || 0))} tokens in, ${tokens(sum(calls, entry => entry.completionTokens || 0))} out` : '' };
   }).sort((a, b) => b.usd - a.usd);
   const viewsTotal = sum(chapters, chapter => chapter.views);
-  const head = ['Chapter', 'Calls', 'Text', 'Pictures', 'Checks', 'Not used', 'Total', 'Views', 'Readers', 'Per view'];
+  const callValue = (entry, key) => ({
+    at: String(entry.at), stage: stages.find(item => item.id === entry.step)?.label || entry.step, model: entry.model || entry.requestedModel || '',
+    tokens: entry.promptTokens != null ? (entry.promptTokens || 0) + (entry.completionTokens || 0) : null, ms: entry.ms, cost: entry.costUsd,
+    state: !entry.ok ? 'failed' : entry.kept === false ? 'not used' : entry.kept === true ? 'used' : '',
+  })[key];
+  const head = [['chapter', 'Chapter', 'text'], ['calls', 'Calls'], ['text', 'Text'], ['art', 'Pictures'], ['vision', 'Checks'], ['unused', 'Not used'], ['total', 'Total'], ['views', 'Views'], ['readers', 'Readers'], ['perView', 'Per view']];
   const setups = shown.map(story => ({ chapter: null, story, calls: entries.filter(entry => entry.chapter == null && entry.storyKey === story.key) }));
-  const listed = paged('chapters', [...perChapter.map(row => ({ ...row, story: row.chapter.story })), ...setups].filter(row => row.calls.length).sort((a, b) => String(b.calls.at(-1).at).localeCompare(String(a.calls.at(-1).at))), 10);
+  const chapterValue = ({ chapter, story, calls }, key) => {
+    if (key === 'chapter') return chapter ? `${several ? `${story.title} ` : ''}${String(chapter.n).padStart(4, '0')}` : `${several ? `${story.title} ` : ''}0000`;
+    if (key === 'calls') return calls.length;
+    if (key === 'unused') return sum(calls.filter(unused));
+    if (key === 'total') return sum(calls);
+    if (['text', 'art', 'vision'].includes(key)) return sum(calls.filter(entry => kindOf(entry.step) === key));
+    if (!chapter) return null;
+    if (key === 'perView') return chapter.views ? sum(calls) / chapter.views : null;
+    return chapter[key];
+  };
+  const byTime = [...perChapter.map(row => ({ ...row, story: row.chapter.story })), ...setups].filter(row => row.calls.length).sort((a, b) => String(b.calls.at(-1).at).localeCompare(String(a.calls.at(-1).at)));
+  const listed = paged('chapters', sortRows('chapters', byTime, chapterValue), 10);
   const chapterRows = listed.items.map(({ chapter, story, calls }) => {
     const key = `${story.key}:${chapter ? chapter.n : 'setup'}`;
-    const callPage = paged(`calls:${key}`, calls, 25);
+    const callPage = paged(`calls:${key}`, sortRows('calls', calls, callValue), 25);
     const open = C.open.has(key);
     const cost = sum(calls), by = kind => sum(calls.filter(entry => kindOf(entry.step) === kind));
     return [
@@ -1058,8 +1105,9 @@ function costPage() {
         h('td', { class: sum(calls.filter(unused)) ? 'bad' : '' }, usd(sum(calls.filter(unused)), 3)), h('td', {}, h('b', {}, usd(cost, 3))),
         h('td', {}, chapter ? String(chapter.views) : ''), h('td', {}, chapter ? String(chapter.readers) : ''), h('td', {}, chapter?.views ? usd(cost / chapter.views, 3) : '')),
       open ? h('tr', { class: 'calls-row' }, h('td', { colSpan: head.length }, h('div', { class: 'people-wrap' }, h('table', { class: 'cost-table call-table' },
-        h('thead', {}, h('tr', {}, ['Time', 'Stage', 'Picture', 'Model', 'Tokens', 'Took', 'Cost', 'What became of it'].map(label => h('th', {}, label)))),
-        h('tbody', {}, callPage.items.map((entry, index) => callRow(entry, stages, jobs, callPage.items[index - 1])))), callPage.nav))) : null,
+        sortHead('calls', [['at', 'Time'], ['stage', 'Stage', 'text'], [null, 'Picture'], ['model', 'Model', 'text'], ['tokens', 'Tokens'], ['ms', 'Took'], ['cost', 'Cost'], ['state', 'What became of it', 'text']]),
+        // Run headings only make sense in time order, so a sorted list leaves them out.
+        h('tbody', {}, callPage.items.map((entry, index) => callRow(entry, stages, jobs, C.sort.calls ? entry : callPage.items[index - 1])))), callPage.nav))) : null,
     ];
   });
   const ranked = perChapter.filter(row => row.chapter.views).map(row => ({ ...row, cost: sum(row.calls) })).sort((a, b) => a.cost / a.chapter.views - b.cost / b.chapter.views);
@@ -1073,16 +1121,16 @@ function costPage() {
         h('div', {}, h('span', {}, 'Paid, not used'), h('strong', {}, usd(sum(wasted), 2)), h('small', {}, total ? `${Math.round(100 * sum(wasted) / total)}% of the story's spend, ${wasted.length} calls` : '')),
         h('div', {}, h('span', {}, 'Failed calls'), h('strong', {}, String(failed.length)), h('small', {}, failed.length ? `${usd(sum(failed), 3)} charged for them` : 'none')),
         h('div', {}, h('span', {}, 'Per view'), h('strong', {}, viewsTotal ? usd(total / viewsTotal, 3) : 'no views yet'), h('small', {}, `${viewsTotal} chapter view${viewsTotal === 1 ? '' : 's'} counted`))),
-      h('h3', {}, 'By stage of the pipeline'), h('div', { class: 'people-wrap' }, bars(stageRows, total)),
-      h('h3', {}, 'By model'), (() => { const page = paged('models', modelRows, 10); return [h('div', { class: 'people-wrap' }, bars(page.items, total)), page.nav]; })()),
+      h('h3', {}, 'By stage of the pipeline'), h('div', { class: 'people-wrap' }, bars(sortRows('stages', stageRows, barValue), total, undefined, 'stages')),
+      h('h3', {}, 'By model'), (() => { const page = paged('models', sortRows('models', modelRows, barValue), 10); return [h('div', { class: 'people-wrap' }, bars(page.items, total, undefined, 'models')), page.nav]; })()),
     h('section', { class: 'card' },
       h('h2', {}, 'Chapter by chapter'),
       h('p', { class: 'muted' }, 'Open a chapter to see every call it took, in order: the stage, the picture, the model, and whether readers ever saw the result. Views are counted from version 0.33.0 on; a reader opening a chapter again within half an hour is one view.'),
-      h('div', { class: 'people-wrap' }, h('table', { class: 'cost-table chapters-table' }, h('thead', {}, h('tr', {}, head.map(label => h('th', {}, label)))), h('tbody', {}, chapterRows))), listed.nav),
+      h('div', { class: 'people-wrap' }, h('table', { class: 'cost-table chapters-table' }, sortHead('chapters', head), h('tbody', {}, chapterRows))), listed.nav),
     ranked.length > 1 ? h('section', { class: 'card' },
       h('h2', {}, 'Cost against readership'),
       h('p', { class: 'muted' }, 'Chapters from the cheapest per view to the dearest. Open the dearest ones above to see what made them cost more.'),
-      (() => { const page = paged('ranked', ranked, 10); return [h('div', { class: 'people-wrap' }, bars(page.items.map(row => ({ label: `${row.chapter.n}. ${row.chapter.title}`, calls: row.chapter.views, usd: row.cost, note: `${row.chapter.views} views, ${row.chapter.readers} readers, ${usd(row.cost / row.chapter.views, 3)} a view` })), 0, ['', 'Views', 'Per view', 'Cost', '', ''])), page.nav]; })()) : null,
+      (() => { const page = paged('ranked', sortRows('ranked', ranked.map(row => ({ label: `${row.chapter.n}. ${row.chapter.title}`, calls: row.chapter.views, usd: row.cost, note: `${row.chapter.views} views, ${row.chapter.readers} readers, ${usd(row.cost / row.chapter.views, 3)} a view` })), barValue), 10); return [h('div', { class: 'people-wrap' }, bars(page.items, 0, ['', 'Views', 'Per view', 'Cost', '', ''], 'ranked')), page.nav]; })()) : null,
   ];
 }
 

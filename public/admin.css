@@ -368,3 +368,6 @@ img.plan { display: block; width: 100%; height: auto; border-radius: var(--radiu
 .people img, .people .no-portrait { width: 84px; height: 120px; object-fit: cover; object-position: top; border-radius: 6px; flex: none; background: rgba(255,255,255,.06); }
 .people .no-portrait { display: grid; place-items: center; font-size: 11px; color: var(--muted); text-align: center; }
 .people b { color: var(--paper); }
+/* Sortable cost tables: the header is a button that keeps the header's look. */
+.cost-table th .sort { font: inherit; letter-spacing: inherit; text-transform: inherit; color: inherit; text-decoration: none; padding: 0; cursor: pointer; }
+.cost-table th .sort:hover, .cost-table th[aria-sort] .sort { color: var(--lamp); }
